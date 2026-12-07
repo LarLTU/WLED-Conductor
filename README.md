@@ -47,7 +47,7 @@ It runs on anything that runs Node.js 20+ or Docker: a Raspberry Pi, a mini PC, 
 ## Quick start (Docker Compose)
 
 ```bash
-git clone <this repo> wled-conductor && cd wled-conductor
+git clone https://github.com/LarLTU/WLED-Conductor.git wled-conductor && cd wled-conductor
 # edit TZ in docker-compose.yml, then:
 docker compose up -d --build
 ```
@@ -58,14 +58,14 @@ The compose file uses **host networking**. mDNS discovery needs it, and it is th
 
 ## Unraid
 
-If this repository is on GitHub, the included workflow (`.github/workflows/docker.yml`) publishes a multi-arch image to `ghcr.io/<you>/wled-conductor` on every push to `main`. Otherwise, build the image on the server with `docker build -t wled-conductor .`.
+A ready-made multi-arch image (amd64 and arm64) is published to `ghcr.io/larltu/wled-conductor` on every push to `main`. You can also build it on the server with `docker build -t wled-conductor .`.
 
 **Docker → Add Container**:
 
 | Field | Value |
 |---|---|
 | Name | `wled-conductor` |
-| Repository | `ghcr.io/<you>/wled-conductor:latest` (or `wled-conductor` if you built locally) |
+| Repository | `ghcr.io/larltu/wled-conductor:latest` (or `wled-conductor` if you built it yourself) |
 | Network Type | `Host` |
 | WebUI | `http://[IP]:[PORT:8080]` |
 | Add Path | Container Path `/data` → Host Path `/mnt/user/appdata/wled-conductor` |
@@ -88,7 +88,7 @@ Click **Apply**, then open the WebUI from the container's icon.
 Needs Node.js 20 or newer.
 
 ```bash
-sudo git clone <this repo> /opt/wled-conductor && cd /opt/wled-conductor
+sudo git clone https://github.com/LarLTU/WLED-Conductor.git /opt/wled-conductor && cd /opt/wled-conductor
 sudo npm ci && sudo npm run build && sudo npm prune --omit=dev
 sudo cp deploy/wled-conductor.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now wled-conductor
