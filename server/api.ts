@@ -1,0 +1,433 @@
+// REST API + live WebSocket feed for the web UI.
+
+import { randomUUID } from 'node:crypto';
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { WebSocket } from 'ws';
+import { sanitizePatch } from '../shared/look.js';
+import type { Catalog, Controller, Group, LiveMessage, Snapshot } from '../shared/types.js';
+import type { Backups } from './backups.js';
+import type { Conductor } from './conductor.js';
+import type { Devices } from './devices.js';
+import { Discovery, localPrefixes } from './discovery.js';
+import type { EventLog } from './log.js';
+import { computeWindow } from './schedule.js';
+import type { Store } from './store.js';
+import * as v from './validate.js';
+import { BadRequest } from './validate.js';
+import { getJson, normalizeHost, playlistToSteps, uploadFile, type RawPresets } from './wled/client.js';
+
+export interface Ctx {
+  store: Store;
+  devices: Devices;
+  conductor: Conductor;
+  discovery: Discovery;
+  backups: Backups;
+  log: EventLog;
+  version: string;
+}
+
+class NotFound extends Error {
+  statusCode = 404;
+}
+
+export function buildSnapshot(ctx: Ctx): Snapshot {
+  const { store, devices, conductor, discovery, log } = ctx;
+  return {
+    controllers: store.data.controllers,
+    statuses: devices.statuses(),
+    groups: store.data.groups,
+    runtime: conductor.runtime(),
+    discovered: discovery.list(store.data.controllers),
+    settings: store.data.settings,
+    sun: sunInfo(store),
+    log: log.entries.slice(-150),
+    discovery: { enabled: discovery.enabled, scanning: discovery.scanning, subnets: localPrefixes() },
+    server: { version: ctx.version, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+  };
+}
+
+function sunInfo(store: Store): Snapshot['sun'] {
+  const sched = { mode: 'sun' as const, startOffsetMin: 0, stopOffsetMin: 0, startTime: '', stopTime: '' };
+  const r = computeWindow(sched, store.data.settings, new Date());
+  const w = r.current ?? r.next;
+  return w && w.end ? { sunset: w.start.toISOString(), sunrise: w.end.toISOString() } : null;
+}
+
+export async function registerApi(app: FastifyInstance, ctx: Ctx) {
+  const { store, devices, conductor, discovery, backups, log } = ctx;
+
+  // ---------------------------------------------------------------- live feed
+  const sockets = new Set<WebSocket>();
+  let lastJson = '';
+  let pending: NodeJS.Timeout | null = null;
+  const broadcast = () => {
+    if (pending) return;
+    pending = setTimeout(() => {
+      pending = null;
+      if (sockets.size === 0) return;
+      const msg: LiveMessage = { type: 'snapshot', data: buildSnapshot(ctx) };
+      const json = JSON.stringify(msg);
+      if (json === lastJson) return;
+      lastJson = json;
+      for (const s of sockets) if (s.readyState === s.OPEN) s.send(json);
+    }, 150);
+  };
+  for (const src of [store, devices, conductor, discovery, log]) src.on('change', broadcast);
+
+  app.get('/api/live', { websocket: true }, (socket) => {
+    sockets.add(socket);
+    socket.send(JSON.stringify({ type: 'snapshot', data: buildSnapshot(ctx) } satisfies LiveMessage));
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => sockets.delete(socket));
+  });
+
+  app.get('/api/snapshot', async () => buildSnapshot(ctx));
+  app.get('/api/health', async () => ({ ok: true, version: ctx.version }));
+
+  app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
+    const code = err.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
+    if (code >= 500) app.log.error(err);
+    reply.code(code).send({ error: err.message });
+  });
+
+  const findController = (id: string): Controller => {
+    const c = store.data.controllers.find((x) => x.id === id);
+    if (!c) throw new NotFound('Controller not found');
+    return c;
+  };
+  const findGroup = (id: string): Group => {
+    const g = store.data.groups.find((x) => x.id === id);
+    if (!g) throw new NotFound('Group not found');
+    return g;
+  };
+  const conn = (id: string) => {
+    const c = devices.get(id);
+    if (!c) throw new NotFound('Controller not found');
+    return c;
+  };
+  const groupOf = (controllerId: string) => store.data.groups.find((g) => g.controllerIds.includes(controllerId));
+
+  // ---------------------------------------------------------------- controllers
+  app.post<{ Body: { host?: unknown; name?: unknown } }>('/api/controllers', async (req) => {
+    const host = typeof req.body?.host === 'string' ? normalizeHost(req.body.host) : null;
+    if (!host) throw new BadRequest('Enter an IP address or hostname, like 192.168.1.50');
+    if (store.data.controllers.some((c) => c.host === host)) throw new BadRequest(`${host} is already added`);
+    let info: { name?: string; mac?: string; ver?: string };
+    try {
+      info = await getJson(host, '/json/info', 4000);
+    } catch (err) {
+      throw new BadRequest(`Couldn't reach a WLED controller at ${host} (${(err as Error).message.replace(`${host}: `, '')})`);
+    }
+    if (!info || typeof info.ver !== 'string') throw new BadRequest(`${host} answered, but it doesn't look like WLED`);
+    if (info.mac && store.data.controllers.some((c) => c.mac === info.mac)) {
+      throw new BadRequest(`That controller is already added under another address`);
+    }
+    const controller: Controller = {
+      id: randomUUID(),
+      name: req.body?.name !== undefined && req.body.name !== '' ? v.name(req.body.name) : info.name || host,
+      host,
+      mac: info.mac,
+      addedAt: new Date().toISOString(),
+    };
+    store.update((d) => d.controllers.push(controller));
+    devices.sync();
+    log.info(`Added controller ${controller.name} (${host})`);
+    // Keep a copy of what was on it before the conductor ever touched it.
+    backups.take(controller.id, host).catch((e) => log.warn(`Initial backup of ${controller.name} failed: ${(e as Error).message}`));
+    return controller;
+  });
+
+  app.patch<{ Params: { id: string }; Body: { name?: unknown; host?: unknown } }>('/api/controllers/:id', async (req) => {
+    const c = findController(req.params.id);
+    const patch: Partial<Controller> = {};
+    if (req.body?.name !== undefined) patch.name = v.name(req.body.name);
+    if (req.body?.host !== undefined) {
+      const host = typeof req.body.host === 'string' ? normalizeHost(req.body.host) : null;
+      if (!host) throw new BadRequest('Enter an IP address or hostname');
+      if (store.data.controllers.some((x) => x.host === host && x.id !== c.id)) throw new BadRequest(`${host} is already added`);
+      patch.host = host;
+    }
+    store.update(() => Object.assign(c, patch));
+    devices.sync();
+    return c;
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/controllers/:id', async (req) => {
+    const c = findController(req.params.id);
+    store.update((d) => {
+      d.controllers = d.controllers.filter((x) => x.id !== c.id);
+      for (const g of d.groups) g.controllerIds = g.controllerIds.filter((id) => id !== c.id);
+    });
+    devices.sync();
+    log.info(`Removed controller ${c.name}`);
+    return { ok: true };
+  });
+
+  /** Direct control of one controller (on/off, brightness, preset). */
+  app.post<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/controllers/:id/state', async (req) => {
+    findController(req.params.id);
+    const body: Record<string, unknown> = {};
+    const b = req.body ?? {};
+    if (typeof b.on === 'boolean') body.on = b.on;
+    if (b.bri !== undefined) body.bri = sanitizePatch({ bri: b.bri }).bri;
+    if (b.ps !== undefined) {
+      body.ps = v.presetId(b.ps);
+      body.on = true;
+    }
+    if (Object.keys(body).length === 0) throw new BadRequest('Nothing to change');
+    const g = groupOf(req.params.id);
+    const rt = g ? conductor.runtime()[g.id] : null;
+    if (g && rt && (rt.phase === 'show' || rt.phase === 'off')) conductor.hold(g.id, `Manual control of ${devices.nameOf(req.params.id)}`);
+    await conn(req.params.id).send({ ...body, udpn: { nn: true } });
+    return { ok: true };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/controllers/:id/refresh-presets', async (req) => {
+    findController(req.params.id);
+    return conn(req.params.id).refreshPresets();
+  });
+
+  app.get<{ Params: { id: string } }>('/api/controllers/:id/presets', async (req) => {
+    findController(req.params.id);
+    const c = conn(req.params.id);
+    if (!c.rawPresets) await c.refreshPresets();
+    return c.rawPresets ?? {};
+  });
+
+  app.get<{ Params: { id: string } }>('/api/controllers/:id/location', async (req) => {
+    const c = findController(req.params.id);
+    const cfg = await getJson<{ if?: { ntp?: { lt?: number; ln?: number } } }>(c.host, '/json/cfg', 5000);
+    const lt = cfg?.if?.ntp?.lt;
+    const ln = cfg?.if?.ntp?.ln;
+    if (typeof lt !== 'number' || typeof ln !== 'number' || (lt === 0 && ln === 0)) {
+      throw new BadRequest(`${c.name} has no location set (Config → Time & Macros)`);
+    }
+    return { latitude: lt, longitude: ln };
+  });
+
+  // ---------------------------------------------------------------- backups
+  app.get<{ Params: { id: string } }>('/api/controllers/:id/backups', async (req) => {
+    findController(req.params.id);
+    return backups.list(req.params.id);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/controllers/:id/backups', async (req) => {
+    const c = findController(req.params.id);
+    const res = await backups.take(c.id, c.host).catch((e: Error) => {
+      throw new BadRequest(`Backup failed: ${e.message}`);
+    });
+    log.info(`Backed up ${c.name}${res.saved.length ? ` (${res.saved.join(' + ')})` : ' (no changes since last backup)'}`);
+    return res;
+  });
+
+  app.get<{ Params: { id: string; backupId: string } }>('/api/controllers/:id/backups/:backupId', async (req, reply: FastifyReply) => {
+    const c = findController(req.params.id);
+    const text = await backups.read(c.id, req.params.backupId).catch(() => {
+      throw new NotFound('Backup not found');
+    });
+    const kind = req.params.backupId.endsWith('cfg') ? 'cfg' : 'presets';
+    const safe = c.name.replace(/[^a-z0-9_-]+/gi, '_');
+    reply.header('Content-Type', 'application/json');
+    reply.header('Content-Disposition', `attachment; filename="wled_${kind}_${safe}_${req.params.backupId.slice(0, 15)}.json"`);
+    return text;
+  });
+
+  /** Restore presets.json from a stored backup or from uploaded JSON. */
+  app.post<{ Params: { id: string }; Body: { backupId?: unknown; content?: unknown } }>(
+    '/api/controllers/:id/restore-presets',
+    { bodyLimit: 2 * 1024 * 1024 },
+    async (req) => {
+      const c = findController(req.params.id);
+      let text: string;
+      if (typeof req.body?.backupId === 'string') {
+        if (!req.body.backupId.endsWith('-presets')) throw new BadRequest('That backup is not a presets file');
+        text = await backups.read(c.id, req.body.backupId);
+      } else if (typeof req.body?.content === 'string') {
+        text = req.body.content;
+      } else throw new BadRequest('Choose a backup or a file');
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        throw new BadRequest('That file is not valid JSON');
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new BadRequest("That doesn't look like a WLED presets file");
+      // Safety net: back up what's there now before overwriting it.
+      await backups.take(c.id, c.host).catch((e: Error) => {
+        throw new BadRequest(`Couldn't back up current presets first, so nothing was changed: ${e.message}`);
+      });
+      await uploadFile(c.host, '/presets.json', JSON.stringify(parsed)).catch((e: Error) => {
+        throw new BadRequest(`Upload failed: ${e.message}`);
+      });
+      log.info(`Restored presets on ${c.name}`);
+      await new Promise((r) => setTimeout(r, 800));
+      return conn(c.id).refreshPresets().catch(() => []);
+    },
+  );
+
+  // ---------------------------------------------------------------- groups
+  app.post<{ Body: { name?: unknown } }>('/api/groups', async (req) => {
+    const g: Group = {
+      id: randomUUID(),
+      name: v.name(req.body?.name, 'Group name'),
+      controllerIds: [],
+      steps: [],
+      schedule: { mode: 'sun', startOffsetMin: -1, stopOffsetMin: -2, startTime: '17:00', stopTime: '23:00' },
+      offAction: { type: 'power-off' },
+      brightness: null,
+      checkInterval: 10,
+      // New groups start paused so adding controllers never switches lights off unexpectedly.
+      enabled: false,
+      createdAt: new Date().toISOString(),
+    };
+    store.update((d) => d.groups.push(g));
+    log.info(`Created group ${g.name}`);
+    return g;
+  });
+
+  app.patch<{ Params: { id: string }; Body: unknown }>('/api/groups/:id', async (req) => {
+    const g = findGroup(req.params.id);
+    const patch = v.groupPatch(req.body, g);
+    if (patch.controllerIds) {
+      for (const id of patch.controllerIds) findController(id);
+    }
+    const stepsChanged = patch.steps !== undefined;
+    const briChanged = patch.brightness !== undefined && patch.brightness !== g.brightness;
+    const enabledChanged = patch.enabled !== undefined && patch.enabled !== g.enabled;
+    store.update((d) => {
+      Object.assign(g, patch);
+      // A controller can only follow one show at a time: take it out of other groups.
+      if (patch.controllerIds) {
+        for (const other of d.groups) {
+          if (other.id === g.id) continue;
+          const before = other.controllerIds.length;
+          other.controllerIds = other.controllerIds.filter((id) => !patch.controllerIds!.includes(id));
+          if (other.controllerIds.length !== before) log.info(`Moved controller(s) from ${other.name} to ${g.name}`);
+        }
+      }
+    });
+    if (enabledChanged) log.info(`${g.name}: conductor ${g.enabled ? 'enabled' : 'paused (hands off)'}`);
+    if (briChanged) conductor.brightnessChanged(g.id);
+    if (stepsChanged || patch.controllerIds) conductor.reapply(g.id);
+    else conductor.tick();
+    return g;
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/groups/:id', async (req) => {
+    const g = findGroup(req.params.id);
+    store.update((d) => {
+      d.groups = d.groups.filter((x) => x.id !== g.id);
+      delete d.runtime[g.id];
+    });
+    log.info(`Deleted group ${g.name}`);
+    return { ok: true };
+  });
+
+  /** Read a WLED playlist preset from a controller and turn it into show steps. */
+  app.post<{ Params: { id: string }; Body: { controllerId?: unknown; presetId?: unknown } }>(
+    '/api/groups/:id/import-playlist',
+    async (req) => {
+      const g = findGroup(req.params.id);
+      if (typeof req.body?.controllerId !== 'string') throw new BadRequest('Choose a controller');
+      const c = findController(req.body.controllerId);
+      const pid = v.presetId(req.body?.presetId);
+      const raw: RawPresets = await getJson<RawPresets>(c.host, '/presets.json', 5000);
+      const preset = raw[String(pid)];
+      const imported = preset ? playlistToSteps(preset) : null;
+      if (!imported || imported.length === 0) throw new BadRequest(`Preset ${pid} on ${c.name} is not a playlist`);
+      const steps = imported.map((s) => ({ id: randomUUID(), ...s }));
+      store.update(() => (g.steps = steps));
+      log.info(`${g.name}: imported ${steps.length} steps from playlist ${pid} on ${c.name}`);
+      conductor.reapply(g.id);
+      return g;
+    },
+  );
+
+  /** Effect & palette lists from the first online member (for the quick-look controls). */
+  app.get<{ Params: { id: string } }>('/api/groups/:id/catalog', async (req): Promise<Catalog> => {
+    const g = findGroup(req.params.id);
+    const id = g.controllerIds.find((x) => devices.get(x)?.online);
+    if (!id) throw new BadRequest('No controller in this group is online');
+    const c = conn(id);
+    await c.ensureCatalog();
+    return { sourceControllerId: id, effects: c.effects, palettes: c.palettes, fxdata: await c.getFxData() };
+  });
+
+  app.post<{ Params: { id: string }; Body: Record<string, unknown> }>('/api/groups/:id/actions', async (req) => {
+    const g = findGroup(req.params.id);
+    const b = req.body ?? {};
+    switch (b.action) {
+      case 'start':
+        conductor.startNow(g.id);
+        break;
+      case 'stop':
+        conductor.stopNow(g.id);
+        break;
+      case 'next':
+        conductor.skip(g.id, { delta: 1 });
+        break;
+      case 'prev':
+        conductor.skip(g.id, { delta: -1 });
+        break;
+      case 'jump':
+        if (typeof b.index !== 'number' || !Number.isInteger(b.index) || b.index < 0 || b.index >= g.steps.length) {
+          throw new BadRequest('Unknown step');
+        }
+        conductor.skip(g.id, { index: b.index });
+        break;
+      case 'hold':
+        conductor.hold(g.id, 'Paused by user');
+        break;
+      case 'resume':
+        conductor.resume(g.id);
+        break;
+      case 'preset':
+        conductor.manual(g.id, { type: 'preset', presetId: v.presetId(b.presetId) });
+        break;
+      case 'power':
+        if (typeof b.on !== 'boolean') throw new BadRequest('on must be true or false');
+        conductor.manual(g.id, { type: 'power', on: b.on });
+        break;
+      case 'look': {
+        const patch = sanitizePatch(b.patch);
+        if (Object.keys(patch).length === 0) throw new BadRequest('Nothing to change');
+        conductor.manual(g.id, { type: 'look', patch });
+        break;
+      }
+      default:
+        throw new BadRequest('Unknown action');
+    }
+    return { ok: true };
+  });
+
+  // ---------------------------------------------------------------- settings & discovery
+  app.patch<{ Body: unknown }>('/api/settings', async (req) => {
+    const patch = v.settingsPatch(req.body);
+    store.update((d) => Object.assign(d.settings, patch));
+    conductor.tick();
+    return store.data.settings;
+  });
+
+  app.post('/api/discovery/rescan', async () => {
+    discovery.rescan();
+    return { ok: true };
+  });
+
+  app.post<{ Body: { subnet?: unknown } }>('/api/discovery/scan', async (req) => {
+    const subnet = typeof req.body?.subnet === 'string' && req.body.subnet.trim() ? req.body.subnet.trim() : undefined;
+    try {
+      const found = await discovery.scanSubnet(subnet);
+      return { found };
+    } catch (e) {
+      throw new BadRequest((e as Error).message);
+    }
+  });
+
+  app.post<{ Body: { host?: unknown } }>('/api/discovery/probe', async (req) => {
+    const host = typeof req.body?.host === 'string' ? normalizeHost(req.body.host) : null;
+    if (!host) throw new BadRequest('Enter an IP address or hostname');
+    const dev = await discovery.probe(host);
+    if (!dev) throw new BadRequest(`No WLED controller answered at ${host}`);
+    return dev;
+  });
+}

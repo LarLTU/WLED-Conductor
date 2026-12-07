@@ -1,0 +1,22 @@
+# systemd unit for running WLED Conductor directly on a small Linux machine
+# (Raspberry Pi, mini PC, ...). See README.md "Run without Docker".
+[Unit]
+Description=WLED Conductor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/wled-conductor
+ExecStart=/usr/bin/env node dist/server/server/index.js
+Environment=NODE_ENV=production
+Environment=PORT=8080
+# systemd creates /var/lib/wled-conductor and owns it for the service user.
+Environment=DATA_DIR=/var/lib/wled-conductor
+StateDirectory=wled-conductor
+DynamicUser=yes
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

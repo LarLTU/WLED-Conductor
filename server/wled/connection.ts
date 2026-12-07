@@ -1,0 +1,297 @@
+// A live link to one WLED controller.
+//
+// Prefers WLED's WebSocket (/ws), which pushes state the moment anything
+// changes, so the conductor notices a reboot or a manual change right away.
+// Falls back to HTTP polling when the socket can't be opened (WLED allows only
+// a few socket clients at once).
+
+import { EventEmitter } from 'node:events';
+import WebSocket from 'ws';
+import { lookFromWled } from '../../shared/look.js';
+import type { ControllerInfo, ControllerLiveState, ControllerStatus, PresetSummary } from '../../shared/types.js';
+import { getJson, postState, summarizePresets, type RawPresets } from './client.js';
+
+const POLL_MS = 5000;
+const HTTP_ONLINE_GRACE_MS = 12000;
+const WS_IDLE_TIMEOUT_MS = 35000;
+const WS_PING_MS = 15000;
+
+interface RawInfo {
+  ver?: string;
+  name?: string;
+  mac?: string;
+  ip?: string;
+  arch?: string;
+  uptime?: number;
+  leds?: { count?: number; fps?: number };
+  wifi?: { signal?: number };
+  fs?: { pmt?: number };
+}
+
+interface RawState {
+  on?: boolean;
+  bri?: number;
+  ps?: number;
+  pl?: number;
+  mainseg?: number;
+  seg?: Record<string, unknown>[];
+}
+
+export class DeviceConnection extends EventEmitter {
+  online = false;
+  transport: 'ws' | 'http' | null = null;
+  lastSeen: number | null = null;
+  /** When the state was last refreshed (ms epoch). */
+  stateAt = 0;
+  error?: string;
+  info: ControllerInfo | null = null;
+  state: ControllerLiveState | null = null;
+  segIds: number[] = [];
+  presets: PresetSummary[] = [];
+  rawPresets: RawPresets | null = null;
+  effects: string[] = [];
+  palettes: string[] = [];
+  private fxdata: string[] | null = null;
+
+  private ws: WebSocket | null = null;
+  private wsRetryTimer: NodeJS.Timeout | null = null;
+  private wsRetryDelay = 2000;
+  private pollTimer: NodeJS.Timeout | null = null;
+  private pingTimer: NodeJS.Timeout | null = null;
+  private lastWsMessage = 0;
+  private lastHttpOk = 0;
+  private presetsModified: number | null = null;
+  private fetchingPresets = false;
+  private stopped = false;
+
+  constructor(
+    public readonly id: string,
+    public host: string,
+  ) {
+    super();
+  }
+
+  start() {
+    this.stopped = false;
+    this.connectWs();
+    this.startPolling();
+  }
+
+  stop() {
+    this.stopped = true;
+    if (this.wsRetryTimer) clearTimeout(this.wsRetryTimer);
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    this.wsRetryTimer = this.pollTimer = this.pingTimer = null;
+    this.ws?.removeAllListeners();
+    this.ws?.on('error', () => {});
+    this.ws?.terminate();
+    this.ws = null;
+  }
+
+  setHost(host: string) {
+    if (host === this.host) return;
+    this.host = host;
+    this.stop();
+    this.setOnline(false, 'Address changed');
+    this.start();
+  }
+
+  status(): ControllerStatus {
+    return {
+      id: this.id,
+      online: this.online,
+      transport: this.online ? this.transport : null,
+      lastSeen: this.lastSeen ? new Date(this.lastSeen).toISOString() : null,
+      error: this.online ? undefined : this.error,
+      info: this.info,
+      state: this.state,
+      presets: this.presets,
+    };
+  }
+
+  /** Send a state change. Uses the open socket when there is one (lowest latency). */
+  async send(body: Record<string, unknown>): Promise<void> {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      await new Promise<void>((resolve, reject) => this.ws!.send(JSON.stringify(body), (err) => (err ? reject(err) : resolve())));
+      return;
+    }
+    const res = await postState(this.host, { ...body, v: true });
+    if (res && typeof res === 'object') this.applyState(res as RawState);
+  }
+
+  async refreshPresets(): Promise<PresetSummary[]> {
+    if (this.fetchingPresets) return this.presets;
+    this.fetchingPresets = true;
+    try {
+      const raw = await getJson<RawPresets>(this.host, '/presets.json', 5000);
+      this.rawPresets = raw;
+      this.presets = summarizePresets(raw);
+      this.emit('change');
+    } finally {
+      this.fetchingPresets = false;
+    }
+    return this.presets;
+  }
+
+  async getFxData(): Promise<string[]> {
+    if (this.fxdata) return this.fxdata;
+    try {
+      this.fxdata = await getJson<string[]>(this.host, '/json/fxdata', 5000);
+    } catch {
+      this.fxdata = []; // older firmware has no fxdata
+    }
+    return this.fxdata;
+  }
+
+  async ensureCatalog(): Promise<void> {
+    if (this.effects.length && this.palettes.length) return;
+    const [effects, palettes] = await Promise.all([
+      getJson<string[]>(this.host, '/json/effects', 5000),
+      getJson<string[]>(this.host, '/json/palettes', 5000),
+    ]);
+    this.effects = Array.isArray(effects) ? effects : [];
+    this.palettes = Array.isArray(palettes) ? palettes : [];
+    if (this.state) this.decorateNames(this.state);
+    this.emit('change');
+  }
+
+  // ------------------------------------------------------------ internals
+
+  private connectWs() {
+    if (this.stopped) return;
+    const ws = new WebSocket(`ws://${this.host}/ws`, { handshakeTimeout: 4000 });
+    this.ws = ws;
+    ws.on('open', () => {
+      this.wsRetryDelay = 2000;
+      this.transport = 'ws';
+      this.lastWsMessage = Date.now();
+      this.pingTimer = setInterval(() => {
+        if (Date.now() - this.lastWsMessage > WS_IDLE_TIMEOUT_MS) {
+          ws.terminate();
+          return;
+        }
+        if (ws.readyState === WebSocket.OPEN) ws.send('{"v":true}');
+      }, WS_PING_MS);
+    });
+    ws.on('message', (data) => {
+      this.lastWsMessage = Date.now();
+      let msg: { state?: RawState; info?: RawInfo } | null = null;
+      try {
+        msg = JSON.parse(data.toString());
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.info) this.applyInfo(msg.info);
+      if (msg.state) this.applyState(msg.state);
+      this.setOnline(true);
+    });
+    const onDown = (why?: string) => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      if (this.pingTimer) clearInterval(this.pingTimer);
+      this.pingTimer = null;
+      if (this.transport === 'ws') this.transport = null;
+      if (why) this.error = why;
+      // Polling keeps status fresh while the socket is down; retry the socket with backoff.
+      if (!this.stopped) {
+        this.wsRetryTimer = setTimeout(() => this.connectWs(), this.wsRetryDelay);
+        this.wsRetryDelay = Math.min(this.wsRetryDelay * 2, 30000);
+        void this.poll();
+      }
+    };
+    ws.on('error', (err: Error & { code?: string }) => onDown(err.code ?? err.message));
+    ws.on('close', () => onDown());
+  }
+
+  private startPolling() {
+    this.pollTimer = setInterval(() => void this.poll(), POLL_MS);
+    void this.poll();
+  }
+
+  private async poll() {
+    if (this.stopped) return;
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      // Socket is healthy; only make sure presets are loaded.
+      if (!this.rawPresets) void this.refreshPresets().catch(() => {});
+      return;
+    }
+    try {
+      const res = await getJson<{ state?: RawState; info?: RawInfo }>(this.host, '/json/si', 3000);
+      this.lastHttpOk = Date.now();
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) this.transport = 'http';
+      if (res.info) this.applyInfo(res.info);
+      if (res.state) this.applyState(res.state);
+      this.setOnline(true);
+    } catch (err) {
+      this.error = (err as Error).message.replace(`${this.host}: `, '');
+      if (Date.now() - this.lastHttpOk > HTTP_ONLINE_GRACE_MS && !(this.ws && this.ws.readyState === WebSocket.OPEN)) {
+        this.setOnline(false);
+      }
+    }
+  }
+
+  private setOnline(online: boolean, why?: string) {
+    if (why) this.error = why;
+    if (online) this.lastSeen = Date.now();
+    if (online === this.online) {
+      if (online) this.emit('change');
+      return;
+    }
+    this.online = online;
+    if (!online) {
+      this.state = null;
+      this.transport = null;
+    }
+    this.emit(online ? 'online' : 'offline');
+    this.emit('change');
+    if (online) {
+      void this.refreshPresets().catch(() => {});
+      void this.ensureCatalog().catch(() => {});
+    }
+  }
+
+  private applyInfo(raw: RawInfo) {
+    this.info = {
+      name: raw.name ?? this.info?.name ?? '',
+      ver: raw.ver ?? '',
+      mac: raw.mac ?? '',
+      ip: raw.ip ?? '',
+      leds: raw.leds?.count ?? 0,
+      fps: raw.leds?.fps,
+      signal: raw.wifi?.signal,
+      arch: raw.arch,
+      uptime: raw.uptime,
+    };
+    const pmt = raw.fs?.pmt;
+    if (typeof pmt === 'number') {
+      if (this.presetsModified !== null && pmt !== this.presetsModified) void this.refreshPresets().catch(() => {});
+      this.presetsModified = pmt;
+    }
+  }
+
+  private applyState(raw: RawState) {
+    const segs = Array.isArray(raw.seg) ? raw.seg : [];
+    this.segIds = segs.map((s, i) => (typeof s.id === 'number' ? s.id : i));
+    const main = segs.find((s) => s.id === raw.mainseg) ?? segs[0];
+    const st: ControllerLiveState = {
+      on: raw.on ?? false,
+      bri: raw.bri ?? 0,
+      ps: typeof raw.ps === 'number' ? raw.ps : -1,
+      pl: typeof raw.pl === 'number' ? raw.pl : -1,
+      segCount: segs.length,
+      look: lookFromWled(raw, main),
+    };
+    this.decorateNames(st);
+    this.state = st;
+    this.stateAt = Date.now();
+    this.emit('state', st);
+    this.emit('change');
+  }
+
+  private decorateNames(st: ControllerLiveState) {
+    st.fxName = this.effects[st.look.fx];
+    st.palName = this.palettes[st.look.pal];
+  }
+}

@@ -1,0 +1,79 @@
+import { useEffect, useState } from 'preact/hooks';
+import { useLive } from './api';
+import { ActivityPage } from './components/ActivityPage';
+import { ControllersPage } from './components/ControllersPage';
+import { SettingsPage } from './components/SettingsPage';
+import { ShowsPage } from './components/ShowsPage';
+import { Toasts } from './ui';
+
+const TABS = [
+  { id: 'shows', label: 'Shows' },
+  { id: 'controllers', label: 'Controllers' },
+  { id: 'activity', label: 'Activity' },
+  { id: 'settings', label: 'Settings' },
+] as const;
+type TabId = (typeof TABS)[number]['id'];
+
+const fromHash = (): TabId => {
+  const h = location.hash.replace('#', '');
+  return (TABS.find((t) => t.id === h)?.id ?? 'shows') as TabId;
+};
+
+export function App() {
+  const { snap, status } = useLive();
+  const [tab, setTab] = useState<TabId>(fromHash());
+
+  useEffect(() => {
+    const on = () => setTab(fromHash());
+    window.addEventListener('hashchange', on);
+    return () => window.removeEventListener('hashchange', on);
+  }, []);
+  const goto = (t: string) => {
+    location.hash = t;
+    setTab(fromHash());
+  };
+
+  const offline = snap ? snap.controllers.filter((c) => !snap.statuses[c.id]?.online).length : 0;
+
+  return (
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <img src="/icon.svg" alt="" />
+          <span>WLED Conductor</span>
+        </div>
+        <nav class="tabs" aria-label="Sections">
+          {TABS.map((t) => (
+            <button key={t.id} class={`tab ${tab === t.id ? 'active' : ''}`} aria-current={tab === t.id ? 'page' : undefined} onClick={() => goto(t.id)}>
+              {t.label}
+              {t.id === 'controllers' && offline > 0 && (
+                <span class="badge bad" style={{ marginLeft: 6 }}>
+                  {offline}
+                </span>
+              )}
+            </button>
+          ))}
+        </nav>
+        <div class="live" title={status === 'live' ? 'Connected to the conductor' : 'Reconnecting to the conductor…'}>
+          <span class={`dot ${status === 'live' ? 'ok' : status === 'down' ? 'bad pulse' : 'warn pulse'}`} />
+          <span class="live-label">{status === 'live' ? 'Live' : status === 'down' ? 'Reconnecting…' : 'Connecting…'}</span>
+        </div>
+      </header>
+
+      {!snap ? (
+        <div class="card empty">
+          <div class="muted">{status === 'down' ? "Can't reach the conductor server. Retrying…" : 'Loading…'}</div>
+        </div>
+      ) : (
+        <main>
+          {tab === 'shows' && <ShowsPage snap={snap} goto={goto} />}
+          {tab === 'controllers' && <ControllersPage snap={snap} />}
+          {tab === 'activity' && <ActivityPage snap={snap} />}
+          {tab === 'settings' && <SettingsPage snap={snap} />}
+        </main>
+      )}
+      <footer class="foot">WLED Conductor{snap ? ` ${snap.server.version}` : ''}</footer>
+      <Toasts />
+    </div>
+  );
+}

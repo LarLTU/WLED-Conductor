@@ -1,5 +1,173 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# wled_conductor
+# WLED Conductor
 
-Created in [T3 Code](https://t3.codes).
+A small web app that keeps several [WLED](https://kno.wled.ge) controllers running one show together.
+
+You add your controllers, put them in a **show group**, and give the group a list of steps (a preset number and how long to show it). On a schedule, for example sunset to sunrise, the conductor sends every controller the same preset number at the same moment. If one of them reboots, loses power, or someone changes it in the WLED app, the conductor puts it back on the current step as soon as it reconnects.
+
+Each controller keeps **its own presets**. Preset 1 can be "Peppermint" on the tree and a matching red/white chase on the roofline. The conductor only decides *which number* plays *when*, so controllers with different props and segments stay in step without copying settings onto each other.
+
+It runs on anything that runs Node.js 20+ or Docker: a Raspberry Pi, a mini PC, or an Unraid or Synology box.
+
+> WLED Conductor is an independent project. It is not affiliated with or endorsed by the WLED project.
+
+## Features
+
+- **Add controllers** by IP or hostname, from mDNS auto-discovery, or with a subnet scan.
+- **Live status** for every controller over WLED's WebSocket: online/offline, current preset, effect, colors, brightness, firmware and LED count. It falls back to HTTP polling if the socket is unavailable.
+- **Shows**:
+  - Ordered steps (preset + duration), built by hand or **imported from an existing WLED playlist preset**.
+  - Schedules: sunset → sunrise with minute offsets, fixed daily times (runs past midnight), always on, or manual only.
+  - When the show ends, turn everything off or run a preset (e.g. your "Off" preset).
+  - Positions are computed from the show's start time, so restarting the conductor resumes on the right step instead of starting over.
+- **Automatic re-sync**: a controller that drifts (rebooted, turned off, changed by hand) is put back on the current step. Each controller is re-synced at most once every *N* seconds (default 10).
+- **Transport controls**: Prev, Next, jump to a step, Restart, Pause, Stop, and Start show now.
+- **Pause for testing**: any manual change puts the group **on hold**, so the conductor won't undo it while you test. Hold ends when you press Resume, or by itself when the next show starts, so a forgotten pause never costs a night.
+- **Master brightness** for the whole group, applied on top of every preset.
+- **Preset matrix** listing which preset numbers exist on which controller. Steps flag presets that are missing on a controller.
+- **Quick look**: push one effect, palette and colors to every segment of every controller in a group, for checking wiring.
+- **Backups**: the conductor keeps copies of each controller's `presets.json` and `cfg.json`. It takes one when you add a controller and another before every restore, and keeps up to 30 of each. You can download any copy or restore presets from it or from a file.
+- **Activity log** of scene changes, re-syncs and connection events. The same lines go to stdout for `docker logs`.
+
+## How syncing works
+
+```
+                ┌───────────────────────┐
+  schedule ───▶ │    WLED Conductor     │ ── {"on":true,"ps":3} ──▶ Mega Tree   (preset 3 = Build-Up, tree version)
+  steps         │ (Docker / Pi / Unraid)│ ── {"on":true,"ps":3} ──▶ Garage      (preset 3 = Build-Up, roofline version)
+                └───────────▲───────────┘
+                            └── live state over WebSocket: is everyone on preset 3? If not, re-send.
+```
+
+- Commands go out to all controllers in parallel over each controller's open WebSocket, so they land within a few milliseconds of each other.
+- Every command includes `"udpn":{"nn":true}`. This stops a controller from rebroadcasting the change over WLED's UDP sync, which would copy one controller's segments onto another.
+- A controller counts as in sync when it is on and its `ps` (current preset) matches the step. For steps whose preset turns the lights off, it counts as in sync when it is off.
+
+## Quick start (Docker Compose)
+
+```bash
+git clone <this repo> wled-conductor && cd wled-conductor
+# edit TZ in docker-compose.yml, then:
+docker compose up -d --build
+```
+
+Open `http://<server-ip>:8080`.
+
+The compose file uses **host networking**. mDNS discovery needs it, and it is the simplest way to reach controllers on your LAN. In bridge mode, map port 8080 and add controllers by IP or with a subnet scan.
+
+## Unraid
+
+If this repository is on GitHub, the included workflow (`.github/workflows/docker.yml`) publishes a multi-arch image to `ghcr.io/<you>/wled-conductor` on every push to `main`. Otherwise, build the image on the server with `docker build -t wled-conductor .`.
+
+**Docker → Add Container**:
+
+| Field | Value |
+|---|---|
+| Name | `wled-conductor` |
+| Repository | `ghcr.io/<you>/wled-conductor:latest` (or `wled-conductor` if you built locally) |
+| Network Type | `Host` |
+| WebUI | `http://[IP]:[PORT:8080]` |
+| Add Path | Container Path `/data` → Host Path `/mnt/user/appdata/wled-conductor` |
+| Add Variable | Key `TZ` → `America/New_York` |
+| Add Variable (optional) | Key `PORT` → `8080` (change if 8080 is taken) |
+
+Click **Apply**, then open the WebUI from the container's icon.
+
+### Moving over from `wled_conductor.py`
+
+1. **Stop the old Python container first** (`docker stop wled-conductor`, or Stop in the Docker tab) and remove it. Two conductors would fight over the lights. If you want to keep it around for now, give the new container a different name.
+2. In the web UI: **Controllers → Add controller**, then add both controllers (they should appear under *Found on your network*).
+3. **Settings → Location → Copy from controller**, then press **Save**.
+4. **Shows → New show group**. Add both controllers, then use **Import WLED playlist…** and pick *Christmas Show (preset 6)*. That gives the same steps and timings as the `SCENES` list in the script.
+5. Schedule: **Sunset → sunrise**, start `-1`, stop `-2`. When the show ends: **Run a preset → 8 · Off** (or Turn off).
+6. Turn **Conductor on**. Keep each controller's boot preset set to **8 (Off)**, and keep WLED's own show timers removed.
+
+## Run without Docker (Raspberry Pi, mini PC…)
+
+Needs Node.js 20 or newer.
+
+```bash
+sudo git clone <this repo> /opt/wled-conductor && cd /opt/wled-conductor
+sudo npm ci && sudo npm run build && sudo npm prune --omit=dev
+sudo cp deploy/wled-conductor.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now wled-conductor
+journalctl -u wled-conductor -f   # logs
+```
+
+Data goes to `/var/lib/wled-conductor`. The service runs as an unprivileged dynamic user. Fixed-time schedules use the machine's time zone (`timedatectl set-timezone America/New_York`).
+
+## Configuration
+
+| Env var | Default | Meaning |
+|---|---|---|
+| `PORT` | `8080` | Web UI / API port |
+| `HOST` | `0.0.0.0` | Listen address |
+| `DATA_DIR` | `./data` (`/data` in Docker) | Where `conductor.json` and backups are stored |
+| `DISCOVERY` | `true` | Set to `false` to turn off mDNS discovery |
+| `TZ` | system | Time zone for fixed-time schedules and log timestamps |
+| `LOG_LEVEL` | `warn` | Web server log level |
+
+Everything else is set in the UI and stored in `DATA_DIR/conductor.json`.
+
+## Tips
+
+- **Give controllers fixed IPs** (DHCP reservations) so the conductor always finds them.
+- **Boot preset = Off** on every controller. A controller that reboots during the day stays dark, and one that reboots mid-show is put back on the right step within a second or two of reconnecting.
+- **Steps should be regular presets**, not playlists. The conductor is the playlist now.
+- **Pause before testing.** Changes made in the WLED app during a show are undone within the re-sync interval. Press **Pause**, or use the manual controls, which pause automatically.
+- WLED allows only a few WebSocket clients at a time. The conductor uses one per controller. If a controller shows *polling* instead of *live*, close some WLED browser tabs.
+- The UI has no login. Keep it on your LAN, or put it behind a reverse proxy with authentication if you expose it.
+
+## Development
+
+```bash
+npm install
+npm run mock      # terminal 1: two fake WLED controllers on :9001 and :9002 (also on mDNS)
+npm run dev       # terminal 2: API on :8080 (auto-restart) + UI on http://localhost:5173
+npm test          # unit tests (schedule math, WLED helpers)
+npm run typecheck
+npm run build     # production build into dist/
+```
+
+To simulate a power cut on a mock controller: `curl -X POST 'http://127.0.0.1:9002/mock/reboot?down=8'`.
+
+### Layout
+
+```
+server/            Fastify API, show engine, WLED connections, discovery, backups
+  conductor.ts     the show engine (schedule → step → send → verify → re-sync)
+  schedule.ts      sunset/sunrise and show-window math
+  wled/            WLED HTTP client and live WebSocket connection
+shared/            types and helpers used by both server and UI
+web/               Preact UI (Vite)
+tools/mock-wled.ts fake WLED controllers for development
+deploy/            systemd unit
+```
+
+### API
+
+All endpoints are JSON. The UI receives a full snapshot over `GET /api/live` (WebSocket) whenever something changes.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/snapshot` | Everything the UI shows |
+| GET | `/api/health` | Health check |
+| POST | `/api/controllers` | Add `{host, name?}` |
+| PATCH/DELETE | `/api/controllers/:id` | Rename / change host / remove |
+| POST | `/api/controllers/:id/state` | `{on?, bri?, ps?}` (pauses its group's show) |
+| POST | `/api/controllers/:id/refresh-presets` | Re-read presets.json |
+| GET/POST | `/api/controllers/:id/backups` | List / take a backup |
+| GET | `/api/controllers/:id/backups/:backupId` | Download a backup |
+| POST | `/api/controllers/:id/restore-presets` | `{backupId}` or `{content}` |
+| GET | `/api/controllers/:id/location` | Lat/long from the controller's settings |
+| POST | `/api/groups` | Create `{name}` |
+| PATCH/DELETE | `/api/groups/:id` | Update steps, schedule, members… / delete |
+| POST | `/api/groups/:id/import-playlist` | `{controllerId, presetId}` |
+| POST | `/api/groups/:id/actions` | `{action: start\|stop\|next\|prev\|jump\|hold\|resume\|preset\|power\|look, …}` |
+| PATCH | `/api/settings` | `{latitude, longitude}` |
+| POST | `/api/discovery/rescan` · `/api/discovery/scan` | mDNS re-query · subnet scan `{subnet}` |
+
+## License
+
+[MIT](LICENSE). WLED is a separate project with its own license; see [github.com/wled/WLED](https://github.com/wled/WLED).

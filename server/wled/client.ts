@@ -1,0 +1,105 @@
+// Thin HTTP client for the WLED JSON API.
+
+import type { PresetSummary } from '../../shared/types.js';
+
+/**
+ * Normalize user input like "http://192.168.1.50/", "wled-tree.local:80" or
+ * "192.168.1.50" into "host[:port]". Returns null if it doesn't look like a host.
+ */
+export function normalizeHost(input: string): string | null {
+  let s = input.trim();
+  s = s.replace(/^[a-z]+:\/\//i, '');
+  s = s.replace(/[/?#].*$/, '');
+  if (!s) return null;
+  if (!/^(\[[0-9a-f:]+\]|[a-z0-9.-]+)(:\d{1,5})?$/i.test(s)) return null;
+  // Drop a redundant :80
+  return s.replace(/:80$/, '').toLowerCase();
+}
+
+export const baseUrl = (host: string) => `http://${host}`;
+
+export class WledHttpError extends Error {
+  constructor(
+    message: string,
+    public status?: number,
+  ) {
+    super(message);
+  }
+}
+
+async function request(host: string, path: string, init: RequestInit = {}, timeoutMs = 3000): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(baseUrl(host) + path, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (err) {
+    const e = err as Error & { cause?: { code?: string } };
+    const why = e.name === 'TimeoutError' ? 'timed out' : (e.cause?.code ?? e.message);
+    throw new WledHttpError(`${host}: ${why}`);
+  }
+  if (!res.ok) throw new WledHttpError(`${host}: HTTP ${res.status} on ${path}`, res.status);
+  return res;
+}
+
+export async function getJson<T = unknown>(host: string, path: string, timeoutMs?: number): Promise<T> {
+  const res = await request(host, path, {}, timeoutMs);
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new WledHttpError(`${host}: ${path} did not return JSON`);
+  }
+}
+
+export async function getText(host: string, path: string, timeoutMs?: number): Promise<string> {
+  return (await request(host, path, {}, timeoutMs)).text();
+}
+
+export async function postState(host: string, body: unknown, timeoutMs = 3000): Promise<unknown> {
+  const res = await request(
+    host,
+    '/json/state',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    timeoutMs,
+  );
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+/** Upload a file to WLED's filesystem (same as Config > Security & Updates > Restore). */
+export async function uploadFile(host: string, filename: string, content: string): Promise<void> {
+  const form = new FormData();
+  form.append('data', new Blob([content], { type: 'application/json' }), filename.startsWith('/') ? filename : `/${filename}`);
+  await request(host, '/upload', { method: 'POST', body: form }, 15000);
+}
+
+export type RawPresets = Record<string, Record<string, unknown>>;
+
+/** List the presets in a presets.json document, skipping the empty "0" entry. */
+export function summarizePresets(raw: RawPresets): PresetSummary[] {
+  const out: PresetSummary[] = [];
+  for (const [key, val] of Object.entries(raw ?? {})) {
+    const id = Number(key);
+    if (!Number.isInteger(id) || id < 1 || id > 250 || !val || typeof val !== 'object') continue;
+    if (Object.keys(val).length === 0) continue;
+    const name = typeof val.n === 'string' && val.n ? val.n : `Preset ${id}`;
+    out.push({ id, name, playlist: typeof val.playlist === 'object' && val.playlist !== null });
+  }
+  return out.sort((a, b) => a.id - b.id);
+}
+
+/** A WLED playlist preset converted to show steps (durations in seconds). */
+export function playlistToSteps(preset: Record<string, unknown>): { presetId: number; duration: number }[] | null {
+  const pl = preset.playlist as { ps?: unknown; dur?: unknown } | undefined;
+  if (!pl || !Array.isArray(pl.ps)) return null;
+  const durs = Array.isArray(pl.dur) ? pl.dur : typeof pl.dur === 'number' ? [pl.dur] : [];
+  return pl.ps
+    .map((p, i) => {
+      const tenths = Number(durs[i] ?? durs[durs.length - 1] ?? 300);
+      return { presetId: Number(p), duration: Math.max(1, Math.round((tenths || 300) / 10)) };
+    })
+    .filter((s) => Number.isInteger(s.presetId) && s.presetId >= 1 && s.presetId <= 250);
+}

@@ -1,0 +1,215 @@
+// Small shared UI building blocks.
+
+import type { ComponentChildren } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { Icon } from './icons';
+
+// ---------------------------------------------------------------- toasts
+
+type Toast = { id: number; msg: string; kind: 'info' | 'error' };
+let toasts: Toast[] = [];
+const listeners = new Set<(t: Toast[]) => void>();
+let nextId = 1;
+
+export function toast(msg: string, kind: Toast['kind'] = 'info') {
+  const t = { id: nextId++, msg, kind };
+  toasts = [...toasts, t];
+  listeners.forEach((l) => l(toasts));
+  setTimeout(
+    () => {
+      toasts = toasts.filter((x) => x.id !== t.id);
+      listeners.forEach((l) => l(toasts));
+    },
+    kind === 'error' ? 6000 : 3000,
+  );
+}
+
+export const toastError = (e: unknown) => toast(e instanceof Error ? e.message : String(e), 'error');
+
+export function Toasts() {
+  const [list, setList] = useState<Toast[]>(toasts);
+  useEffect(() => {
+    listeners.add(setList);
+    return () => void listeners.delete(setList);
+  }, []);
+  return (
+    <div class="toasts" role="status" aria-live="polite">
+      {list.map((t) => (
+        <div key={t.id} class={`toast ${t.kind}`}>
+          {t.msg}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Run an async action, show its error as a toast, and expose a busy flag. */
+export function useAction() {
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<unknown>, ok?: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      if (ok) toast(ok);
+      return true;
+    } catch (e) {
+      toastError(e);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { busy, run };
+}
+
+// ---------------------------------------------------------------- widgets
+
+export function Switch(props: { checked: boolean; onChange: (v: boolean) => void; label?: ComponentChildren; disabled?: boolean }) {
+  return (
+    <label class="switch">
+      <input type="checkbox" checked={props.checked} disabled={props.disabled} onChange={(e) => props.onChange((e.target as HTMLInputElement).checked)} />
+      <span class="track" />
+      {props.label}
+    </label>
+  );
+}
+
+/**
+ * Range slider that shows changes live (`onInput`, throttled) and reports the
+ * final value on release (`onCommit`).
+ */
+export function Slider(props: {
+  value: number;
+  min?: number;
+  max?: number;
+  onInput?: (v: number) => void;
+  onCommit?: (v: number) => void;
+  disabled?: boolean;
+  label?: string;
+}) {
+  const min = props.min ?? 0;
+  const max = props.max ?? 255;
+  const [local, setLocal] = useState(props.value);
+  const dragging = useRef(false);
+  const lastSent = useRef(0);
+  useEffect(() => {
+    if (!dragging.current) setLocal(props.value);
+  }, [props.value]);
+  const pct = ((local - min) / (max - min)) * 100;
+  return (
+    <input
+      type="range"
+      aria-label={props.label}
+      min={min}
+      max={max}
+      value={local}
+      disabled={props.disabled}
+      style={{ '--pct': `${pct}%` }}
+      onPointerDown={() => (dragging.current = true)}
+      onInput={(e) => {
+        const v = Number((e.target as HTMLInputElement).value);
+        setLocal(v);
+        if (props.onInput && Date.now() - lastSent.current > 120) {
+          lastSent.current = Date.now();
+          props.onInput(v);
+        }
+      }}
+      onChange={(e) => {
+        dragging.current = false;
+        const v = Number((e.target as HTMLInputElement).value);
+        props.onCommit?.(v);
+        props.onInput?.(v);
+      }}
+    />
+  );
+}
+
+export function Dialog(props: { title: ComponentChildren; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [props.onClose]);
+  return (
+    <div class="overlay" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
+      <div class={`dialog ${props.wide ? 'wide' : ''}`} role="dialog" aria-modal="true">
+        <div class="dialog-head">
+          <h2>{props.title}</h2>
+          <button class="btn ghost icon sm" aria-label="Close" onClick={props.onClose}>
+            <Icon name="x" />
+          </button>
+        </div>
+        {props.children}
+      </div>
+    </div>
+  );
+}
+
+export function Collapse(props: { title: ComponentChildren; right?: ComponentChildren; children: ComponentChildren; open?: boolean }) {
+  return (
+    <details class="collapse card" open={props.open}>
+      <summary>
+        <div class="row">
+          <span class="chev">
+            <Icon name="chev" />
+          </span>
+          <h2>{props.title}</h2>
+        </div>
+        {props.right}
+      </summary>
+      {props.children}
+    </details>
+  );
+}
+
+// ---------------------------------------------------------------- formatting
+
+export function fmtClock(iso: string | null | undefined): string {
+  if (!iso) return '';
+  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+/** "4:31 PM", "tomorrow 7:04 AM" or "Sat 4:31 PM". */
+export function fmtWhen(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(new Date(now))) / 86_400_000);
+  const t = fmtClock(iso);
+  if (diff === 0) return `today ${t}`;
+  if (diff === 1) return `tomorrow ${t}`;
+  if (diff === -1) return `yesterday ${t}`;
+  return `${d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} ${t}`;
+}
+
+/** 90 -> "1:30", 3700 -> "1:01:40". */
+export function fmtDur(sec: number): string {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const ss = String(s).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
+/** Parse "90", "1:30" or "1:01:30" into seconds. */
+export function parseDur(s: string): number | null {
+  const parts = s.trim().split(':');
+  if (parts.length > 3 || parts.some((p) => !/^\d+$/.test(p))) return null;
+  const n = parts.reduce((acc, p) => acc * 60 + Number(p), 0);
+  return n > 0 ? n : null;
+}
+
+export function fmtAgo(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return 'never';
+  const s = Math.round((now - new Date(iso).getTime()) / 1000);
+  if (s < 10) return 'just now';
+  if (s < 60) return `${s}s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+export const rgbCss = (c: number[] | undefined) => (c ? `rgb(${c[0] ?? 0},${c[1] ?? 0},${c[2] ?? 0})` : 'transparent');
+
+export const offsetLabel = (min: number) => (min === 0 ? '' : `${min > 0 ? '+' : '−'}${Math.abs(min)} min`);

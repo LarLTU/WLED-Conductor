@@ -1,0 +1,14 @@
+services:
+  wled-conductor:
+    build: .
+    image: wled-conductor:latest
+    container_name: wled-conductor
+    # Host networking lets mDNS discovery find WLED controllers and keeps
+    # latency to the controllers as low as possible.
+    network_mode: host
+    environment:
+      - TZ=America/New_York # your time zone
+      - PORT=8080 # web UI port
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
