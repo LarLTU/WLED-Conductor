@@ -1,7 +1,7 @@
 // Validation for API input. Everything from the browser is treated as untrusted.
 
 import { randomUUID } from 'node:crypto';
-import type { Group, OffAction, Schedule, Settings, ShowStep } from '../shared/types.js';
+import { DEFAULT_ALERTS, type AlertFormat, type AlertSettings, type Group, type OffAction, type Schedule, type Settings, type ShowStep } from '../shared/types.js';
 import { canonicalZone } from '../shared/tz.js';
 import { parseHHMM } from './schedule.js';
 
@@ -55,7 +55,33 @@ export function schedule(v: unknown, current: Schedule): Schedule {
       out[k] = (v[k] as string).trim().padStart(5, '0');
     }
   }
+  if (v.sunStop !== undefined) {
+    if (v.sunStop !== 'sunrise' && v.sunStop !== 'time') throw new BadRequest('sunStop must be "sunrise" or "time"');
+    out.sunStop = v.sunStop;
+  }
+  if (v.days !== undefined) {
+    if (!Array.isArray(v.days) || !v.days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) throw new BadRequest('days must be a list of weekdays 0-6');
+    if (v.days.length === 0) throw new BadRequest('Pick at least one day of the week');
+    out.days = [...new Set(v.days as number[])].sort();
+  }
+  for (const k of ['dateFrom', 'dateTo'] as const) {
+    if (v[k] === undefined) continue;
+    if (v[k] === null || v[k] === '') out[k] = null;
+    else out[k] = monthDay(v[k], k === 'dateFrom' ? 'Start date' : 'End date');
+  }
+  if ((out.dateFrom === null) !== (out.dateTo === null)) throw new BadRequest('Set both dates of the date range, or neither');
   return out;
+}
+
+const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+/** "MM-DD" for a yearly date (Feb 29 allowed). */
+function monthDay(v: unknown, what: string): string {
+  const m = typeof v === 'string' ? /^(\d{1,2})-(\d{1,2})$/.exec(v.trim()) : null;
+  const mo = m ? Number(m[1]) : 0;
+  const d = m ? Number(m[2]) : 0;
+  if (!m || mo < 1 || mo > 12 || d < 1 || d > DAYS_IN_MONTH[mo - 1]) throw new BadRequest(`${what} must be a month and day like 12-01`);
+  return `${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
 export function offAction(v: unknown): OffAction {
@@ -88,7 +114,7 @@ export function groupPatch(v: unknown, current: Group): Partial<Group> {
   return out;
 }
 
-export function settingsPatch(v: unknown): Partial<Settings> {
+export function settingsPatch(v: unknown, current: Settings = { latitude: null, longitude: null, timezone: null, alerts: DEFAULT_ALERTS }): Partial<Settings> {
   if (!isObj(v)) throw new BadRequest('Expected an object');
   const out: Partial<Settings> = {};
   const coord = (x: unknown, what: string, lim: number) => {
@@ -105,6 +131,35 @@ export function settingsPatch(v: unknown): Partial<Settings> {
       if (!tz) throw new BadRequest(`Unknown time zone ${JSON.stringify(v.timezone)}. Use a name like America/New_York.`);
       out.timezone = tz;
     }
+  }
+  if (v.alerts !== undefined) out.alerts = alerts(v.alerts, current.alerts);
+  return out;
+}
+
+function alerts(v: unknown, current: AlertSettings): AlertSettings {
+  if (!isObj(v)) throw new BadRequest('alerts must be an object');
+  const out = { ...current };
+  if (v.url !== undefined) {
+    if (v.url === null || v.url === '') out.url = null;
+    else {
+      let u: URL | null = null;
+      try {
+        u = typeof v.url === 'string' && v.url.length <= 500 ? new URL(v.url.trim()) : null;
+      } catch {
+        // handled below
+      }
+      if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) throw new BadRequest('The alert address must be a web address starting with http:// or https://');
+      out.url = u.toString();
+    }
+  }
+  if (v.format !== undefined) {
+    if (!['ntfy', 'discord', 'json'].includes(v.format as string)) throw new BadRequest('Unknown alert format');
+    out.format = v.format as AlertFormat;
+  }
+  if (v.afterMinutes !== undefined) out.afterMinutes = int(v.afterMinutes, 'Alert delay (minutes)', 1, 120);
+  if (v.summary !== undefined) {
+    if (typeof v.summary !== 'boolean') throw new BadRequest('summary must be true or false');
+    out.summary = v.summary;
   }
   return out;
 }

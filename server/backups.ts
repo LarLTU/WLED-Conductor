@@ -4,7 +4,10 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { EventEmitter } from 'node:events';
 import type { BackupEntry } from '../shared/types.js';
+import type { EventLog } from './log.js';
+import type { Store } from './store.js';
 import { getText } from './wled/client.js';
 
 const KEEP_PER_KIND = 30;
@@ -34,7 +37,9 @@ export class Backups {
     for (const n of names) {
       const m = NAME_RE.exec(n);
       if (!m) continue;
-      const st = await stat(path.join(this.dirFor(controllerId), n));
+      // A file pruned by a backup running at the same time is simply skipped.
+      const st = await stat(path.join(this.dirFor(controllerId), n)).catch(() => null);
+      if (!st) continue;
       out.push({ id: n.replace(/\.json$/, ''), controllerId, at: unstamp(m[1]), kind: m[2] as BackupEntry['kind'], size: st.size });
     }
     return out.sort((a, b) => b.at.localeCompare(a.at));
@@ -77,6 +82,108 @@ export class Backups {
       for (const old of all.filter((e) => e.kind === kind).slice(KEEP_PER_KIND)) {
         await rm(path.join(this.dirFor(controllerId), `${old.id}.json`), { force: true });
       }
+    }
+  }
+}
+
+interface DeviceSource extends EventEmitter {
+  get(id: string): { online: boolean } | undefined;
+}
+
+/**
+ * Takes a backup of each controller once a day and soon after its presets
+ * change. Unchanged files aren't stored again, so this costs no space when
+ * nothing changed.
+ */
+export class AutoBackup {
+  private timer: NodeJS.Timeout | null = null;
+  private firstRun: NodeJS.Timeout | null = null;
+  private pending = new Map<string, NodeJS.Timeout>();
+  private lastRun = new Map<string, number>();
+  private running = new Map<string, Promise<void>>();
+  /** Last backup made because presets changed, per controller. */
+  private lastChange = new Map<string, number>();
+  private failing = new Set<string>();
+
+  constructor(
+    private backups: Backups,
+    private store: Store,
+    private devices: DeviceSource,
+    private log: EventLog,
+    private opts = { checkEveryMs: 3_600_000, maxAgeMs: 86_400_000, afterChangeMs: 60_000, firstCheckMs: 120_000, minChangeGapMs: 3_600_000 },
+  ) {}
+
+  start() {
+    this.devices.on('presets', this.onPresets);
+    const check = () => void this.checkAll().catch((err) => this.log.warn(`Automatic backup check failed: ${(err as Error).message}`));
+    this.timer = setInterval(check, this.opts.checkEveryMs);
+    this.firstRun = setTimeout(check, this.opts.firstCheckMs);
+  }
+
+  stop() {
+    this.devices.off('presets', this.onPresets);
+    if (this.timer) clearInterval(this.timer);
+    if (this.firstRun) clearTimeout(this.firstRun);
+    for (const t of this.pending.values()) clearTimeout(t);
+    this.pending.clear();
+  }
+
+  /**
+   * Presets changed: back up a minute later, so a burst of edits makes one
+   * backup, and at most once an hour, so an evening of editing doesn't push
+   * older (known-good) backups out of the 30 kept.
+   */
+  private onPresets = (id: string) => {
+    if (this.pending.has(id)) return;
+    const gap = (this.lastChange.get(id) ?? -Infinity) + this.opts.minChangeGapMs - Date.now();
+    this.pending.set(
+      id,
+      setTimeout(
+        () => {
+          this.pending.delete(id);
+          this.lastChange.set(id, Date.now());
+          void this.run(id, 'presets changed');
+        },
+        Math.max(this.opts.afterChangeMs, gap),
+      ),
+    );
+  };
+
+  /** Back up every online controller whose last backup is a day old or more. */
+  async checkAll() {
+    const now = Date.now();
+    for (const c of this.store.data.controllers) {
+      if (!this.devices.get(c.id)?.online) continue;
+      let last = this.lastRun.get(c.id);
+      if (last === undefined) {
+        const newest = (await this.backups.list(c.id))[0];
+        last = newest ? Date.parse(newest.at) : 0;
+      }
+      if (now - last >= this.opts.maxAgeMs) await this.run(c.id, 'daily');
+    }
+  }
+
+  private run(id: string, why: string): Promise<void> {
+    const busy = this.running.get(id);
+    if (busy) return busy;
+    const p = this.take(id, why).finally(() => this.running.delete(id));
+    this.running.set(id, p);
+    return p;
+  }
+
+  private async take(id: string, why: string) {
+    const c = this.store.data.controllers.find((x) => x.id === id);
+    if (!c || !this.devices.get(id)?.online) return;
+    this.lastRun.set(id, Date.now());
+    try {
+      const { saved } = await this.backups.take(c.id, c.host);
+      if (saved.length) this.log.info(`Backed up ${c.name} (${saved.join(' and ')}, ${why})`);
+      if (this.failing.delete(id)) this.log.info(`Automatic backups of ${c.name} are working again`);
+    } catch (err) {
+      // Warn once until it works again, not every hour.
+      if (!this.failing.has(id)) this.log.warn(`Automatic backup of ${c.name} failed: ${(err as Error).message}`);
+      this.failing.add(id);
+      this.lastRun.delete(id); // try again at the next hourly check
     }
   }
 }

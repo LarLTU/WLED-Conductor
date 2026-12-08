@@ -1,0 +1,529 @@
+// Show history, failure alerts, automatic backups and the alert formats.
+
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, mock, test } from 'node:test';
+import { DEFAULT_ALERTS, DEFAULT_SCHEDULE, type Group, type GroupRuntime, type ShowRecord } from '../shared/types.js';
+import { type AlertMessage, Alerts, postAlert } from '../server/alerts.js';
+import { AutoBackup, type Backups } from '../server/backups.js';
+import { minutes, ShowHistory, showReport } from '../server/history.js';
+import { EventLog } from '../server/log.js';
+import { Store } from '../server/store.js';
+
+const NOON = Date.UTC(2026, 11, 7, 17, 0, 0);
+const MIN = 60_000;
+
+class FakeEngine extends EventEmitter {
+  rt: Record<string, GroupRuntime> = {};
+  runtime() {
+    return this.rt;
+  }
+  set(groupId: string, over: Partial<GroupRuntime>) {
+    this.rt[groupId] = { ...runtime(), ...this.rt[groupId], ...over };
+  }
+}
+
+const runtime = (): GroupRuntime => ({
+  phase: 'off',
+  windowStart: null,
+  windowEnd: null,
+  nextStart: null,
+  nextStop: null,
+  stepIndex: null,
+  stepEndsAt: null,
+  presetId: null,
+  inSync: {},
+  notes: {},
+  hold: null,
+  playingManually: false,
+  problem: null,
+});
+
+class FakeDevices extends EventEmitter {
+  online = new Map<string, boolean>();
+  get(id: string) {
+    return this.online.has(id) ? { online: this.online.get(id)! } : undefined;
+  }
+  nameOf(id: string) {
+    return id === 'a' ? 'Tree' : id === 'b' ? 'Garage' : id;
+  }
+}
+
+let dir: string;
+let store: Store;
+let engine: FakeEngine;
+let devices: FakeDevices;
+let log: EventLog;
+
+function addGroup(over: Partial<Group> = {}): Group {
+  const g: Group = {
+    id: 'g1',
+    name: 'Yard',
+    controllerIds: ['a', 'b'],
+    steps: [{ id: 's1', presetId: 1, duration: 60 }],
+    schedule: { ...DEFAULT_SCHEDULE, mode: 'times' },
+    offAction: { type: 'power-off' },
+    brightness: null,
+    checkInterval: 10,
+    enabled: true,
+    createdAt: '',
+    ...over,
+  };
+  store.data.groups.push(g);
+  return g;
+}
+
+/** Move the clock forward and run the engine's tick, like the conductor does every second. */
+async function tickFor(ms: number, step = 1000) {
+  for (let t = 0; t < ms; t += step) {
+    mock.timers.tick(step);
+    engine.emit('tick', new Date());
+    await new Promise((r) => setImmediate(r));
+  }
+}
+
+beforeEach(() => {
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: NOON });
+  dir = mkdtempSync(path.join(tmpdir(), 'wledc-'));
+  store = new Store(dir);
+  engine = new FakeEngine();
+  devices = new FakeDevices();
+  devices.online.set('a', true).set('b', true);
+  log = new EventLog();
+});
+
+afterEach(async () => {
+  mock.timers.reset();
+  await store.flush().catch(() => {});
+  rmSync(dir, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------- history
+
+test('a show is recorded with offline time and re-syncs per controller', async () => {
+  addGroup();
+  const h = new ShowHistory(store, engine, devices);
+  const ended: ShowRecord[] = [];
+  h.on('ended', (r: ShowRecord) => ended.push(r));
+  h.start();
+  engine.set('g1', { phase: 'show' });
+  await tickFor(60_000);
+  assert.equal(store.data.history.length, 1);
+  assert.equal(store.data.history[0].end, null);
+
+  devices.online.set('b', false);
+  await tickFor(3 * MIN);
+  devices.online.set('b', true);
+  engine.emit('resync', 'g1', 'a');
+  engine.emit('resync', 'g1', 'a');
+  await tickFor(MIN);
+
+  engine.set('g1', { phase: 'off' });
+  await tickFor(1000);
+  const rec = store.data.history[0];
+  assert.ok(rec.end);
+  assert.equal(rec.endedBy, undefined);
+  assert.equal(rec.controllers.a.resyncs, 2);
+  assert.ok(Math.abs(rec.controllers.b.offlineSec - 180) <= 2, `offline ${rec.controllers.b.offlineSec}`);
+  assert.equal(ended.length, 1);
+
+  const report = showReport(rec, 'America/New_York');
+  assert.match(report.message, /Garage: offline 3 min/);
+  assert.match(report.message, /Tree: 2 re-syncs/);
+  h.stop();
+});
+
+test('a paused show ends with the reason, and the next one gets a new record', async () => {
+  addGroup();
+  const h = new ShowHistory(store, engine, devices);
+  h.start();
+  engine.set('g1', { phase: 'show' });
+  await tickFor(5000);
+  engine.set('g1', { phase: 'hold', hold: { since: new Date().toISOString(), reason: 'Stopped by user' } });
+  await tickFor(1000);
+  engine.set('g1', { phase: 'show', hold: null });
+  await tickFor(1000);
+  assert.equal(store.data.history.length, 2);
+  assert.equal(store.data.history[0].endedBy, 'Stopped by user');
+  assert.equal(store.data.history[1].end, null);
+  h.stop();
+});
+
+test('a show left open by a long restart is closed when it was last seen', async () => {
+  addGroup();
+  const seen = new Date(NOON - 60 * MIN).toISOString();
+  store.data.history.push({ id: 'old', groupId: 'g1', group: 'Yard', start: new Date(NOON - 5 * 60 * MIN).toISOString(), end: null, manual: false, seen, controllers: {} });
+  const h = new ShowHistory(store, engine, devices);
+  h.start();
+  engine.set('g1', { phase: 'show' });
+  await tickFor(1000);
+  assert.equal(store.data.history[0].end, seen);
+  assert.equal(store.data.history[0].endedBy, 'Conductor restarted');
+  assert.equal(store.data.history[1].end, null, 'a new record for the show running now');
+  h.stop();
+});
+
+// ---------------------------------------------------------------- alerts
+
+function alerts(over: Partial<typeof DEFAULT_ALERTS> = {}) {
+  store.data.settings.alerts = { ...DEFAULT_ALERTS, url: 'http://example.invalid/topic', ...over };
+  const sent: AlertMessage[] = [];
+  const history = new EventEmitter();
+  const a = new Alerts(store, devices, engine, log, history, async (_cfg, m) => {
+    sent.push(m);
+  });
+  a.start();
+  return { a, sent, history };
+}
+
+test('alert after a controller is offline for the set time during a show, and when it is back', async () => {
+  addGroup();
+  const { a, sent } = alerts({ afterMinutes: 5 });
+  engine.set('g1', { phase: 'show' });
+  devices.online.set('b', false);
+  await tickFor(4 * MIN);
+  assert.equal(sent.length, 0);
+  await tickFor(MIN + 1000);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].level, 'problem');
+  assert.match(sent[0].message, /Garage has been offline for 5 minutes during the Yard show/);
+  await tickFor(10 * MIN);
+  assert.equal(sent.length, 1, 'only one alert per outage');
+  devices.online.set('b', true);
+  await tickFor(30_000);
+  assert.equal(sent.length, 1, 'not "fixed" until it has stayed fixed for a minute');
+  await tickFor(31_000);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].level, 'ok');
+  assert.match(sent[1].title, /Garage is back online/);
+  a.stop();
+});
+
+test('no alert for a controller that is offline outside show hours', async () => {
+  addGroup();
+  const { a, sent } = alerts({ afterMinutes: 1 });
+  engine.set('g1', { phase: 'off' });
+  devices.online.set('b', false);
+  await tickFor(10 * MIN, 5000);
+  assert.equal(sent.length, 0);
+  a.stop();
+});
+
+test('out-of-step alert includes the reason; no "fixed" message when the show just ended', async () => {
+  addGroup();
+  const { a, sent } = alerts({ afterMinutes: 2 });
+  engine.set('g1', { phase: 'show', inSync: { a: true, b: false }, notes: { b: 'Preset 4 is missing' } });
+  await tickFor(2 * MIN + 1000);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].message, /Garage hasn't been showing the Yard show for 2 minutes \(Preset 4 is missing\)/);
+  engine.set('g1', { phase: 'off', inSync: {}, notes: {} });
+  await tickFor(2 * MIN);
+  assert.equal(sent.length, 1);
+  a.stop();
+});
+
+test('a schedule that cannot run alerts right away, and again when fixed', async () => {
+  addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode: 'sun' } });
+  const { a, sent } = alerts();
+  engine.set('g1', { phase: 'off', problem: 'Set your location in Settings to use sunset/sunrise.' });
+  await tickFor(3000);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].title, /Yard: the show can't run/);
+  engine.set('g1', { problem: null });
+  await tickFor(61_000);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].level, 'ok');
+  a.stop();
+});
+
+test('errors in the log are alerted at most once an hour each', async () => {
+  const { a, sent } = alerts();
+  log.error('Could not save settings: disk full');
+  log.error('Could not save settings: disk full');
+  log.warn('just a warning');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].message, 'Could not save settings: disk full');
+  mock.timers.tick(61 * MIN);
+  log.error('Could not save settings: disk full');
+  assert.equal(sent.length, 2);
+  a.stop();
+});
+
+test('the end-of-show report is sent only when turned on', async () => {
+  const rec: ShowRecord = { id: 'r', groupId: 'g1', group: 'Yard', start: new Date(NOON - 60 * MIN).toISOString(), end: new Date(NOON).toISOString(), manual: false, controllers: {} };
+  const off = alerts({ summary: false });
+  off.history.emit('ended', rec);
+  assert.equal(off.sent.length, 0);
+  off.a.stop();
+  const on = alerts({ summary: true });
+  on.history.emit('ended', rec);
+  assert.equal(on.sent.length, 1);
+  assert.equal(on.sent[0].title, 'Yard show report');
+  assert.match(on.sent[0].message, /All controllers stayed in step/);
+  on.a.stop();
+});
+
+test('alerts are off without an address, and a failing address warns once', async () => {
+  addGroup();
+  store.data.settings.alerts = { ...DEFAULT_ALERTS, url: null };
+  let calls = 0;
+  const a = new Alerts(store, devices, engine, log, new EventEmitter(), async () => {
+    calls++;
+    throw new Error('HTTP 500');
+  });
+  a.start();
+  engine.set('g1', { phase: 'show' });
+  devices.online.set('b', false);
+  await tickFor(10 * MIN, 5000);
+  assert.equal(calls, 0);
+
+  store.data.settings.alerts.url = 'http://example.invalid/x';
+  store.data.settings.alerts.afterMinutes = 1;
+  devices.online.set('a', false);
+  await tickFor(2 * MIN, 5000);
+  assert.equal(calls, 2); // Tree and Garage
+  const warnings = log.entries.filter((e) => e.level === 'warn' && /Could not send alert/.test(e.msg));
+  assert.equal(warnings.length, 1);
+  assert.ok(!log.entries.some((e) => e.level === 'error'), 'a failed alert must not log an error (it would alert again)');
+  a.stop();
+});
+
+// ---------------------------------------------------------------- automatic backups
+
+function fakeBackups(newestAt: string | null, fail = false) {
+  const taken: string[] = [];
+  const b = {
+    async list() {
+      return newestAt ? [{ id: 'x', controllerId: 'a', at: newestAt, kind: 'presets' as const, size: 1 }] : [];
+    },
+    async take(id: string) {
+      taken.push(id);
+      if (fail) throw new Error('timed out');
+      return { saved: ['presets' as const] };
+    },
+  };
+  return { b: b as unknown as Backups, taken };
+}
+
+const OPTS = { checkEveryMs: 60 * MIN, maxAgeMs: 24 * 60 * MIN, afterChangeMs: MIN, firstCheckMs: 2 * MIN, minChangeGapMs: 0 };
+
+async function settle(ms: number) {
+  for (let t = 0; t < ms; t += MIN) {
+    mock.timers.tick(Math.min(MIN, ms - t));
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  }
+}
+
+test('daily backups: an old backup is refreshed, then not again for a day', async () => {
+  store.data.controllers.push({ id: 'a', name: 'Tree', host: 'tree', addedAt: '' });
+  const { b, taken } = fakeBackups(new Date(NOON - 2 * 24 * 60 * MIN).toISOString());
+  const auto = new AutoBackup(b, store, devices, log, OPTS);
+  auto.start();
+  await settle(3 * MIN);
+  assert.deepEqual(taken, ['a']);
+  await settle(5 * 60 * MIN);
+  assert.equal(taken.length, 1);
+  await settle(20 * 60 * MIN);
+  assert.equal(taken.length, 2);
+  auto.stop();
+});
+
+test('a burst of preset changes makes one backup a minute later', async () => {
+  store.data.controllers.push({ id: 'a', name: 'Tree', host: 'tree', addedAt: '' });
+  const { b, taken } = fakeBackups(new Date(NOON).toISOString());
+  const auto = new AutoBackup(b, store, devices, log, { ...OPTS, firstCheckMs: 10 * 60 * MIN });
+  auto.start();
+  devices.emit('presets', 'a');
+  await settle(MIN / 2);
+  devices.emit('presets', 'a');
+  assert.equal(taken.length, 0);
+  await settle(2 * MIN);
+  assert.deepEqual(taken, ['a']);
+  assert.ok(log.entries.some((e) => /Backed up Tree \(presets, presets changed\)/.test(e.msg)));
+  auto.stop();
+});
+
+test('a failing automatic backup warns once and is retried at the next hourly check', async () => {
+  store.data.controllers.push({ id: 'a', name: 'Tree', host: 'tree', addedAt: '' });
+  const { b, taken } = fakeBackups(null, true);
+  const auto = new AutoBackup(b, store, devices, log, OPTS);
+  auto.start();
+  await settle(3 * 60 * MIN);
+  assert.ok(taken.length >= 3, `retried hourly (${taken.length})`);
+  assert.equal(log.entries.filter((e) => /Automatic backup of Tree failed/.test(e.msg)).length, 1);
+  auto.stop();
+});
+
+// ---------------------------------------------------------------- alert formats (real HTTP)
+
+test('alert formats: ntfy, Discord and JSON', async () => {
+  mock.timers.reset();
+  const got: { headers: Record<string, string | string[] | undefined>; body: string }[] = [];
+  let status = 200;
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      got.push({ headers: req.headers, body });
+      res.writeHead(status, status === 301 ? { location: 'https://elsewhere.example/' } : {}).end(status === 200 ? 'ok' : 'nope');
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/topic`;
+  try {
+    const m: AlertMessage = { title: 'Lichterkette ist offline', message: 'Garage has been offline.', level: 'problem' };
+    await postAlert({ ...DEFAULT_ALERTS, url, format: 'ntfy' }, m);
+    assert.equal(got[0].body, 'Garage has been offline.');
+    assert.equal(got[0].headers.title, 'Lichterkette ist offline');
+    assert.equal(got[0].headers.priority, 'high');
+
+    await postAlert({ ...DEFAULT_ALERTS, url, format: 'ntfy' }, { ...m, title: 'Bäume offline' });
+    assert.match(String(got[1].headers.title), /^=\?UTF-8\?B\?/);
+
+    await postAlert({ ...DEFAULT_ALERTS, url, format: 'discord' }, m);
+    assert.deepEqual(JSON.parse(got[2].body), { username: 'WLED Conductor', content: '**Lichterkette ist offline**\nGarage has been offline.' });
+
+    await postAlert({ ...DEFAULT_ALERTS, url, format: 'json' }, m);
+    const j = JSON.parse(got[3].body);
+    assert.equal(j.title, m.title);
+    assert.equal(j.level, 'problem');
+
+    // User name and password in the address are sent as Basic auth (fetch refuses them in the URL).
+    const authed = url.replace('http://', 'http://me:s%3Acret@');
+    await postAlert({ ...DEFAULT_ALERTS, url: authed, format: 'ntfy' }, m);
+    assert.equal(got[4].headers.authorization, `Basic ${Buffer.from('me:s:cret').toString('base64')}`);
+    // A literal "%" in the password must not break sending.
+    await postAlert({ ...DEFAULT_ALERTS, url: url.replace('http://', 'http://me:50%off@'), format: 'ntfy' }, m);
+    assert.equal(got[5].headers.authorization, `Basic ${Buffer.from('me:50%off').toString('base64')}`);
+
+    status = 403;
+    await assert.rejects(postAlert({ ...DEFAULT_ALERTS, url, format: 'json' }, m), /HTTP 403/);
+    status = 301;
+    await assert.rejects(postAlert({ ...DEFAULT_ALERTS, url, format: 'json' }, m), /redirects/);
+  } finally {
+    server.close();
+  }
+});
+
+// ---------------------------------------------------------------- review follow-ups
+
+test('a controller that keeps dropping out still alerts', async () => {
+  addGroup();
+  const { a, sent } = alerts({ afterMinutes: 2 });
+  engine.set('g1', { phase: 'show' });
+  for (let i = 0; i < 4; i++) {
+    devices.online.set('b', false);
+    await tickFor(40_000);
+    devices.online.set('b', true);
+    await tickFor(20_000);
+  }
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].title, /Garage is offline/);
+  a.stop();
+});
+
+test('no "back in step" when an out-of-step controller goes offline instead', async () => {
+  addGroup();
+  const { a, sent } = alerts({ afterMinutes: 1 });
+  engine.set('g1', { phase: 'show', inSync: { a: true, b: false } });
+  await tickFor(61_000);
+  assert.equal(sent.length, 1);
+  devices.online.set('b', false);
+  engine.set('g1', { inSync: { a: true, b: false } });
+  await tickFor(3 * MIN, 5000);
+  assert.ok(!sent.some((m) => /back in step/.test(m.title)), sent.map((m) => m.title).join(', '));
+  a.stop();
+});
+
+test('no "schedule fixed" when the group is turned off instead', async () => {
+  const g = addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode: 'sun' } });
+  const { a, sent } = alerts();
+  engine.set('g1', { phase: 'off', problem: 'Set your location in Settings to use sunset/sunrise.' });
+  await tickFor(2000);
+  g.enabled = false;
+  engine.set('g1', { phase: 'disabled' });
+  await tickFor(2 * MIN, 5000);
+  assert.equal(sent.length, 1);
+  a.stop();
+});
+
+test('re-syncs do not rewrite the saved setup each time', async () => {
+  addGroup();
+  const h = new ShowHistory(store, engine, devices);
+  h.start();
+  engine.set('g1', { phase: 'show' });
+  await tickFor(2000);
+  let saves = 0;
+  const update = store.update.bind(store);
+  store.update = (fn) => {
+    saves++;
+    return update(fn);
+  };
+  for (let i = 0; i < 30; i++) {
+    engine.emit('resync', 'g1', 'a');
+    await tickFor(10_000);
+  }
+  assert.ok(saves <= 2, `saved ${saves} times for 30 re-syncs in 5 minutes`);
+  assert.equal(store.data.history[0].controllers.a.resyncs, 30);
+  h.stop();
+});
+
+test('offline time so far is saved while the show runs, and a removed controller stops counting', async () => {
+  addGroup();
+  const h = new ShowHistory(store, engine, devices);
+  h.start();
+  engine.set('g1', { phase: 'show' });
+  await tickFor(MIN);
+  devices.online.set('b', false);
+  await tickFor(6 * MIN, 5000);
+  const live = store.data.history[0].controllers.b.offlineSec;
+  assert.ok(live >= 4 * 60, `offline so far: ${live}`);
+  store.data.groups[0].controllerIds = ['a'];
+  await tickFor(5000);
+  const atRemoval = store.data.history[0].controllers.b.offlineSec;
+  await tickFor(10 * MIN, 5000);
+  engine.set('g1', { phase: 'off' });
+  await tickFor(1000);
+  assert.ok(store.data.history[0].controllers.b.offlineSec - atRemoval <= 5, 'no offline time after it left the group');
+  h.stop();
+});
+
+test('back-to-back windows (a 24 h set-time show) get one record each', async () => {
+  addGroup();
+  const h = new ShowHistory(store, engine, devices);
+  h.start();
+  engine.set('g1', { phase: 'show', windowStart: '2026-12-06T22:00:00.000Z' });
+  await tickFor(2000);
+  engine.set('g1', { windowStart: '2026-12-07T22:00:00.000Z' });
+  await tickFor(2000);
+  assert.equal(store.data.history.length, 2);
+  assert.ok(store.data.history[0].end);
+  assert.equal(store.data.history[1].end, null);
+  h.stop();
+});
+
+test('change-triggered backups happen at most once an hour', async () => {
+  store.data.controllers.push({ id: 'a', name: 'Tree', host: 'tree', addedAt: '' });
+  const { b, taken } = fakeBackups(new Date(NOON).toISOString());
+  const auto = new AutoBackup(b, store, devices, log, { ...OPTS, firstCheckMs: 10 * 60 * MIN, minChangeGapMs: 60 * MIN });
+  auto.start();
+  devices.emit('presets', 'a');
+  await settle(2 * MIN);
+  assert.equal(taken.length, 1);
+  devices.emit('presets', 'a');
+  await settle(30 * MIN);
+  assert.equal(taken.length, 1);
+  await settle(40 * MIN);
+  assert.equal(taken.length, 2);
+  auto.stop();
+});
+
+test('durations never read "1 h 60 min"', () => {
+  assert.equal(minutes(7180), '2 h 0 min');
+  assert.equal(minutes(3599), '1 h 0 min');
+  assert.equal(minutes(59 * 60), '59 min');
+});

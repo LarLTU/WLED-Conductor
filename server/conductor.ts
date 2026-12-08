@@ -51,6 +51,8 @@ export class Conductor extends EventEmitter {
   private boundaryTimer: NodeJS.Timeout | null = null;
   /** When the engine last ran (for the health check). */
   lastTickAt = 0;
+  /** Listener errors already logged, so a repeating one is logged once. */
+  private listenerErrors = new Set<string>();
 
   constructor(
     private store: Store,
@@ -135,6 +137,18 @@ export class Conductor extends EventEmitter {
     }
     this.lastTickAt = Date.now();
     this.scheduleBoundary(now);
+    // History and alerts listen to this. A bug in one must never stop the show,
+    // or the other listener.
+    for (const listener of this.listeners('tick')) {
+      try {
+        (listener as (now: Date) => void)(now);
+      } catch (err) {
+        const msg = `Internal error after a tick: ${(err as Error).message}`;
+        if (!this.listenerErrors.has(msg)) this.log.error(msg);
+        if (this.listenerErrors.size > 50) this.listenerErrors.clear();
+        this.listenerErrors.add(msg);
+      }
+    }
     this.emit('change');
   }
 
@@ -394,6 +408,11 @@ export class Conductor extends EventEmitter {
       if (!ok) {
         const was = !conn.state.on ? 'off' : conn.state.ps > 0 ? `preset ${conn.state.ps}` : 'a manual change';
         this.log.warn(`${g.name}: re-syncing ${name} (was ${was}) → preset ${step.presetId}`);
+        try {
+          this.emit('resync', g.id, id);
+        } catch {
+          // history only; never let it stop a re-sync
+        }
         this.applyStep(g, step, [id]);
       } else {
         this.log.info(`${g.name}: restoring brightness ${g.brightness} on ${name}`);

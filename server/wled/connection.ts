@@ -287,7 +287,12 @@ export class DeviceConnection extends EventEmitter {
     };
     const pmt = raw.fs?.pmt;
     if (typeof pmt === 'number') {
-      if (this.presetsModified !== null && pmt !== this.presetsModified) void this.refreshPresets().catch(() => {});
+      if (this.presetsModified !== null && pmt !== this.presetsModified) {
+        // Presets were saved on the controller (in the WLED app or by a restore).
+        void this.refreshPresets()
+          .then(() => this.emit('presets'))
+          .catch(() => {});
+      }
       this.presetsModified = pmt;
     }
   }

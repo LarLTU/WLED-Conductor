@@ -6,7 +6,7 @@
 import { EventEmitter } from 'node:events';
 import { copyFile, mkdir, open, readFile, rename } from 'node:fs/promises';
 import path from 'node:path';
-import type { Controller, Group, Settings } from '../shared/types.js';
+import { DEFAULT_ALERTS, DEFAULT_SCHEDULE, type Controller, type Group, type Settings, type ShowRecord } from '../shared/types.js';
 
 export interface PersistedRuntime {
   /** windowKey is only present in files written by older versions. */
@@ -22,15 +22,34 @@ export interface Data {
   groups: Group[];
   settings: Settings;
   runtime: Record<string, PersistedRuntime>;
+  /** Recent shows, oldest first. */
+  history: ShowRecord[];
 }
 
 const EMPTY: Data = {
   version: 1,
   controllers: [],
   groups: [],
-  settings: { latitude: null, longitude: null, timezone: null },
+  settings: { latitude: null, longitude: null, timezone: null, alerts: DEFAULT_ALERTS },
   runtime: {},
+  history: [],
 };
+
+/** Drop damaged history records rather than let them break the show engine. */
+function validRecord(r: unknown): r is ShowRecord {
+  const x = r as ShowRecord;
+  return (
+    !!x &&
+    typeof x === 'object' &&
+    typeof x.id === 'string' &&
+    typeof x.groupId === 'string' &&
+    typeof x.start === 'string' &&
+    (x.end === null || typeof x.end === 'string') &&
+    !!x.controllers &&
+    typeof x.controllers === 'object' &&
+    Object.values(x.controllers).every((c) => !!c && typeof c.resyncs === 'number' && typeof c.offlineSec === 'number')
+  );
+}
 
 type ReadResult = { ok: true; data: Data } | { ok: false; missing: boolean; error: string };
 
@@ -44,8 +63,10 @@ async function readData(file: string): Promise<ReadResult> {
         ...structuredClone(EMPTY),
         ...raw,
         controllers: Array.isArray(raw.controllers) ? raw.controllers : [],
-        groups: Array.isArray(raw.groups) ? raw.groups : [],
-        settings: { ...EMPTY.settings, ...raw.settings },
+        // Fill in fields added in later versions.
+        groups: Array.isArray(raw.groups) ? raw.groups.map((g: Group) => ({ ...g, schedule: { ...DEFAULT_SCHEDULE, ...g.schedule } })) : [],
+        settings: { ...EMPTY.settings, ...raw.settings, alerts: { ...DEFAULT_ALERTS, ...raw.settings?.alerts } },
+        history: Array.isArray(raw.history) ? raw.history.filter(validRecord) : [],
         runtime: raw.runtime ?? {},
       },
     };

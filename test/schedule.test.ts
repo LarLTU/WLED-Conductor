@@ -108,3 +108,110 @@ test('polar transition day is explained as polar, not as bad offsets', () => {
   assert.equal(r.next, null);
   assert.match(r.problem ?? '', /doesn't set or doesn't rise/);
 });
+
+// ---------------------------------------------------------------- curfew, weekdays, date ranges
+
+const NY: Settings = { ...HOME, timezone: 'America/New_York' };
+const times = (over: Partial<Schedule> = {}): Schedule => ({ ...sun(), mode: 'times', startTime: '17:00', stopTime: '23:00', ...over });
+
+test('sunset → set time stops at the curfew', () => {
+  const r = computeWindow(sun({ sunStop: 'time', stopTime: '23:00' }), NY, new Date('2026-12-07T17:00:00Z'));
+  near(r.next!.start, '2026-12-07T21:27:00Z');
+  assert.equal(r.next!.end!.toISOString(), '2026-12-08T04:00:00.000Z'); // 23:00 EST
+  assert.equal(r.problem, undefined);
+});
+
+test('sunset → set time past midnight', () => {
+  const r = computeWindow(sun({ sunStop: 'time', stopTime: '00:30' }), NY, new Date('2026-12-07T17:00:00Z'));
+  assert.equal(r.next!.end!.toISOString(), '2026-12-08T05:30:00.000Z'); // 00:30 EST
+});
+
+test('a curfew before sunset skips those nights and finds the next show later in the year', () => {
+  // NYC sunset in late June is about 8:31 PM EDT, so a 20:00 stop gives no show.
+  const now = new Date('2026-06-21T16:00:00Z');
+  const r = computeWindow(sun({ sunStop: 'time', stopTime: '20:00', startOffsetMin: 0 }), NY, now);
+  assert.equal(r.current, null);
+  assert.ok(r.next && r.next.start.getTime() - now.getTime() > 30 * 86_400_000, 'next show should be weeks away');
+  assert.ok(r.next.end!.getTime() - r.next.start.getTime() < 60 * 60_000);
+  assert.equal(r.problem, undefined);
+});
+
+test('weekdays: a Friday/Saturday show on a Monday waits for Friday', () => {
+  const r = computeWindow(times({ days: [5, 6] }), NY, new Date('2026-12-07T17:00:00Z')); // Monday
+  assert.equal(r.next?.start.toISOString(), '2026-12-11T22:00:00.000Z'); // Fri 17:00 EST
+});
+
+test('weekdays: a show that started Saturday keeps running past midnight into Sunday', () => {
+  const r = computeWindow(times({ days: [6], stopTime: '01:00' }), NY, new Date('2026-12-13T05:30:00Z')); // Sun 00:30 EST
+  assert.equal(r.current?.start.toISOString(), '2026-12-12T22:00:00.000Z');
+});
+
+test('weekdays apply to sunset shows in the chosen time zone', () => {
+  const r = computeWindow(sun({ days: [0] }), NY, new Date('2026-12-07T17:00:00Z')); // Monday
+  near(r.next!.start, '2026-12-13T21:28:00Z'); // Sunday's sunset
+});
+
+test('a date range across New Year', () => {
+  const s = times({ dateFrom: '12-01', dateTo: '01-06' });
+  assert.equal(computeWindow(s, NY, new Date('2026-12-31T17:00:00Z')).next?.start.toISOString(), '2026-12-31T22:00:00.000Z');
+  assert.equal(computeWindow(s, NY, new Date('2027-01-06T17:00:00Z')).next?.start.toISOString(), '2027-01-06T22:00:00.000Z');
+  // After Jan 6 the next show is Dec 1.
+  assert.equal(computeWindow(s, NY, new Date('2027-01-07T17:00:00Z')).next?.start.toISOString(), '2027-12-01T22:00:00.000Z');
+});
+
+test('a date range within the year', () => {
+  const s = sun({ dateFrom: '10-25', dateTo: '10-31' });
+  const r = computeWindow(s, NY, new Date('2026-12-07T17:00:00Z'));
+  near(r.next!.start, '2027-10-25T22:00:00Z', 15); // around 6:00 PM EDT
+});
+
+test('a stop time before noon is the next morning, even on long winter nights', () => {
+  const r = computeWindow(sun({ sunStop: 'time', stopTime: '08:45', startOffsetMin: -60 }), NY, new Date('2026-12-07T17:00:00Z'));
+  near(r.next!.start, '2026-12-07T20:28:00Z');
+  assert.equal(r.next!.end!.toISOString(), '2026-12-08T13:45:00.000Z'); // 08:45 EST
+});
+
+test('a stop time in the afternoon never gives a show, and says why', () => {
+  const r = computeWindow(sun({ sunStop: 'time', stopTime: '15:00' }), NY, new Date('2026-12-07T17:00:00Z'));
+  assert.equal(r.next, null);
+  assert.match(r.problem ?? '', /stop time/);
+  // With a date range out of season it still blames the stop time, not the sun.
+  const r2 = computeWindow(sun({ sunStop: 'time', stopTime: '15:00', dateFrom: '12-01', dateTo: '01-06' }), NY, new Date('2026-07-01T17:00:00Z'));
+  assert.match(r2.problem ?? '', /stop time/);
+});
+
+test('days and dates that never come give a clear problem', () => {
+  const r = computeWindow(times({ dateFrom: '02-29', dateTo: '02-29' }), NY, new Date('2026-12-07T17:00:00Z'));
+  assert.equal(r.next, null);
+  assert.match(r.problem ?? '', /No show in the next year/);
+});
+
+test('the year look-ahead is cached, so the engine stays fast out of season', () => {
+  const s = sun({ dateFrom: '12-01', dateTo: '01-06' });
+  const now = new Date('2027-01-07T17:00:00Z');
+  const first = computeWindow(s, NY, now);
+  const t0 = performance.now();
+  for (let i = 0; i < 100; i++) computeWindow(s, NY, new Date(now.getTime() + i * 1000));
+  const per = (performance.now() - t0) / 100;
+  assert.ok(per < 5, `${per.toFixed(2)} ms per call`);
+  assert.equal(computeWindow(s, NY, now).next?.start.toISOString(), first.next?.start.toISOString());
+});
+
+test('a sunset show starting after midnight never runs until the next evening', () => {
+  const r = computeWindow(sun({ sunStop: 'time', stopTime: '23:00', startOffsetMin: 480 }), NY, new Date('2026-12-07T17:00:00Z'));
+  assert.equal(r.current, null);
+  assert.equal(r.next, null);
+  assert.match(r.problem ?? '', /stop time/);
+});
+
+test('curfew nights shorter than 15 minutes are skipped', () => {
+  const r = computeWindow(sun({ sunStop: 'time', stopTime: '20:00', startOffsetMin: 0 }), NY, new Date('2026-06-21T16:00:00Z'));
+  assert.ok(r.next);
+  assert.ok(r.next.end!.getTime() - r.next.start.getTime() >= 15 * 60_000);
+});
+
+test('the look-ahead cache is not used after the clock is set back', () => {
+  const s = times({ dateFrom: '12-01', dateTo: '01-06', startTime: '17:01' });
+  assert.equal(computeWindow(s, NY, new Date('2027-01-07T17:00:00Z')).next?.start.toISOString(), '2027-12-01T22:01:00.000Z');
+  assert.equal(computeWindow(s, NY, new Date('2026-06-01T17:00:00Z')).next?.start.toISOString(), '2026-12-01T22:01:00.000Z');
+});

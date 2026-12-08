@@ -67,3 +67,27 @@ test('the activity log survives a restart and folds repeated lines', async () =>
     ],
   );
 });
+
+test('a setup saved by an older version loads with the new fields filled in', async () => {
+  writeFileSync(
+    path.join(dir, 'conductor.json'),
+    JSON.stringify({
+      version: 1,
+      controllers: [],
+      groups: [{ id: 'g', name: 'Yard', controllerIds: [], steps: [], schedule: { mode: 'times', startOffsetMin: 0, stopOffsetMin: 0, startTime: '17:00', stopTime: '23:00' } }],
+      settings: { latitude: 1, longitude: 2 },
+      runtime: {},
+    }),
+  );
+  const s = new Store(dir);
+  await s.load();
+  const sch = s.data.groups[0].schedule;
+  assert.equal(sch.startTime, '17:00');
+  assert.equal(sch.sunStop, 'sunrise');
+  assert.deepEqual(sch.days, [0, 1, 2, 3, 4, 5, 6]);
+  assert.equal(sch.dateFrom, null);
+  assert.equal(s.data.settings.latitude, 1);
+  assert.equal(s.data.settings.timezone, null);
+  assert.deepEqual(s.data.settings.alerts, { url: null, format: 'ntfy', afterMinutes: 5, summary: false });
+  assert.deepEqual(s.data.history, []);
+});

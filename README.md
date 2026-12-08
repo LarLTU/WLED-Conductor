@@ -18,7 +18,9 @@ It runs on anything that runs Node.js 20+ or Docker: a Raspberry Pi, a mini PC, 
 - **Live status** for every controller over WLED's WebSocket: online/offline, current preset, effect, colors, brightness, firmware and LED count. It falls back to HTTP polling if the socket is unavailable.
 - **Shows**:
   - Ordered steps (preset + duration), built by hand or **imported from an existing WLED playlist preset**.
-  - Schedules: sunset → sunrise with minute offsets, fixed daily times (runs past midnight), always on, or manual only.
+  - Schedules: sunset → sunrise with minute offsets, sunset → a set stop time (a curfew such as 23:00), fixed daily times (runs past midnight), always on, or manual only.
+  - Pick the **days of the week** and a yearly **date range** (e.g. Dec 1 – Jan 6), so the show stops by itself after the season.
+  - A **time zone** setting for set times, in case the server's own zone is wrong.
   - When the show ends, turn everything off or run a preset (e.g. your "Off" preset).
   - Positions are computed from the show's start time, so restarting the conductor resumes on the right step instead of starting over.
 - **Automatic re-sync**: a controller that drifts (rebooted, turned off, changed by hand) is put back on the current step. Each controller is re-synced at most once every *N* seconds (default 10).
@@ -27,7 +29,9 @@ It runs on anything that runs Node.js 20+ or Docker: a Raspberry Pi, a mini PC, 
 - **Master brightness** for the whole group, applied on top of every preset.
 - **Preset matrix** listing which preset numbers exist on which controller. Steps flag presets that are missing on a controller.
 - **Quick look**: push one effect, palette and colors to every segment of every controller in a group, for checking wiring.
-- **Backups**: the conductor keeps copies of each controller's `presets.json` and `cfg.json`. It takes one when you add a controller and another before every restore, and keeps up to 30 of each. You can download any copy or restore presets from it or from a file.
+- **Backups**: the conductor keeps copies of each controller's `presets.json` and `cfg.json`. It takes one when you add a controller, before every restore, once a day, and about a minute after presets are saved on the controller (at most once an hour). Unchanged files aren't stored again, and up to 30 of each are kept. You can download any copy or restore presets from it or from a file.
+- **Alerts** to your phone through [ntfy](https://ntfy.sh), a Discord webhook, or any JSON webhook (Home Assistant and others): when a controller is offline or out of step for a few minutes during a show, when a schedule can't run, and when something goes wrong in the conductor. Optionally a short report when each show ends.
+- **Recent shows** on the Activity tab: when each show ran, and per controller how long it was offline and how often it had to be put back on the show.
 - **Activity log** of scene changes, re-syncs and connection events. It is kept across restarts (`DATA_DIR/activity.jsonl`), and the same lines go to stdout for `docker logs`.
 
 ## How syncing works
@@ -113,7 +117,7 @@ Data goes to `/var/lib/wled-conductor`. The service runs as an unprivileged dyna
 
 Everything else is set in the UI and stored in `DATA_DIR`:
 
-- `conductor.json`: controllers, groups, schedules and settings. A copy is kept as `conductor.json.bak` and restored automatically if the main file is ever unreadable (e.g. after a power cut); the UI tells you when that happens.
+- `conductor.json`: controllers, groups, schedules, settings and the recent-shows history. A copy is kept as `conductor.json.bak` and restored automatically if the main file is ever unreadable (e.g. after a power cut); the UI tells you when that happens.
 - `activity.jsonl`: the activity log (rotated at about 1 MB).
 - `backups/`: copies of each controller's `presets.json` and `cfg.json`.
 
@@ -174,7 +178,8 @@ All endpoints are JSON. The UI receives a full snapshot over `GET /api/live` (We
 | PATCH/DELETE | `/api/groups/:id` | Update steps, schedule, members… / delete |
 | POST | `/api/groups/:id/import-playlist` | `{controllerId, presetId}` |
 | POST | `/api/groups/:id/actions` | `{action: start\|stop\|next\|prev\|jump\|hold\|resume\|preset\|power\|look, …}` |
-| PATCH | `/api/settings` | `{latitude, longitude}` |
+| PATCH | `/api/settings` | `{latitude, longitude, timezone, alerts: {url, format, afterMinutes, summary}}` |
+| POST | `/api/alerts/test` | Send a test alert with the saved alert settings |
 | POST | `/api/discovery/rescan` · `/api/discovery/scan` | mDNS re-query · subnet scan `{subnet}` |
 
 ## License

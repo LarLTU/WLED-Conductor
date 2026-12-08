@@ -338,3 +338,31 @@ test('a controller that reboots quickly during the day gets the off command agai
   assert.equal(a.sent.length, 2);
   assert.equal(a.state.on, false);
 });
+
+test('an error in a tick listener (history, alerts) never stops the show', async () => {
+  const a = devices.add('a');
+  addGroup({});
+  const log = (conductor as unknown as { log: EventLog }).log;
+  conductor.on('tick', () => {
+    throw new Error('boom');
+  });
+  conductor.start();
+  await advance(100);
+  assert.deepEqual(a.sent[0], { on: true, ps: 1, udpn: { nn: true } });
+  await advance(61_000);
+  assert.deepEqual(a.sent.at(-1), { on: true, ps: 2, udpn: { nn: true } }, 'steps keep changing');
+  assert.equal(log.entries.filter((e) => e.level === 'error').length, 1, 'logged once, not every second');
+});
+
+test('one failing tick listener does not stop the others', async () => {
+  devices.add('a');
+  addGroup({});
+  let calls = 0;
+  conductor.on('tick', () => {
+    throw new Error('history broke');
+  });
+  conductor.on('tick', () => calls++);
+  conductor.start();
+  await advance(5000);
+  assert.ok(calls >= 5, `second listener ran ${calls} times`);
+});

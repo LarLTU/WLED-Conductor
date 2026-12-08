@@ -4,8 +4,9 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { WebSocket } from 'ws';
 import { sanitizePatch } from '../shared/look.js';
-import type { Catalog, Controller, Group, LiveMessage, Snapshot } from '../shared/types.js';
+import { DEFAULT_SCHEDULE, type Catalog, type Controller, type Group, type LiveMessage, type Snapshot } from '../shared/types.js';
 import { localZone } from '../shared/tz.js';
+import type { Alerts } from './alerts.js';
 import type { Backups } from './backups.js';
 import type { Conductor } from './conductor.js';
 import type { Devices } from './devices.js';
@@ -24,6 +25,7 @@ export interface Ctx {
   discovery: Discovery;
   backups: Backups;
   log: EventLog;
+  alerts: Alerts;
   version: string;
   /** Extra origins (e.g. "https://lights.example.com") allowed to use the API, for reverse proxies that rewrite Host. */
   allowedOrigins?: string[];
@@ -44,13 +46,14 @@ export function buildSnapshot(ctx: Ctx): Snapshot {
     settings: store.data.settings,
     sun: sunInfo(store),
     log: log.entries.slice(-150),
+    history: store.data.history.slice(-30).reverse(),
     discovery: { enabled: discovery.enabled, scanning: discovery.scanning, subnets: localPrefixes() },
     server: { version: ctx.version, timezone: localZone(), notice: ctx.store.loadProblem },
   };
 }
 
 function sunInfo(store: Store): Snapshot['sun'] {
-  const sched = { mode: 'sun' as const, startOffsetMin: 0, stopOffsetMin: 0, startTime: '', stopTime: '' };
+  const sched = { ...DEFAULT_SCHEDULE, mode: 'sun' as const };
   const r = computeWindow(sched, store.data.settings, new Date());
   const w = r.current ?? r.next;
   return w && w.end ? { sunset: w.start.toISOString(), sunrise: w.end.toISOString() } : null;
@@ -311,7 +314,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       name: v.name(req.body?.name, 'Group name'),
       controllerIds: [],
       steps: [],
-      schedule: { mode: 'sun', startOffsetMin: -1, stopOffsetMin: -2, startTime: '17:00', stopTime: '23:00' },
+      schedule: { ...DEFAULT_SCHEDULE, startOffsetMin: -1, stopOffsetMin: -2 },
       offAction: { type: 'power-off' },
       brightness: null,
       checkInterval: 10,
@@ -444,13 +447,24 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
 
   // ---------------------------------------------------------------- settings & discovery
   app.patch<{ Body: unknown }>('/api/settings', async (req) => {
-    const patch = v.settingsPatch(req.body);
+    const patch = v.settingsPatch(req.body, store.data.settings);
     const zoneBefore = appZone(store.data.settings);
     store.update((d) => Object.assign(d.settings, patch));
     const zone = appZone(store.data.settings);
     if (zone !== zoneBefore) log.info(`Time zone set to ${zone}${store.data.settings.timezone ? '' : " (the server's)"}`);
-    conductor.scheduleEdited(store.data.groups.map((g) => g.id));
+    // Location and time zone move show times; alert settings don't.
+    if (patch.latitude !== undefined || patch.longitude !== undefined || patch.timezone !== undefined) conductor.scheduleEdited(store.data.groups.map((g) => g.id));
     return store.data.settings;
+  });
+
+  app.post('/api/alerts/test', async () => {
+    if (!store.data.settings.alerts.url) throw new BadRequest('Set an alert address first');
+    try {
+      await ctx.alerts.test();
+    } catch (err) {
+      throw new BadRequest(`The test alert could not be sent: ${(err as Error).message}`);
+    }
+    return { ok: true };
   });
 
   app.post('/api/discovery/rescan', async () => {

@@ -35,7 +35,9 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
   const sun = snap.sun;
   const noLocation = snap.settings.latitude == null || snap.settings.longitude == null;
   const zone = appZoneOf(snap);
-  const mismatch = sched.mode === 'times' ? zoneMismatch(zone) : null;
+  // Set times, a set stop time and weekday/date filters all follow the app's clock.
+  const usesClock = sched.mode === 'times' || (sched.mode === 'sun' && (sched.sunStop === 'time' || (sched.days ?? []).length < 7 || sched.dateFrom !== null));
+  const mismatch = usesClock ? zoneMismatch(zone) : null;
   const offPresets = [...presets.values()].filter((p) => p.playlistOn.length === 0);
 
   return (
@@ -96,12 +98,39 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
                 Start (minutes from sunset)
                 <IntInput min={-720} max={720} value={sched.startOffsetMin} onChange={(n) => set('startOffsetMin', n)} />
               </label>
-              <label class="field">
-                Stop (minutes from sunrise)
-                <IntInput min={-720} max={720} value={sched.stopOffsetMin} onChange={(n) => set('stopOffsetMin', n)} />
-              </label>
+              <div class="field">
+                Stop at
+                <div class="segmented" role="radiogroup" aria-label="Stop at">
+                  <button role="radio" aria-checked={sched.sunStop === 'sunrise'} class={sched.sunStop === 'sunrise' ? 'on' : ''} onClick={() => set('sunStop', 'sunrise')}>
+                    Sunrise
+                  </button>
+                  <button role="radio" aria-checked={sched.sunStop === 'time'} class={sched.sunStop === 'time' ? 'on' : ''} onClick={() => set('sunStop', 'time')}>
+                    A set time
+                  </button>
+                </div>
+              </div>
+              {sched.sunStop === 'time' ? (
+                <label class="field">
+                  Stop time
+                  <input type="time" value={sched.stopTime} onInput={(e) => set('stopTime', (e.target as HTMLInputElement).value)} />
+                </label>
+              ) : (
+                <label class="field">
+                  Stop (minutes from sunrise)
+                  <IntInput min={-720} max={720} value={sched.stopOffsetMin} onChange={(n) => set('stopOffsetMin', n)} />
+                </label>
+              )}
             </div>
-            {sun && (
+            {sun && sched.sunStop === 'time' && (
+              <div class="muted small">
+                Sunset {fmtClock(sun.sunset)}
+                {sched.startOffsetMin ? ` ${offsetLabel(sched.startOffsetMin)}` : ''} → show starts{' '}
+                <b>{fmtClock(new Date(new Date(sun.sunset).getTime() + sched.startOffsetMin * 60000).toISOString())}</b> and ends at <b>{wallTime(sched.stopTime)}</b>{' '}
+                ({zone} time). A stop time after noon is the same evening, and there's no show on nights when the show would start after it. A stop
+                time before noon is the next morning.
+              </div>
+            )}
+            {sun && sched.sunStop !== 'time' && (
               <div class="muted small">
                 Sunset {fmtClock(sun.sunset)}
                 {sched.startOffsetMin ? ` ${offsetLabel(sched.startOffsetMin)}` : ''} → show starts{' '}
@@ -124,9 +153,18 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
               <input type="time" value={sched.stopTime} onInput={(e) => set('stopTime', (e.target as HTMLInputElement).value)} />
             </label>
             <div class="muted small" style={{ alignSelf: 'flex-end', paddingBottom: 9 }}>
-              Every day, {zone} time.
+              {zone} time.
             </div>
           </div>
+        )}
+        {(sched.mode === 'sun' || sched.mode === 'times') && (
+          <DaysAndDates
+            sched={sched}
+            onChange={(p) => {
+              setSched((x) => ({ ...x, ...p }));
+              setDirty(true);
+            }}
+          />
         )}
         {mismatch && (
           <div class="notice warn">
@@ -198,5 +236,89 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
         </label>
       </div>
     </div>
+  );
+}
+
+/** "23:00" → "11:00 PM" in the browser's format (a clock time, not an instant). */
+function wallTime(hhmm: string): string {
+  const [h, m] = hhmm.split(':').map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return hhmm;
+  return new Date(Date.UTC(2000, 0, 1, h, m)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
+}
+
+const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Month and day pickers for a yearly "MM-DD" date. */
+function MonthDay(props: { label: string; value: string; onChange: (v: string) => void }) {
+  const [mo, d] = props.value.split('-').map(Number);
+  return (
+    <div class="row tight" role="group" aria-label={props.label}>
+      <select aria-label={`${props.label} month`} value={mo} onChange={(e) => {
+        const m = Number((e.target as HTMLSelectElement).value);
+        props.onChange(`${pad(m)}-${pad(Math.min(d, DAYS_IN_MONTH[m - 1]))}`);
+      }}>
+        {MONTHS.map((name, i) => (
+          <option key={name} value={i + 1}>
+            {name}
+          </option>
+        ))}
+      </select>
+      <select aria-label={`${props.label} day`} value={d} onChange={(e) => props.onChange(`${pad(mo)}-${pad(Number((e.target as HTMLSelectElement).value))}`)}>
+        {Array.from({ length: DAYS_IN_MONTH[mo - 1] }, (_, i) => (
+          <option key={i} value={i + 1}>
+            {i + 1}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+/** Which weekdays and which part of the year the show runs. */
+function DaysAndDates(props: { sched: Schedule; onChange: (p: Partial<Schedule>) => void }) {
+  const { sched, onChange } = props;
+  const days = sched.days ?? [0, 1, 2, 3, 4, 5, 6];
+  const ranged = sched.dateFrom !== null && sched.dateTo !== null;
+  const toggle = (d: number) => {
+    const next = days.includes(d) ? days.filter((x) => x !== d) : [...days, d].sort();
+    if (next.length) onChange({ days: next });
+  };
+  return (
+    <>
+      <div class="field">
+        Days the show starts
+        <div class="segmented" role="group" aria-label="Days the show starts">
+          {DAY_NAMES.map((name, i) => (
+            <button key={name} aria-pressed={days.includes(i)} class={days.includes(i) ? 'on' : ''} onClick={() => toggle(i)}>
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div class="field">
+        Dates
+        <div class="row">
+          <div class="segmented" role="radiogroup" aria-label="Dates">
+            <button role="radio" aria-checked={!ranged} class={!ranged ? 'on' : ''} onClick={() => onChange({ dateFrom: null, dateTo: null })}>
+              All year
+            </button>
+            <button role="radio" aria-checked={ranged} class={ranged ? 'on' : ''} onClick={() => !ranged && onChange({ dateFrom: '12-01', dateTo: '01-06' })}>
+              Between
+            </button>
+          </div>
+          {ranged && (
+            <>
+              <MonthDay label="From" value={sched.dateFrom!} onChange={(v) => onChange({ dateFrom: v })} />
+              <span class="muted">to</span>
+              <MonthDay label="To" value={sched.dateTo!} onChange={(v) => onChange({ dateTo: v })} />
+            </>
+          )}
+        </div>
+        {ranged && <div class="muted small">Every year. A show that starts on the last day runs to its normal end.</div>}
+      </div>
+    </>
   );
 }

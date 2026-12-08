@@ -51,7 +51,28 @@ export interface Schedule {
   /** For 'times': local "HH:MM". If stop <= start the show runs past midnight. */
   startTime: string;
   stopTime: string;
+  /** For 'sun': stop at sunrise (plus stopOffsetMin), or at stopTime like a curfew. */
+  sunStop: 'sunrise' | 'time';
+  /** For 'sun' and 'times': days of the week the show starts on (0 = Sunday). */
+  days: number[];
+  /** For 'sun' and 'times': yearly date range "MM-DD" for the day the show starts, inclusive; null = all year. Wraps past New Year when from > to. */
+  dateFrom: string | null;
+  dateTo: string | null;
 }
+
+export const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
+
+export const DEFAULT_SCHEDULE: Schedule = {
+  mode: 'sun',
+  startOffsetMin: 0,
+  stopOffsetMin: 0,
+  startTime: '17:00',
+  stopTime: '23:00',
+  sunStop: 'sunrise',
+  days: ALL_DAYS,
+  dateFrom: null,
+  dateTo: null,
+};
 
 export type OffAction = { type: 'power-off' } | { type: 'preset'; presetId: number };
 
@@ -72,11 +93,46 @@ export interface Group {
   createdAt: string;
 }
 
+export type AlertFormat = 'ntfy' | 'discord' | 'json';
+
+export interface AlertSettings {
+  /** Where alerts are posted; null = alerts off. */
+  url: string | null;
+  /** ntfy topic URL, Discord webhook, or plain JSON (Home Assistant webhooks and others). */
+  format: AlertFormat;
+  /** Alert when a controller has been offline or out of step this long during a show. */
+  afterMinutes: number;
+  /** Also send a short report when each show ends. */
+  summary: boolean;
+}
+
+export const DEFAULT_ALERTS: AlertSettings = { url: null, format: 'ntfy', afterMinutes: 5, summary: false };
+
 export interface Settings {
   latitude: number | null;
   longitude: number | null;
   /** IANA time zone for set-time schedules and clock display; null = the server's zone. */
   timezone: string | null;
+  alerts: AlertSettings;
+}
+
+/** One show, from when it started to when it stopped, for the Activity tab and the nightly report. */
+export interface ShowRecord {
+  id: string;
+  groupId: string;
+  group: string;
+  start: string;
+  /** null while the show is running */
+  end: string | null;
+  /** Started with "Start show now" instead of by the schedule. */
+  manual: boolean;
+  /** Why it ended early, e.g. "Stopped by user", "Paused"; absent for a normal end. */
+  endedBy?: string;
+  /** Last time it was seen running, so a record left open by a restart can be closed. */
+  seen?: string;
+  /** Start of the scheduled window it belongs to, so back-to-back windows (a 24 h set-time show) get one record each. */
+  window?: string | null;
+  controllers: Record<string, { name: string; resyncs: number; offlineSec: number }>;
 }
 
 export interface ControllerInfo {
@@ -179,6 +235,8 @@ export interface Snapshot {
   /** Tonight's (or the current night's) sunset and the sunrise after it, if location is set. */
   sun: { sunset: string; sunrise: string } | null;
   log: LogEntry[];
+  /** Recent shows, newest first. */
+  history: ShowRecord[];
   discovery: { enabled: boolean; scanning: boolean; subnets: string[] };
   server: { version: string; timezone: string; /** Set when the saved setup had to be recovered at startup. */ notice: string | null };
 }

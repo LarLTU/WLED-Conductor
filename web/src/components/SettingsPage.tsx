@@ -1,8 +1,8 @@
 import { Icon } from '../icons';
 import { useEffect, useState } from 'preact/hooks';
-import type { Snapshot } from '../../../shared/types';
-import { get, patch } from '../api';
-import { appZoneOf, fmtWhen, toast, useAction, zoneMismatch } from '../ui';
+import type { AlertSettings, Snapshot } from '../../../shared/types';
+import { get, patch, post } from '../api';
+import { appZoneOf, fmtWhen, IntInput, Switch, toast, useAction, zoneMismatch } from '../ui';
 
 /** Every IANA zone the browser knows, plus UTC and the saved zone if missing. */
 function zoneList(saved: string | null): string[] {
@@ -63,6 +63,77 @@ function TimeZoneCard({ snap }: { snap: Snapshot }) {
             machine's own setting.
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+const FORMATS: { id: AlertSettings['format']; label: string; hint: string; placeholder: string }[] = [
+  { id: 'ntfy', label: 'ntfy', hint: 'A topic on ntfy.sh or your own ntfy server. Install the ntfy app and subscribe to the same topic.', placeholder: 'https://ntfy.sh/my-lights-alerts' },
+  { id: 'discord', label: 'Discord', hint: 'A channel webhook: Channel settings → Integrations → Webhooks → Copy URL.', placeholder: 'https://discord.com/api/webhooks/…' },
+  {
+    id: 'json',
+    label: 'JSON webhook',
+    hint: 'Posts {"title", "message", "level"} as JSON. Works with Home Assistant webhook triggers and most automation tools.',
+    placeholder: 'http://homeassistant.local:8123/api/webhook/wled-alerts',
+  },
+];
+
+function AlertsCard({ snap }: { snap: Snapshot }) {
+  const saved = snap.settings.alerts;
+  const [a, setA] = useState<AlertSettings>(saved);
+  const [url, setUrl] = useState(saved.url ?? '');
+  const { busy, run } = useAction();
+
+  useEffect(() => {
+    setA(saved);
+    setUrl(saved.url ?? '');
+  }, [saved.url, saved.format, saved.afterMinutes, saved.summary]);
+
+  const next: AlertSettings = { ...a, url: url.trim() || null };
+  const dirty = next.url !== saved.url || next.format !== saved.format || next.afterMinutes !== saved.afterMinutes || next.summary !== saved.summary;
+  const fmt = FORMATS.find((f) => f.id === a.format) ?? FORMATS[0];
+
+  return (
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Alerts</h2>
+          <div class="muted small">Get a message on your phone when a controller drops out during a show or the show can't run, and again when it's fixed.</div>
+        </div>
+      </div>
+      <div class="stack">
+        <div class="segmented" role="radiogroup" aria-label="Send alerts to">
+          {FORMATS.map((f) => (
+            <button key={f.id} role="radio" aria-checked={a.format === f.id} class={a.format === f.id ? 'on' : ''} onClick={() => setA({ ...a, format: f.id })}>
+              {f.label}
+            </button>
+          ))}
+        </div>
+        <label class="field">
+          Address
+          <input type="url" placeholder={fmt.placeholder} value={url} onInput={(e) => setUrl((e.target as HTMLInputElement).value)} />
+        </label>
+        <div class="muted small">
+          {fmt.hint} For a protected server, put the user name and password in the address (https://user:password@…). Leave the address empty to turn
+          alerts off.
+        </div>
+        <label class="field">
+          Alert when a controller has been offline or out of step for
+          <div class="row tight">
+            <IntInput min={1} max={120} value={a.afterMinutes} onChange={(n) => setA({ ...a, afterMinutes: n })} />
+            <span class="muted">minutes during a show</span>
+          </div>
+        </label>
+        <Switch checked={a.summary} onChange={(v) => setA({ ...a, summary: v })} label="Also send a short report when each show ends" />
+        <div class="row tight">
+          <button class="btn primary" disabled={busy || !dirty} onClick={() => run(() => patch('/api/settings', { alerts: next }), next.url ? 'Alerts saved' : 'Alerts turned off')}>
+            Save
+          </button>
+          <button class="btn" disabled={busy || dirty || !saved.url} title={dirty ? 'Save first' : undefined} onClick={() => run(() => post('/api/alerts/test', {}), 'Test alert sent')}>
+            Send a test alert
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -154,6 +225,8 @@ export function SettingsPage({ snap }: { snap: Snapshot }) {
       </div>
 
       <TimeZoneCard snap={snap} />
+
+      <AlertsCard snap={snap} />
 
       <div class="card">
         <h2 style={{ marginBottom: 10 }}>Running the conductor</h2>

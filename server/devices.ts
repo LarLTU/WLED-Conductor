@@ -40,6 +40,7 @@ export class Devices extends EventEmitter {
         this.learnMac(c.id, conn);
         this.emit('online', c.id);
       });
+      conn.on('presets', () => this.emit('presets', c.id));
       conn.on('rebooted', () => {
         this.log.warn(`${this.nameOf(c.id)} restarted`);
         this.emit('rebooted', c.id);

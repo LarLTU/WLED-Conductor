@@ -4,25 +4,6 @@ Planned features and follow-ups, roughly in priority order. Effort: S = small, M
 
 ## Features
 
-- [ ] **Failure alerts** (M)
-  - Send a message to a webhook, ntfy, Discord or Home Assistant when:
-    - a controller is offline for N minutes during a show;
-    - re-syncs keep failing;
-    - the show didn't start.
-  - A URL in Settings and a debounce are enough to start.
-- [ ] **Nightly summary** (S–M)
-  - One record per night: start and end, re-sync count per controller, and offline minutes.
-  - Shown on the Activity tab and built on the persisted activity log.
-- [ ] **Automatic backups** (S)
-  - Back up each online controller daily and whenever its presets change.
-  - `Backups.take` already skips duplicates.
-- [ ] **Date ranges and weekdays** (M)
-  - For example "Dec 1 – Jan 6", or a different show on Fri/Sat.
-  - Add `activeFrom`, `activeTo` and `days` to `Schedule` and filter in `computeWindow`.
-  - Removes the need to switch the group off in January.
-- [ ] **Sunset → fixed stop time** (S–M)
-  - For example sunset to 23:00 as a curfew.
-  - Mix a sun start with a fixed stop through `stopMode: 'sun' | 'time'`.
 - [ ] **Several shows per group by season** (L)
   - Halloween, Christmas and everyday looks, each with its own date range.
   - Steps and schedule move under a `shows[]` array.
@@ -48,4 +29,6 @@ Planned features and follow-ups, roughly in priority order. Effort: S = small, M
   - the origin guard and the health endpoint;
   - `connection.ts`: read-back after an HTTP send, the offline grace and the reconnect backoff;
   - the step-edit ordering in the group PATCH route.
-- [ ] **Browser test** of the number inputs (schedule offsets and interval).
+- [ ] **Browser test** of the number inputs, the new schedule controls (days, dates, stop time) and the Alerts card.
+- [ ] **Typecheck the tests**: `test/` isn't in a tsconfig, so test fixtures can miss newly required fields without an error.
+- [ ] **Count out-of-step time** in the show history, so a controller stuck on a missing preset doesn't show "All controllers stayed in step".

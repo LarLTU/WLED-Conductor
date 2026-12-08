@@ -65,3 +65,21 @@ test('settings accept known zones and reject unknown ones', () => {
   assert.throws(() => settingsPatch({ timezone: 'Mars/Olympus_Mons' }), /Unknown time zone/);
   assert.throws(() => settingsPatch({ timezone: 5 }), /Unknown time zone/);
 });
+
+test('schedule validation for weekdays, date ranges and the sunset stop', async () => {
+  const { schedule } = await import('../server/validate.js');
+  const { DEFAULT_SCHEDULE } = await import('../shared/types.js');
+  const base = DEFAULT_SCHEDULE;
+  assert.deepEqual(schedule({ days: [6, 5, 5] }, base).days, [5, 6]);
+  assert.throws(() => schedule({ days: [] }, base), /at least one day/);
+  assert.throws(() => schedule({ days: [7] }, base), /weekdays/);
+  const r = schedule({ dateFrom: '12-1', dateTo: '1-6' }, base);
+  assert.equal(r.dateFrom, '12-01');
+  assert.equal(r.dateTo, '01-06');
+  assert.equal(schedule({ dateFrom: '02-29', dateTo: '03-01' }, base).dateFrom, '02-29');
+  assert.throws(() => schedule({ dateFrom: '02-30', dateTo: '03-01' }, base), /month and day/);
+  assert.throws(() => schedule({ dateFrom: '12-01' }, base), /both dates/);
+  assert.deepEqual(schedule({ dateFrom: null, dateTo: '' }, { ...base, dateFrom: '12-01', dateTo: '01-06' }).dateTo, null);
+  assert.equal(schedule({ sunStop: 'time' }, base).sunStop, 'time');
+  assert.throws(() => schedule({ sunStop: 'noon' }, base), /sunStop/);
+});

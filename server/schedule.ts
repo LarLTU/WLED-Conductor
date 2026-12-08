@@ -1,7 +1,7 @@
 // Show-window math: when should a group's show be running?
 // All sun math is done in UTC so daylight-saving changes don't matter.
 
-import type { Schedule, Settings } from '../shared/types.js';
+import { ALL_DAYS, type Schedule, type Settings } from '../shared/types.js';
 import { canonicalZone, localZone, wallClock, zonedTime } from '../shared/tz.js';
 
 const DAY_MS = 86_400_000;
@@ -53,23 +53,56 @@ export interface WindowResult {
   problem?: string;
 }
 
-/** Candidate show windows around `now`, oldest first. */
-function sunWindows(now: Date, lat: number, lon: number, startOff: number, stopOff: number): Window[] {
+/** Nights where a sunset → set-time show would be shorter than this are skipped. */
+const MIN_CURFEW_SHOW_MS = 15 * 60_000;
+
+/**
+ * When a sunset show with a set stop time ends, or null for no show that night.
+ * A stop time after noon is for the same evening (no show if the show would
+ * start after it); a stop time before noon is the next morning.
+ */
+function curfewEnd(start: Date, [h, mi]: [number, number], tz: string): Date | null {
+  const w = wallClock(start.getTime(), tz);
+  let end: Date | null;
+  if (h >= 12) {
+    // Same evening. A show starting after midnight (a big offset, or far north
+    // in summer) would otherwise run until the next evening.
+    end = w.h >= 12 ? zonedTime(w.y, w.mo, w.d, h, mi, tz) : null;
+  } else {
+    end = zonedTime(w.y, w.mo, w.d, h, mi, tz);
+    if (end <= start) end = zonedTime(w.y, w.mo, w.d + 1, h, mi, tz);
+  }
+  // Skip nights where the show would start after its stop time, or only flash on briefly.
+  return end && end.getTime() - start.getTime() >= MIN_CURFEW_SHOW_MS ? end : null;
+}
+
+/** Candidate sun windows for UTC days `from`..`to` relative to today, oldest first. */
+function sunWindows(now: Date, lat: number, lon: number, s: Schedule, tz: string, from = -2, to = 2, ignoreOffsets = false): Window[] {
   const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const startOff = ignoreOffsets ? 0 : s.startOffsetMin;
+  const stopOff = ignoreOffsets ? 0 : s.stopOffsetMin;
+  const curfew = s.sunStop === 'time' ? parseHHMM(s.stopTime) : null;
   const out: Window[] = [];
-  for (let k = -2; k <= 2; k++) {
+  for (let k = from; k <= to; k++) {
     const day = new Date(today + k * DAY_MS);
     const sunset = sunEventUtc(day, lat, lon, false);
     if (!sunset) continue;
-    // First sunrise after this sunset (works for any longitude / UTC offset).
-    let sunrise: Date | null = null;
-    for (let j = 0; j <= 2 && !sunrise; j++) {
-      const r = sunEventUtc(new Date(today + (k + j) * DAY_MS), lat, lon, true);
-      if (r && r > sunset) sunrise = r;
-    }
-    if (!sunrise) continue;
     const start = new Date(sunset.getTime() + startOff * 60_000);
-    const end = new Date(sunrise.getTime() + stopOff * 60_000);
+    let end: Date;
+    if (curfew) {
+      const e = curfewEnd(start, curfew, tz);
+      if (!e) continue; // stop time is before the show starts: no show that night
+      end = e;
+    } else {
+      // First sunrise after this sunset (works for any longitude / UTC offset).
+      let sunrise: Date | null = null;
+      for (let j = 0; j <= 2 && !sunrise; j++) {
+        const r = sunEventUtc(new Date(today + (k + j) * DAY_MS), lat, lon, true);
+        if (r && r > sunset) sunrise = r;
+      }
+      if (!sunrise) continue;
+      end = new Date(sunrise.getTime() + stopOff * 60_000);
+    }
     if (end > start) out.push({ start, end });
   }
   return out;
@@ -90,15 +123,20 @@ export function appZone(settings: Settings): string {
   return (settings.timezone && canonicalZone(settings.timezone)) || localZone();
 }
 
-/** Candidate windows for fixed clock times in time zone `tz`. */
-function timeWindows(now: Date, startTime: string, stopTime: string, tz: string): Window[] | null {
+/**
+ * Candidate windows for fixed clock times in time zone `tz`, for days
+ * `from`..`to` relative to today. `allow` skips days cheaply, before the time
+ * zone math.
+ */
+function timeWindows(now: Date, startTime: string, stopTime: string, tz: string, from = -1, to = 1, allow?: (y: number, mo: number, d: number) => boolean): Window[] | null {
   const s = parseHHMM(startTime);
   const e = parseHHMM(stopTime);
   if (!s || !e) return null;
   const today = wallClock(now.getTime(), tz);
   const at = (dayOffset: number, [h, mi]: [number, number]) => zonedTime(today.y, today.mo, today.d + dayOffset, h, mi, tz);
   const out: Window[] = [];
-  for (let k = -1; k <= 1; k++) {
+  for (let k = from; k <= to; k++) {
+    if (allow && !allow(today.y, today.mo, today.d + k)) continue;
     const start = at(k, s);
     let end = at(k, e);
     if (end <= start) end = at(k + 1, e);
@@ -107,8 +145,37 @@ function timeWindows(now: Date, startTime: string, stopTime: string, tz: string)
   return out;
 }
 
+const monthDay = (s: string | null) => {
+  const m = s ? /^(\d{2})-(\d{2})$/.exec(s) : null;
+  return m ? Number(m[1]) * 100 + Number(m[2]) : null;
+};
+
+/** Whether the show may start on the calendar day (in `tz`) that `start` falls on. */
+export function dayAllowed(start: Date, s: Schedule, tz: string): boolean {
+  const w = wallClock(start.getTime(), tz);
+  return dateAllowed(w.y, w.mo, w.d, s);
+}
+
+/** Whether the show may start on this calendar date (day overflow allowed: d = 32 is the 1st of next month). */
+function dateAllowed(y: number, mo: number, d: number, s: Schedule): boolean {
+  const date = new Date(Date.UTC(y, mo, d));
+  const days = s.days ?? ALL_DAYS;
+  if (days.length < 7 && !days.includes(date.getUTCDay())) return false;
+  const from = monthDay(s.dateFrom ?? null);
+  const to = monthDay(s.dateTo ?? null);
+  if (from === null || to === null) return true;
+  const md = (date.getUTCMonth() + 1) * 100 + date.getUTCDate();
+  return from <= to ? md >= from && md <= to : md >= from || md <= to;
+}
+
+/** Next-show answers from the year look-ahead, by schedule + location + zone. */
+const lookAheadCache = new Map<string, { next: Window | null; scannedAt: number; recheckAt: number }>();
+
+const hasDayFilter = (s: Schedule) => (s.days ?? ALL_DAYS).length < 7 || (monthDay(s.dateFrom ?? null) !== null && monthDay(s.dateTo ?? null) !== null);
+
 export function computeWindow(schedule: Schedule, settings: Settings, now: Date): WindowResult {
-  let windows: Window[];
+  const tz = appZone(settings);
+  let candidates: (from: number, to: number) => Window[];
   switch (schedule.mode) {
     case 'manual':
       return { current: null, next: null };
@@ -116,35 +183,63 @@ export function computeWindow(schedule: Schedule, settings: Settings, now: Date)
       // Anchored at the epoch so the step position is stable across restarts.
       return { current: { start: new Date(0), end: null }, next: null };
     case 'sun': {
-      if (settings.latitude == null || settings.longitude == null) {
+      const { latitude: lat, longitude: lon } = settings;
+      if (lat == null || lon == null) {
         return { current: null, next: null, problem: 'Set your location in Settings to use sunset/sunrise.' };
       }
-      windows = sunWindows(now, settings.latitude, settings.longitude, schedule.startOffsetMin, schedule.stopOffsetMin);
+      if (schedule.sunStop === 'time' && !parseHHMM(schedule.stopTime)) return { current: null, next: null, problem: 'The stop time must look like 23:00.' };
+      candidates = (from, to) => sunWindows(now, lat, lon, schedule, tz, from, to);
       break;
     }
     case 'times': {
-      const w = timeWindows(now, schedule.startTime, schedule.stopTime, appZone(settings));
-      if (!w) return { current: null, next: null, problem: 'Start and stop times must look like 17:30.' };
-      windows = w;
+      if (!parseHHMM(schedule.startTime) || !parseHHMM(schedule.stopTime)) return { current: null, next: null, problem: 'Start and stop times must look like 17:30.' };
+      const allow = hasDayFilter(schedule) ? (y: number, mo: number, d: number) => dateAllowed(y, mo, d, schedule) : undefined;
+      candidates = (from, to) => timeWindows(now, schedule.startTime, schedule.stopTime, tz, from, to, allow)!;
       break;
     }
   }
-  const merged = mergeWindows(windows);
+  const filtered = hasDayFilter(schedule);
+  const keep = (ws: Window[]) => (filtered ? ws.filter((w) => dayAllowed(w.start, schedule, tz)) : ws);
+  const merged = mergeWindows(keep(candidates(-2, 2)));
   const current = merged.find((w) => w.start <= now && (w.end === null || now < w.end)) ?? null;
-  const next = merged.find((w) => w.start > now) ?? null;
+  let next = merged.find((w) => w.start > now) ?? null;
+  const curfew = schedule.mode === 'sun' && schedule.sunStop === 'time';
+  if (!next && (filtered || curfew)) {
+    // The next show may be weeks away (a date range, or a stop time that is
+    // before sunset in summer): look ahead up to a year. That is slow-ish, so
+    // the answer is cached until it passes.
+    const key = JSON.stringify([schedule, settings.latitude, settings.longitude, tz]);
+    const hit = lookAheadCache.get(key);
+    // Only trust it for times after the scan (the clock may have been set back).
+    const usable = hit && now.getTime() >= hit.scannedAt && (hit.next ? hit.next.start > now : now.getTime() < hit.recheckAt);
+    if (hit && usable) next = hit.next;
+    else {
+      for (let from = 3; from <= 372 && !next; from += 7) {
+        next = keep(candidates(from, from + 6)).find((w) => w.start > now) ?? null;
+      }
+      if (lookAheadCache.size > 200) lookAheadCache.clear();
+      lookAheadCache.set(key, { next, scannedAt: now.getTime(), recheckAt: now.getTime() + 3_600_000 });
+    }
+  }
   if (!current && !next && schedule.mode === 'sun') {
-    // Blame the offsets only if they are set and the same schedule without them
-    // would have a show now or later.
-    const noOffsets = schedule.startOffsetMin === 0 && schedule.stopOffsetMin === 0;
-    const polar = noOffsets || !sunWindows(now, settings.latitude!, settings.longitude!, 0, 0).some((w) => w.end === null || w.end > now);
+    // Polar day/night if even the plain sunset → sunrise show (no offsets, any day) can't run.
+    const plain = { ...schedule, sunStop: 'sunrise' as const };
+    const polar = !sunWindows(now, settings.latitude!, settings.longitude!, plain, tz, -2, 2, true).some((w) => w.end === null || w.end > now);
+    const noOffsets = schedule.startOffsetMin === 0 && (curfew || schedule.stopOffsetMin === 0);
     return {
       current,
       next,
-      problem: polar
-        ? "The sun doesn't set or doesn't rise at your location right now, so there is no sunset → sunrise show. Use Set times instead."
-        : 'With these offsets the show would stop before it starts. Check the start and stop offsets.',
+      problem:
+        polar || (noOffsets && !curfew && !filtered)
+          ? "The sun doesn't set or doesn't rise at your location right now, so there is no sunset → sunrise show. Use Set times instead."
+          : curfew
+            ? 'With this stop time there is no show in the next year: the show would always start after it stops. Check the stop time and start offset.'
+            : filtered
+              ? 'No show in the next year with these days and dates.'
+              : 'With these offsets the show would stop before it starts. Check the start and stop offsets.',
     };
   }
+  if (!current && !next && filtered) return { current, next, problem: 'No show in the next year with these days and dates.' };
   return { current, next };
 }
 

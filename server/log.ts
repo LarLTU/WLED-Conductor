@@ -53,6 +53,7 @@ export class EventLog extends EventEmitter {
     const line = `${new Date().toLocaleString([], { timeZone: this.timeZone() })}  ${level === 'info' ? '' : level.toUpperCase() + ': '}${msg}`;
     (level === 'error' ? console.error : console.log)(line);
     this.persist(entry);
+    this.emit('entry', entry);
     this.emit('change');
   }
 
