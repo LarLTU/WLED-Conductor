@@ -69,11 +69,13 @@ export function parseSetup(text: string): Pick<SetupFile, 'controllers' | 'group
       checkInterval: 10,
       enabled: false,
       createdAt: typeof g.createdAt === 'string' ? g.createdAt : new Date().toISOString(),
+      presetMap: {},
     };
     try {
       const patch = v.groupPatch({ ...g, name: base.name }, base);
       const out = { ...base, ...patch };
       out.controllerIds = out.controllerIds.filter((id) => ids.has(id));
+      out.presetMap = Object.fromEntries(Object.entries(out.presetMap).filter(([id]) => ids.has(id)));
       return out;
     } catch (err) {
       throw new BadRequest(`${base.name}: ${(err as Error).message}`);

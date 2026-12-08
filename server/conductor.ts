@@ -8,6 +8,7 @@
 
 import { EventEmitter } from 'node:events';
 import { buildStatePayload } from '../shared/look.js';
+import { mapPreset } from '../shared/presets.js';
 import type { Group, GroupPhase, GroupRuntime, LookPatch, ShowStep } from '../shared/types.js';
 import type { Devices } from './devices.js';
 import type { EventLog } from './log.js';
@@ -289,7 +290,7 @@ export class Conductor extends EventEmitter {
       if (st.offSent.has(id)) continue;
       st.offSent.add(id);
       st.offFailed.delete(id);
-      void this.sendTo(id, this.offBody(g), st).then((ok) => {
+      void this.sendTo(id, this.offBody(g, id), st).then((ok) => {
         if (ok) return;
         // Not delivered (e.g. it's rebooting): try again in a few seconds.
         st.offFailed.add(id);
@@ -341,15 +342,16 @@ export class Conductor extends EventEmitter {
     const st = this.es(g.id);
     const briIds: string[] = [];
     for (const id of ids) {
-      const off = this.presetTurnsOff(id, step.presetId);
+      const ps = mapPreset(g.presetMap, id, step.presetId);
+      const off = this.presetTurnsOff(id, ps);
       // udpn.nn: don't let controllers rebroadcast this over WLED UDP sync; we tell each one directly.
-      const body = off ? { ps: step.presetId, udpn: { nn: true } } : { on: true, ps: step.presetId, udpn: { nn: true } };
+      const body = off ? { ps, udpn: { nn: true } } : { on: true, ps, udpn: { nn: true } };
       void this.sendTo(id, body, st);
       if (!off) briIds.push(id);
-      const key = `missing:${step.presetId}:${id}`;
-      if (this.presetMissing(id, step.presetId) && !st.warned.has(key)) {
+      const key = `missing:${ps}:${id}`;
+      if (this.presetMissing(id, ps) && !st.warned.has(key)) {
         st.warned.add(key);
-        this.log.warn(`${g.name}: preset ${step.presetId} does not exist on ${this.devices.nameOf(id)}`);
+        this.log.warn(`${g.name}: preset ${ps} does not exist on ${this.devices.nameOf(id)}`);
       }
     }
     if (g.brightness != null && briIds.length) this.applyBrightnessLater(g, briIds, st.lastKey);
@@ -384,17 +386,18 @@ export class Conductor extends EventEmitter {
       // Wait for fresh state after a command (HTTP-polled controllers report every 5 s).
       if (conn.stateAt < sent && now - sent < 20000) continue;
 
-      if (this.presetMissing(id, step.presetId)) {
+      const ps = mapPreset(g.presetMap, id, step.presetId);
+      if (this.presetMissing(id, ps)) {
         // Re-sending can't fix a preset that doesn't exist; it was logged once in applyStep.
         st.inSync[id] = false;
-        st.notes[id] = `Preset ${step.presetId} is missing`;
+        st.notes[id] = `Preset ${ps} is missing`;
         continue;
       }
       delete st.notes[id];
-      const isPlaylist = conn.presets.find((p) => p.id === step.presetId)?.playlist ?? false;
-      const expectOn = !this.presetTurnsOff(id, step.presetId);
+      const isPlaylist = conn.presets.find((p) => p.id === ps)?.playlist ?? false;
+      const expectOn = !this.presetTurnsOff(id, ps);
       // While a playlist runs, ps is its current entry and pl is the playlist itself.
-      const presetOk = isPlaylist ? conn.state.pl === step.presetId : conn.state.ps === step.presetId;
+      const presetOk = isPlaylist ? conn.state.pl === ps : conn.state.ps === ps;
       const onOk = conn.state.on === expectOn;
       const briOk = g.brightness == null || !expectOn || conn.state.bri === g.brightness;
       const ok = presetOk && onOk;
@@ -407,7 +410,7 @@ export class Conductor extends EventEmitter {
       const name = this.devices.nameOf(id);
       if (!ok) {
         const was = !conn.state.on ? 'off' : conn.state.ps > 0 ? `preset ${conn.state.ps}` : 'a manual change';
-        this.log.warn(`${g.name}: re-syncing ${name} (was ${was}) → preset ${step.presetId}`);
+        this.log.warn(`${g.name}: re-syncing ${name} (was ${was}) → preset ${ps}`);
         try {
           this.emit('resync', g.id, id);
         } catch {
@@ -421,14 +424,14 @@ export class Conductor extends EventEmitter {
     }
   }
 
-  private offBody(g: Group): Record<string, unknown> {
-    return g.offAction.type === 'preset' ? { ps: g.offAction.presetId, udpn: { nn: true } } : { on: false, udpn: { nn: true } };
+  private offBody(g: Group, id: string): Record<string, unknown> {
+    return g.offAction.type === 'preset' ? { ps: mapPreset(g.presetMap, id, g.offAction.presetId), udpn: { nn: true } } : { on: false, udpn: { nn: true } };
   }
 
   /** One-off "lights off" to the members that are online now. */
   private sendOff(g: Group) {
     const st = this.es(g.id);
-    for (const id of this.onlineMembers(g)) void this.sendTo(id, this.offBody(g), st);
+    for (const id of this.onlineMembers(g)) void this.sendTo(id, this.offBody(g, id), st);
   }
 
   // ------------------------------------------------------------ manual actions
@@ -526,7 +529,7 @@ export class Conductor extends EventEmitter {
     if (st.phase === 'show' || st.phase === 'off') this.hold(groupId, 'Manual control');
     const ids = this.onlineMembers(g);
     if (action.type === 'preset') {
-      for (const id of ids) void this.sendTo(id, { on: true, ps: action.presetId, udpn: { nn: true } }, st);
+      for (const id of ids) void this.sendTo(id, { on: true, ps: mapPreset(g.presetMap, id, action.presetId), udpn: { nn: true } }, st);
       this.log.info(`${g.name}: preset ${action.presetId} applied by hand`);
     } else if (action.type === 'power') {
       for (const id of ids) void this.sendTo(id, { on: action.on, udpn: { nn: true } }, st);
@@ -546,7 +549,7 @@ export class Conductor extends EventEmitter {
     if (st.phase === 'show' && g.brightness != null && st.step) {
       for (const id of this.onlineMembers(g)) {
         // A bare brightness turns the lights on, so skip controllers whose current preset is "off".
-        if (this.presetTurnsOff(id, st.step.presetId)) continue;
+        if (this.presetTurnsOff(id, mapPreset(g.presetMap, id, st.step.presetId))) continue;
         void this.sendTo(id, { bri: g.brightness, udpn: { nn: true } }, st);
       }
     }

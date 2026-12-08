@@ -434,6 +434,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       // New groups start paused so adding controllers never switches lights off unexpectedly.
       enabled: false,
       createdAt: new Date().toISOString(),
+      presetMap: {},
     };
     store.update((d) => d.groups.push(g));
     log.info(`Created group ${g.name}`);
@@ -464,7 +465,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     });
     if (enabledChanged) log.info(`${g.name}: conductor ${g.enabled ? 'enabled' : 'paused (hands off)'}`);
     if (briChanged) conductor.brightnessChanged(g.id);
-    if (patch.controllerIds) conductor.reapply(g.id);
+    if (patch.controllerIds || patch.presetMap) conductor.reapply(g.id);
     else if (stepsChanged) conductor.stepsEdited(g.id, playing);
     else if (patch.schedule) conductor.scheduleEdited([g.id]);
     else conductor.tick();

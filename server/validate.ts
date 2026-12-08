@@ -1,7 +1,7 @@
 // Validation for API input. Everything from the browser is treated as untrusted.
 
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_ALERTS, type AlertFormat, type AlertSettings, type Group, type OffAction, type Schedule, type Settings, type ShowStep } from '../shared/types.js';
+import { DEFAULT_ALERTS, type AlertFormat, type AlertSettings, type Group, type OffAction, type PresetMapping, type Schedule, type Settings, type ShowStep } from '../shared/types.js';
 import { canonicalZone } from '../shared/tz.js';
 import { parseHHMM } from './schedule.js';
 
@@ -110,6 +110,27 @@ export function groupPatch(v: unknown, current: Group): Partial<Group> {
   if (v.enabled !== undefined) {
     if (typeof v.enabled !== 'boolean') throw new BadRequest('enabled must be true or false');
     out.enabled = v.enabled;
+  }
+  if (v.presetMap !== undefined) out.presetMap = presetMap(v.presetMap);
+  return out;
+}
+
+/** Per-controller preset numbering. Entries that change nothing are dropped. */
+export function presetMap(v: unknown): Record<string, PresetMapping> {
+  if (!isObj(v)) throw new BadRequest('presetMap must be an object');
+  const out: Record<string, PresetMapping> = {};
+  for (const [id, m] of Object.entries(v)) {
+    if (!/^[a-z0-9-]{1,64}$/i.test(id) || !isObj(m)) throw new BadRequest('presetMap entries must be controller id → { offset, overrides }');
+    const offset = m.offset === undefined ? 0 : int(m.offset, 'Preset number offset', -249, 249);
+    const overrides: Record<string, number> = {};
+    if (m.overrides !== undefined) {
+      if (!isObj(m.overrides) || Object.keys(m.overrides).length > 250) throw new BadRequest('overrides must map preset numbers to preset numbers');
+      for (const [k, to] of Object.entries(m.overrides)) {
+        const from = presetId(Number(k), 'Show preset');
+        overrides[String(from)] = presetId(to, `Preset used for ${from}`);
+      }
+    }
+    if (offset !== 0 || Object.keys(overrides).length) out[id] = { offset, overrides };
   }
   return out;
 }

@@ -366,3 +366,30 @@ test('one failing tick listener does not stop the others', async () => {
   await advance(5000);
   assert.ok(calls >= 5, `second listener ran ${calls} times`);
 });
+
+test('preset numbering per controller: overrides and offsets are sent, checked and used for the off preset', async () => {
+  const a = devices.add('a');
+  const b = devices.add('b');
+  const g = addGroup({ presetMap: { b: { offset: 0, overrides: { '1': 3, '8': 8 } } } });
+  conductor.start();
+  await advance(100);
+  assert.deepEqual(a.sent[0], { on: true, ps: 1, udpn: { nn: true } });
+  assert.deepEqual(b.sent[0], { on: true, ps: 3, udpn: { nn: true } }, 'Garage loads its own preset 3 for show preset 1');
+  await advance(15_000);
+  assert.equal(b.sent.length, 1, 'preset 3 counts as in step, so no re-sync');
+  assert.equal(rt().inSync.b, true);
+
+  // An offset that points at a preset the controller doesn't have: noted, not resent.
+  g.presetMap = { b: { offset: 10, overrides: {} } };
+  conductor.reapply('g1');
+  await advance(15_000);
+  assert.deepEqual(b.sent.at(-1), { on: true, ps: 11, udpn: { nn: true } });
+  assert.equal(rt().notes.b, 'Preset 11 is missing');
+
+  // The off preset is mapped too.
+  g.presetMap = { b: { offset: 0, overrides: { '8': 2 } } };
+  conductor.stopNow('g1');
+  await advance(100);
+  assert.deepEqual(a.sent.at(-1), { ps: 8, udpn: { nn: true } });
+  assert.deepEqual(b.sent.at(-1), { ps: 2, udpn: { nn: true } });
+});

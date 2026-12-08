@@ -83,3 +83,12 @@ test('schedule validation for weekdays, date ranges and the sunset stop', async 
   assert.equal(schedule({ sunStop: 'time' }, base).sunStop, 'time');
   assert.throws(() => schedule({ sunStop: 'noon' }, base), /sunStop/);
 });
+
+test('preset numbering validation', async () => {
+  const { presetMap } = await import('../server/validate.js');
+  assert.deepEqual(presetMap({ b: { offset: 10 }, c: { offset: 0, overrides: {} } }), { b: { offset: 10, overrides: {} } });
+  assert.deepEqual(presetMap({ b: { offset: 0, overrides: { '4': 17 } } }), { b: { offset: 0, overrides: { '4': 17 } } });
+  assert.throws(() => presetMap({ b: { offset: 300 } }), /offset/);
+  assert.throws(() => presetMap({ b: { overrides: { '4': 0 } } }), /Preset used for 4/);
+  assert.throws(() => presetMap({ 'bad id!': { offset: 1 } }), /controller id/);
+});

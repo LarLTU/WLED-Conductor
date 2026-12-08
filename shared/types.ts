@@ -91,6 +91,15 @@ export interface Group {
   /** When false the conductor leaves this group's controllers completely alone. */
   enabled: boolean;
   createdAt: string;
+  /** Controllers whose presets are numbered differently from the show's (by controller id). */
+  presetMap: Record<string, PresetMapping>;
+}
+
+export interface PresetMapping {
+  /** Added to every show preset number (Garage uses N+10 → 10). */
+  offset: number;
+  /** Show preset number → this controller's preset number; wins over the offset. */
+  overrides: Record<string, number>;
 }
 
 export type AlertFormat = 'ntfy' | 'discord' | 'json';
