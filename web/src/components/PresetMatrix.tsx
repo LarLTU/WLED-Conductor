@@ -45,6 +45,16 @@ export function PresetMatrix({ group, snap, presets }: { group: Group; snap: Sna
                       return (
                         <td key={cid} class={name ? '' : 'missing'}>
                           {name ?? (cid in group.presetMap ? `missing (#${mapPreset(group.presetMap, cid, p.id)})` : 'missing')}
+                          {!name && (
+                            <CopyButton
+                              row={p}
+                              to={cid}
+                              group={group}
+                              snap={snap}
+                              busy={busy}
+                              run={(fn, ok) => run(fn, ok)}
+                            />
+                          )}
                           {name && p.mappedTo[cid] ? <span class="faint small"> #{p.mappedTo[cid]}</span> : null}
                           {name && p.playlistOn.includes(cid) ? <span class="badge" style={{ marginLeft: 6 }}>playlist</span> : null}
                         </td>
@@ -163,5 +173,46 @@ function NumberingButton({ group, snap }: { group: Group; snap: Snapshot }) {
         </div>
       </div>
     </div>
+  );
+}
+
+/** "Copy from Tree": put the missing preset on this controller, copied from one that has it. */
+function CopyButton(props: {
+  row: PresetRow;
+  to: string;
+  group: Group;
+  snap: Snapshot;
+  busy: boolean;
+  run: (fn: () => Promise<unknown>, ok: string) => unknown;
+}) {
+  const { row, to, group, snap } = props;
+  const from = group.controllerIds.find((cid) => cid !== to && row.byController[cid] && !row.playlistOn.includes(cid));
+  if (!from) return null;
+  const toPreset = mapPreset(group.presetMap, to, row.id);
+  const fromPreset = mapPreset(group.presetMap, from, row.id);
+  const toName = controllerName(snap, to);
+  const fromName = controllerName(snap, from);
+  return (
+    <button
+      class="btn sm ghost"
+      style={{ marginLeft: 6 }}
+      disabled={props.busy}
+      title={`Copy “${row.byController[from]}” from ${fromName}`}
+      onClick={() => {
+        if (
+          !confirm(
+            `Copy “${row.byController[from]}” (preset ${fromPreset}) from ${fromName} to ${toName} as preset ${toPreset}?\n\n` +
+              `The effect, colors and palette are copied; ${toName} keeps its own LED segments. ${toName}'s presets are backed up first.`,
+          )
+        )
+          return;
+        props.run(
+          () => post(`/api/controllers/${to}/copy-preset`, { fromControllerId: from, fromPresetId: fromPreset, toPresetId: toPreset }),
+          `Copied to ${toName}`,
+        );
+      }}
+    >
+      Copy from {fromName}
+    </button>
   );
 }

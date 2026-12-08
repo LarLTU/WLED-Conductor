@@ -61,6 +61,19 @@ export function buildSnapshot(ctx: Ctx): Snapshot {
   };
 }
 
+/** A preset without segment positions, so it applies to another controller's own segments. */
+function lookOnly(preset: Record<string, unknown>): Record<string, unknown> {
+  const copy = structuredClone(preset);
+  const strip = (seg: unknown) => {
+    if (!seg || typeof seg !== 'object') return seg;
+    const { start: _a, stop: _b, len: _c, startY: _d, stopY: _e, ...rest } = seg as Record<string, unknown>;
+    return rest;
+  };
+  if (Array.isArray(copy.seg)) copy.seg = copy.seg.map(strip);
+  else if (copy.seg && typeof copy.seg === 'object') copy.seg = strip(copy.seg);
+  return copy;
+}
+
 function sunInfo(store: Store): Snapshot['sun'] {
   const sched = { ...DEFAULT_SCHEDULE, mode: 'sun' as const };
   const r = computeWindow(sched, store.data.settings, new Date());
@@ -361,6 +374,43 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       log.info(`Restored presets on ${c.name}`);
       await new Promise((r) => setTimeout(r, 800));
       return conn(c.id).refreshPresets().catch(() => []);
+    },
+  );
+
+  /**
+   * Copy one preset from another controller. The look (effect, colors,
+   * palette, speed…) is copied; segment positions are left out so it fits the
+   * target's own LED layout. The target's presets are backed up first.
+   */
+  app.post<{ Params: { id: string }; Body: { fromControllerId?: unknown; fromPresetId?: unknown; toPresetId?: unknown } }>(
+    '/api/controllers/:id/copy-preset',
+    async (req) => {
+      const to = findController(req.params.id);
+      if (typeof req.body?.fromControllerId !== 'string') throw new BadRequest('Choose the controller to copy from');
+      const from = findController(req.body.fromControllerId);
+      if (from.id === to.id) throw new BadRequest('Choose a different controller to copy from');
+      const fromId = v.presetId(req.body?.fromPresetId, 'Preset to copy');
+      const toId = v.presetId(req.body?.toPresetId, 'Preset number to save as');
+      const source = await getJson<RawPresets>(from.host, '/presets.json', 5000).catch((e: Error) => {
+        throw new BadRequest(`Couldn't read ${from.name}'s presets: ${e.message}`);
+      });
+      const preset = source[String(fromId)];
+      if (!preset || typeof preset !== 'object') throw new BadRequest(`${from.name} has no preset ${fromId}`);
+      if ('playlist' in preset) throw new BadRequest(`Preset ${fromId} on ${from.name} is a playlist; copy the presets it plays instead`);
+      // Read the target fresh, so recent edits on it aren't lost.
+      const target = await getJson<RawPresets>(to.host, '/presets.json', 5000).catch((e: Error) => {
+        throw new BadRequest(`Couldn't read ${to.name}'s presets: ${e.message}`);
+      });
+      await backups.take(to.id, to.host).catch((e: Error) => {
+        throw new BadRequest(`Couldn't back up ${to.name}'s presets first, so nothing was changed: ${e.message}`);
+      });
+      target[String(toId)] = lookOnly(preset);
+      await uploadFile(to.host, '/presets.json', JSON.stringify(target)).catch((e: Error) => {
+        throw new BadRequest(`Upload to ${to.name} failed: ${e.message}`);
+      });
+      log.info(`Copied preset ${fromId} from ${from.name} to ${to.name} as preset ${toId}`);
+      await new Promise((r) => setTimeout(r, 800));
+      return conn(to.id).refreshPresets().catch(() => []);
     },
   );
 

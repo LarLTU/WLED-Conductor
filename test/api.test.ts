@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, test } from 'node:test';
@@ -59,7 +60,7 @@ async function server(opts: { password?: string; allowedHosts?: string[]; allowe
   });
   apps.push({ app, devices, store });
   conductor.lastTickAt = Date.now();
-  return { app, store, dir, log, conductor };
+  return { app, store, dir, log, conductor, devices };
 }
 
 const HOST = { host: '192.168.1.20:8080' };
@@ -205,4 +206,93 @@ test('settings restore only accepts a settings backup of that controller', async
   assert.equal(r.statusCode, 400);
   const missing = await app.inject({ method: 'POST', url: '/api/controllers/c1/restore-cfg', headers: HOST, payload: { backupId: '20260101T000000Z-cfg' } });
   assert.equal(missing.statusCode, 404);
+});
+
+/** A tiny stand-in for a WLED controller's file endpoints. */
+async function fakeWled(files: Record<string, unknown>) {
+  const uploads: { name: string; body: string }[] = [];
+  const states: unknown[] = [];
+  const srv: Server = createServer((req, res) => {
+    let body = '';
+    req.setEncoding('latin1');
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      if (req.method === 'GET' && req.url && req.url.slice(1) in files) {
+        res.setHeader('Content-Type', 'application/json');
+        return res.end(JSON.stringify(files[req.url.slice(1)]));
+      }
+      if (req.method === 'POST' && req.url === '/upload') {
+        const name = /filename="([^"]+)"/.exec(body)?.[1] ?? '';
+        const json = body.slice(body.indexOf('\r\n\r\n') + 4, body.lastIndexOf('\r\n--'));
+        uploads.push({ name, body: json });
+        files[name.replace(/^\//, '')] = JSON.parse(Buffer.from(json, 'latin1').toString('utf8'));
+        return res.end('ok');
+      }
+      if (req.method === 'POST' && req.url === '/json/state') {
+        states.push(JSON.parse(body));
+        return res.end('{}');
+      }
+      res.statusCode = 404;
+      res.end();
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const host = `127.0.0.1:${(srv.address() as { port: number }).port}`;
+  return { host, uploads, states, files, close: () => new Promise<void>((r) => srv.close(() => r())) };
+}
+
+test('copy a preset: look only, backed up first, playlists refused', async () => {
+  const tree = await fakeWled({
+    'presets.json': {
+      '0': {},
+      '4': { n: 'Candy cane', on: true, seg: [{ id: 0, start: 0, stop: 300, fx: 12, col: [[255, 0, 0]], pal: 3 }] },
+      '9': { n: 'Loop', playlist: { ps: [4], dur: [100] } },
+    },
+    'cfg.json': { id: { name: 'Tree' }, nw: {} },
+  });
+  const garage = await fakeWled({ 'presets.json': { '0': {}, '1': { n: 'Warm' } }, 'cfg.json': { id: { name: 'Garage' }, nw: {} } });
+  try {
+    const { app, store, devices } = await server();
+    store.update((d) => {
+      d.controllers.push({ id: 'tree', name: 'Tree', host: tree.host, addedAt: '' });
+      d.controllers.push({ id: 'garage', name: 'Garage', host: garage.host, addedAt: '' });
+    });
+    devices.sync();
+    const r = await app.inject({ method: 'POST', url: '/api/controllers/garage/copy-preset', headers: HOST, payload: { fromControllerId: 'tree', fromPresetId: 4, toPresetId: 14 } });
+    assert.equal(r.statusCode, 200, r.body);
+    const saved = garage.files['presets.json'] as Record<string, { n?: string; seg?: Record<string, unknown>[] }>;
+    assert.equal(saved['14'].n, 'Candy cane');
+    assert.equal(saved['14'].seg![0].fx, 12);
+    assert.equal(saved['14'].seg![0].start, undefined, 'segment positions are left out');
+    assert.equal(saved['1'].n, 'Warm', "the target's other presets are kept");
+    const list = await app.inject({ url: '/api/controllers/garage/backups', headers: HOST });
+    assert.ok(list.json().some((b: { kind: string }) => b.kind === 'presets'), 'backed up before the copy');
+
+    const pl = await app.inject({ method: 'POST', url: '/api/controllers/garage/copy-preset', headers: HOST, payload: { fromControllerId: 'tree', fromPresetId: 9, toPresetId: 19 } });
+    assert.equal(pl.statusCode, 400);
+    assert.match(pl.json().error, /playlist/);
+    const none = await app.inject({ method: 'POST', url: '/api/controllers/garage/copy-preset', headers: HOST, payload: { fromControllerId: 'tree', fromPresetId: 7, toPresetId: 7 } });
+    assert.match(none.json().error, /no preset 7/);
+  } finally {
+    await tree.close();
+    await garage.close();
+  }
+});
+
+test('restore settings uploads cfg.json and restarts the controller', async () => {
+  const garage = await fakeWled({ 'presets.json': { '0': {} }, 'cfg.json': { id: { name: 'Garage' }, nw: { ins: [{ ssid: 'home' }] } } });
+  try {
+    const { app, store, devices } = await server();
+    store.update((d) => d.controllers.push({ id: 'garage', name: 'Garage', host: garage.host, addedAt: '' }));
+    devices.sync();
+    await app.inject({ method: 'POST', url: '/api/controllers/garage/backups', headers: HOST });
+    const cfg = (await app.inject({ url: '/api/controllers/garage/backups', headers: HOST })).json().find((b: { kind: string }) => b.kind === 'cfg');
+    garage.files['cfg.json'] = { id: { name: 'factory reset' }, nw: {} };
+    const r = await app.inject({ method: 'POST', url: '/api/controllers/garage/restore-cfg', headers: HOST, payload: { backupId: cfg.id } });
+    assert.equal(r.statusCode, 200, r.body);
+    assert.equal((garage.files['cfg.json'] as { id: { name: string } }).id.name, 'Garage');
+    assert.deepEqual(garage.states.at(-1), { rb: true });
+  } finally {
+    await garage.close();
+  }
 });
