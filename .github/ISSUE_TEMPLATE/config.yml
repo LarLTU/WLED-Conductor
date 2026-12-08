@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and help
+    url: https://github.com/LarLTU/WLED-Conductor/discussions
+    about: Ask how to set something up, or share your show.
+  - name: Report a security problem
+    url: https://github.com/LarLTU/WLED-Conductor/security/advisories/new
+    about: Please report security problems privately.

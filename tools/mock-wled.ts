@@ -54,7 +54,7 @@ class MockDevice {
   ) {
     this.presets = makePresets(kind);
     this.info = {
-      ver: '0.15.0-mock',
+      ver: process.env.MOCK_WLED_VERSION ?? '0.15.0-mock',
       vid: 2412010,
       name,
       brand: 'WLED',

@@ -1,7 +1,13 @@
+# WLED Conductor: https://github.com/LarLTU/WLED-Conductor
+#
+#   docker compose up -d                              start
+#   docker compose pull && docker compose up -d       update to the newest 1.x release
+#
+# To build from source instead, clone the repository and replace the image
+# line with "build: .".
 services:
   wled-conductor:
-    build: .
-    image: wled-conductor:latest
+    image: ghcr.io/larltu/wled-conductor:1
     container_name: wled-conductor
     # Host networking lets mDNS discovery find WLED controllers and keeps
     # latency to the controllers as low as possible.
@@ -9,6 +15,7 @@ services:
     environment:
       - TZ=America/New_York # your time zone
       - PORT=8080 # web UI port
+      # - PASSWORD=change-me # require a password for the UI and API
     volumes:
       - ./data:/data
     restart: unless-stopped

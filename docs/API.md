@@ -1,0 +1,44 @@
+# HTTP API
+
+All endpoints are JSON. The UI receives a full snapshot over `GET /api/live` (WebSocket) whenever something changes.
+
+With `PASSWORD` set, send it as `Authorization: Bearer <password>` (or Basic auth with any user name). Requests from scripts and tools like curl need no other headers; requests from a browser on another website are refused.
+
+For Home Assistant and other home automation, the [MQTT bridge](../README.md#home-assistant--mqtt) is usually easier than this API.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/snapshot` | Everything the UI shows |
+| GET | `/api/health` | Health check (503 if the show engine has stopped) |
+| GET | `/api/session` | Whether a password is required and whether this browser is signed in |
+| POST | `/api/login` · `/api/logout` | `{password}` sign in (sets a cookie) · sign out |
+| GET | `/api/export` | Download the whole setup |
+| POST | `/api/import` | `{content}`: replace the setup with an exported file (the old one is kept in `DATA_DIR`) |
+| POST | `/api/controllers` | Add `{host, name?}` |
+| PATCH/DELETE | `/api/controllers/:id` | Rename / change host / remove |
+| POST | `/api/controllers/:id/state` | `{on?, bri?, ps?}` (pauses its group's show) |
+| POST | `/api/controllers/:id/refresh-presets` | Re-read presets.json |
+| GET/POST | `/api/controllers/:id/backups` | List / take a backup |
+| GET | `/api/controllers/:id/backups/:backupId` | Download a backup |
+| POST | `/api/controllers/:id/restore-presets` | `{backupId}` or `{content}` |
+| POST | `/api/controllers/:id/restore-cfg` | `{backupId}` of a `cfg.json` backup; restarts the controller |
+| POST | `/api/controllers/:id/copy-preset` | `{fromControllerId, fromPresetId, toPresetId}` |
+| GET | `/api/controllers/:id/location` | Lat/long from the controller's settings |
+| POST | `/api/groups` | Create `{name}` |
+| PATCH/DELETE | `/api/groups/:id` | Update steps, seasons, schedule, members, presetMap, resumeAfterMin… / delete |
+| POST | `/api/groups/:id/import-playlist` | `{controllerId, presetId, seasonId?}` |
+| GET | `/api/groups/:id/compare/:presetId` | A show preset on each controller (after its numbering), side by side |
+| POST | `/api/groups/:id/actions` | `{action: start\|stop\|next\|prev\|jump\|hold\|resume\|preset\|power\|look, …}` |
+| PATCH | `/api/settings` | `{latitude, longitude, timezone, alerts: {url, format, afterMinutes, summary}, mqtt: {url, username, password, prefix, homeAssistant}}` |
+| POST | `/api/alerts/test` | Send a test alert with the saved alert settings |
+| POST | `/api/discovery/rescan` · `/api/discovery/scan` | mDNS re-query · subnet scan `{subnet}` |
+
+Example: start a group's show from a script.
+
+```bash
+curl -X POST http://wled-conductor.local:8080/api/groups/<group id>/actions \
+  -H 'Authorization: Bearer <password>' -H 'Content-Type: application/json' \
+  -d '{"action":"start"}'
+```
+
+The API is not versioned yet; it may change between minor releases. The MQTT topics are the stable way to automate the conductor.

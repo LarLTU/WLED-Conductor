@@ -1,13 +1,29 @@
 {
   "name": "wled-conductor",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Web app to manage WLED controllers and keep groups of them in sync with conductor-managed scenes and presets.",
   "private": true,
   "type": "module",
-  "author": "DLL Digital",
+  "author": "Larry Sinkevicius",
   "license": "MIT",
+  "homepage": "https://github.com/LarLTU/WLED-Conductor#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LarLTU/WLED-Conductor.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LarLTU/WLED-Conductor/issues"
+  },
+  "keywords": [
+    "wled",
+    "led",
+    "christmas-lights",
+    "home-assistant",
+    "mqtt",
+    "self-hosted"
+  ],
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
@@ -20,7 +36,8 @@
     "mock": "tsx tools/mock-wled.ts",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.test.json",
     "test": "node --import tsx --test test/*.test.ts",
-    "test:e2e": "npm run build && playwright test"
+    "test:e2e": "npm run build && playwright test",
+    "screenshots": "vite build && node --import tsx tools/screenshots.ts"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",

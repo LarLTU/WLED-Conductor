@@ -1,0 +1,67 @@
+# Contributing
+
+Thanks for helping. Bug reports, ideas and pull requests are all welcome.
+
+- **Bugs**: [open an issue](https://github.com/LarLTU/WLED-Conductor/issues/new/choose) with your WLED versions, how you run the conductor (Docker, Unraid, Pi…) and the relevant part of the Activity tab or the logs.
+- **Ideas and questions**: start a [discussion](https://github.com/LarLTU/WLED-Conductor/discussions). Ideas already on the list are in [TODO.md](TODO.md).
+- **Security problems**: see [SECURITY.md](SECURITY.md); please don't open a public issue.
+- **Pull requests**: for anything larger than a small fix, open an issue first so we can agree on the approach.
+
+## Running it locally
+
+Needs Node.js 22 or newer. You don't need any WLED hardware: `npm run mock` starts fake controllers.
+
+```bash
+npm install
+npm run mock      # terminal 1: two fake WLED controllers on :9001 and :9002 (also on mDNS)
+npm run dev       # terminal 2: API on :8080 (auto-restart) + UI on http://localhost:5173
+```
+
+To simulate a power cut on a fake controller: `curl -X POST 'http://127.0.0.1:9002/mock/reboot?down=8'`.
+
+## Checks
+
+Run these before opening a pull request; CI runs the same ones.
+
+```bash
+npm run typecheck
+npm test          # unit and API tests (node:test)
+npm run test:e2e  # build, then browser tests of the UI (Playwright)
+```
+
+The browser tests start their own fake controllers (on :9301 and :9302, not advertised) and the app (on :8790) with an empty setup in a temporary folder and discovery off, so they never touch real controllers. The first time, install the browser with `npx playwright install --only-shell chromium`.
+
+`npm run screenshots` re-takes the README screenshots in `docs/screenshots/` the same way, against three fake controllers.
+
+## Layout
+
+```
+server/            Fastify API, show engine, WLED connections, discovery, backups
+  conductor.ts     the show engine (schedule → step → send → verify → re-sync)
+  mqtt.ts          MQTT bridge and Home Assistant discovery
+  auth.ts          optional password and host allow-list
+  schedule.ts      sunset/sunrise and show-window math
+  wled/            WLED HTTP client and live WebSocket connection
+shared/            types and helpers used by both server and UI
+web/               Preact UI (Vite)
+tools/             fake WLED controllers, screenshot script
+test/              unit and API tests (node:test)
+e2e/               browser tests (Playwright)
+deploy/            systemd unit
+docs/              API reference, screenshots
+```
+
+The HTTP API is described in [docs/API.md](docs/API.md).
+
+## Guidelines
+
+- Keep the show safe: anything that sends commands to controllers should be covered by a test against the fake controllers (`test/conductor.test.ts`, `test/api.test.ts`).
+- Settings saved by an older version must keep loading. New fields in `conductor.json` need a default in `server/store.ts`.
+- UI text is plain and short, written for someone setting up lights rather than for developers.
+- Add a line to the *Unreleased* section of [CHANGELOG.md](CHANGELOG.md) for anything a user would notice.
+
+## Releasing
+
+1. Move the *Unreleased* notes in `CHANGELOG.md` under a new version heading, and set the same version in `package.json` (`npm version <x.y.z> --no-git-tag-version`).
+2. Commit, then tag and push: `git tag v<x.y.z> && git push origin main v<x.y.z>`.
+3. The *Docker image* workflow tests, builds and publishes `ghcr.io/larltu/wled-conductor` with the tags `<x.y.z>`, `<x.y>`, `<x>` and `latest`, and creates the GitHub release with the notes from the changelog.
