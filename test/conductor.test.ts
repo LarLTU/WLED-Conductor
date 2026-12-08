@@ -568,3 +568,30 @@ test('a numbering offset that leaves 1-250 is not sent; the off preset falls bac
   assert.ok(!a.sent.some((b) => b.ps === 256));
   assert.ok(a.sent.some((b) => b.on === false));
 });
+
+test('a hand-started show that runs into a scheduled show plays that show\'s season', async () => {
+  mock.timers.reset();
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: new Date(2026, 11, 6, 23, 30, 0).getTime() });
+  devices.add('a');
+  addGroup({ seasons: [xmas({ dateFrom: '12-07', dateTo: '12-31' })], schedule: { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '00:10', stopTime: '23:00' } });
+  conductor.start();
+  conductor.startNow('g1');
+  await advance(500);
+  assert.equal(rt().seasonId, null); // Dec 6, open-ended
+  await advance(41 * 60_000); // 00:11 on Dec 7, inside the scheduled show
+  assert.equal(rt().playingManually, true);
+  assert.equal(rt().seasonId, 'xmas');
+});
+
+test('turning the lights off by hand after Stop keeps it stopped and untimed', async () => {
+  devices.add('a');
+  addGroup({ resumeAfterMin: 15, schedule: { ...DEFAULT_SCHEDULE, mode: 'always' } });
+  conductor.start();
+  await advance(500);
+  conductor.stopNow('g1');
+  conductor.manual('g1', { type: 'power', on: false });
+  assert.equal(rt().hold?.reason, 'Stopped by user');
+  assert.equal(rt().hold?.resumesAt, null);
+  await advance(20 * 60_000);
+  assert.equal(rt().phase, 'hold');
+});

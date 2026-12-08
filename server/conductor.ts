@@ -28,6 +28,8 @@ interface EngineState {
   lastKey: string | null;
   phase: GroupPhase;
   window: Window | null;
+  /** The window that decides the season: the scheduled one once a hand-started show runs into it. */
+  seasonWindow: Window | null;
   next: Window | null;
   pos: StepPosition | null;
   step: ShowStep | null;
@@ -113,6 +115,7 @@ export class Conductor extends EventEmitter {
         lastKey: null,
         phase: 'off',
         window: null,
+        seasonWindow: null,
         next: null,
         pos: null,
         step: null,
@@ -217,6 +220,7 @@ export class Conductor extends EventEmitter {
       if (rt.forced) window = { start: new Date(rt.forced.start), end: sched.current?.end ?? null };
     }
     st.window = window;
+    st.seasonWindow = rt.forced && sched.current ? sched.current : window;
     const windowKey = window ? window.start.toISOString() : null;
     if (rt.anchor && rt.anchor.windowKey !== windowKey) this.store.update(() => (rt.anchor = null));
 
@@ -241,7 +245,7 @@ export class Conductor extends EventEmitter {
     }
 
     if (phase === 'show' && window) {
-      const season = this.seasonFor(g, window, now);
+      const season = this.seasonFor(g, st.seasonWindow, now);
       const steps = season?.steps ?? g.steps;
       if (wasShowing && (season?.id ?? null) !== st.seasonId) {
         this.log.info(`${g.name}: now playing the ${season ? `${season.name} steps` : 'everyday steps'}`);
@@ -595,7 +599,9 @@ export class Conductor extends EventEmitter {
     const st = this.es(groupId);
     // Also when already on hold: that restarts the resume timer, and after Stop it
     // ends "keep the lights off" so the conductor doesn't switch off what you just set.
-    if (st.phase === 'show' || st.phase === 'off' || st.phase === 'hold') this.hold(groupId, 'Manual control', { manual: true });
+    // Turning the lights off after Stop leaves it stopped (untimed, lights kept off).
+    const turnsOff = action.type === 'power' && !action.on;
+    if (st.phase === 'show' || st.phase === 'off' || st.phase === 'hold') this.hold(groupId, 'Manual control', { manual: !turnsOff });
     const ids = this.onlineMembers(g);
     if (action.type === 'preset') {
       for (const id of ids) {
@@ -642,7 +648,7 @@ export class Conductor extends EventEmitter {
   stepsEdited(groupId: string, ref: { stepId: string; stepStartMs: number } | null) {
     const g = this.group(groupId);
     const st = this.es(groupId);
-    const steps = this.seasonFor(g, st.window, new Date())?.steps ?? g.steps;
+    const steps = this.seasonFor(g, st.seasonWindow, new Date())?.steps ?? g.steps;
     const i = ref ? steps.findIndex((s) => s.id === ref.stepId) : -1;
     if (ref && i >= 0 && st.window) {
       const at = ref.stepStartMs - stepOffsetMs(steps.map((s) => s.duration), i);
@@ -684,7 +690,7 @@ export class Conductor extends EventEmitter {
         nextStart: st.next?.start.toISOString() ?? null,
         nextStop: st.next?.end?.toISOString() ?? null,
         // Off: the season the next show will play.
-        seasonId: st.phase === 'show' ? st.seasonId : (this.seasonFor(g, st.window ?? st.next, new Date())?.id ?? null),
+        seasonId: st.phase === 'show' ? st.seasonId : (this.seasonFor(g, st.seasonWindow ?? st.next, new Date())?.id ?? null),
         stepIndex: st.pos?.index ?? null,
         stepEndsAt: st.pos?.stepEnd.toISOString() ?? null,
         presetId: st.step?.presetId ?? null,

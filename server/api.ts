@@ -316,7 +316,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     const g = groupOf(req.params.id);
     const rt = g ? conductor.runtime()[g.id] : null;
     // Also when already on hold: restarts the resume timer and ends a Stop's "keep the lights off".
-    if (g && rt && (rt.phase === 'show' || rt.phase === 'off' || rt.phase === 'hold')) conductor.hold(g.id, `Manual control of ${devices.nameOf(req.params.id)}`, { manual: true });
+    if (g && rt && (rt.phase === 'show' || rt.phase === 'off' || rt.phase === 'hold')) conductor.hold(g.id, `Manual control of ${devices.nameOf(req.params.id)}`, { manual: body.on !== false });
     await conn(req.params.id).send({ ...body, udpn: { nn: true } });
     return { ok: true };
   });
