@@ -1,7 +1,7 @@
 // Validation for API input. Everything from the browser is treated as untrusted.
 
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_ALERTS, DEFAULT_MQTT, type MqttSettings, type AlertFormat, type AlertSettings, type Group, type OffAction, type PresetMapping, type Schedule, type Season, type Settings, type ShowStep } from '../shared/types.js';
+import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type MqttSettings, type AlertFormat, type AlertSettings, type Group, type OffAction, type PresetMapping, type Schedule, type Season, type Settings, type ShowStep } from '../shared/types.js';
 import { canonicalZone } from '../shared/tz.js';
 import { parseHHMM } from './schedule.js';
 
@@ -54,12 +54,25 @@ export function seasons(v: unknown): Season[] {
     } catch (err) {
       throw new BadRequest(`${label}: ${(err as Error).message}`);
     }
+    let sched: Schedule | null = null;
+    if (s.schedule != null) {
+      try {
+        sched = schedule(s.schedule, DEFAULT_SCHEDULE);
+      } catch (err) {
+        throw new BadRequest(`${label} show times: ${(err as Error).message}`);
+      }
+      if (sched.mode !== 'sun' && sched.mode !== 'times') throw new BadRequest(`${label}: a season's own show times must be sunset or set times`);
+      // The season's dates decide the days; its show times only add weekdays.
+      sched.dateFrom = null;
+      sched.dateTo = null;
+    }
     return {
       id: typeof s.id === 'string' && /^[a-z0-9-]{1,40}$/i.test(s.id) ? s.id : randomUUID(),
       name: name(s.name, 'Season name'),
       dateFrom: monthDay(s.dateFrom, `${label} start date`),
       dateTo: monthDay(s.dateTo, `${label} end date`),
       steps: st,
+      schedule: sched,
     };
   });
   if (new Set(out.map((s) => s.id)).size !== out.length) throw new BadRequest('Two seasons have the same id');

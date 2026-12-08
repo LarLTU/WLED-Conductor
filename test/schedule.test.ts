@@ -215,3 +215,26 @@ test('the look-ahead cache is not used after the clock is set back', () => {
   assert.equal(computeWindow(s, NY, new Date('2027-01-07T17:00:00Z')).next?.start.toISOString(), '2027-12-01T22:01:00.000Z');
   assert.equal(computeWindow(s, NY, new Date('2026-06-01T17:00:00Z')).next?.start.toISOString(), '2026-12-01T22:01:00.000Z');
 });
+
+test('sunset near midnight UTC (the Americas in spring and summer) stays on the right evening', () => {
+  const ny = { ...HOME, timezone: 'America/New_York' };
+  const plain = { ...DEFAULT_SCHEDULE, mode: 'sun' as const };
+  // Before the fix, early May had two sunsets a minute apart, merged into a show that ran through the day.
+  for (let day = 1; day <= 31; day++) {
+    const noon = new Date(Date.UTC(2027, 4, day, 16)); // noon EDT
+    const r = computeWindow(plain, ny, noon);
+    assert.equal(r.current, null, `no show at noon on May ${day}`);
+    near(r.next!.start, new Date(Date.UTC(2027, 4, day, 23, 59)).toISOString(), 25);
+  }
+  // …and on August 10th there was no show at all.
+  const aug = computeWindow(plain, ny, new Date(Date.UTC(2027, 7, 11, 2))); // 10 PM EDT on Aug 10
+  assert.ok(aug.current);
+  near(aug.current.start, '2027-08-11T00:04:00Z', 10);
+  // Consecutive sunsets are about a day apart all year.
+  for (let d = 0; d < 365; d++) {
+    const a = sunEventUtc(new Date(Date.UTC(2027, 0, 1 + d)), 40.71, -74.01, false)!;
+    const b = sunEventUtc(new Date(Date.UTC(2027, 0, 2 + d)), 40.71, -74.01, false)!;
+    const gap = (b.getTime() - a.getTime()) / 3600_000;
+    assert.ok(gap > 23.9 && gap < 24.1, `sunset gap ${gap.toFixed(2)} h after day ${d}`);
+  }
+});

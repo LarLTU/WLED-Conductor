@@ -427,6 +427,28 @@ test('a season with no steps is skipped; overlapping seasons: the first in the l
   assert.equal(rt().seasonId, 'late');
 });
 
+test('a season with its own show times runs the show on its dates, with the everyday steps if it has none', async () => {
+  const a = devices.add('a');
+  const g = addGroup({
+    schedule: { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '13:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 },
+    seasons: [xmas({ id: 'early', name: 'Early December', dateFrom: '12-01', dateTo: '12-10', steps: [], schedule: { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '11:00', stopTime: '23:00' } })],
+  });
+  conductor.start();
+  await advance(500);
+  assert.equal(rt().phase, 'show');
+  assert.equal(rt().seasonId, 'early');
+  assert.equal(rt().presetId, 1); // the everyday steps: 60 steps into a 3-step loop
+  assert.equal(a.state.ps, 1);
+
+  // Moved to later in the month: today is back to the usual 13:00 start.
+  store.update(() => (g.seasons[0].dateFrom = '12-20'));
+  store.update(() => (g.seasons[0].dateTo = '12-31'));
+  conductor.tick();
+  await advance(500);
+  assert.equal(rt().phase, 'off');
+  assert.equal(rt().nextStart, new Date(2026, 11, 7, 13, 0).toISOString());
+});
+
 test('next/prev and jump use the season steps', async () => {
   devices.add('a');
   addGroup({ seasons: [xmas()] });

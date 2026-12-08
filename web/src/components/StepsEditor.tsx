@@ -1,10 +1,10 @@
 import { Icon } from '../icons';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Group, GroupRuntime, Season, ShowStep, Snapshot } from '../../../shared/types';
+import type { Group, GroupRuntime, Schedule, Season, ShowStep, Snapshot } from '../../../shared/types';
 import { patch, post } from '../api';
 import { controllerName, type PresetRow } from '../model';
 import { Dialog, fmtDur, parseDur, useAction } from '../ui';
-import { MONTHS, MonthDay } from './ScheduleCard';
+import { MONTHS, MonthDay, TimesEditor } from './ScheduleCard';
 
 const NO_STEPS: ShowStep[] = [];
 let tmpId = 0;
@@ -13,7 +13,9 @@ const newId = () => `new-${Date.now().toString(36)}-${tmpId++}`;
 export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined; snap: Snapshot; presets: Map<number, PresetRow> }) {
   const { group, rt, snap, presets } = props;
   // Which steps are being edited: a season's (by id) or the everyday steps (null).
-  const [view, setView] = useState<string | null>(rt?.seasonId ?? null);
+  // The steps playing (or next to play): a season without steps of its own plays the everyday steps.
+  const playingView = rt?.seasonId && group.seasons.find((x) => x.id === rt.seasonId)?.steps.length ? rt.seasonId : null;
+  const [view, setView] = useState<string | null>(playingView);
   const season = view ? group.seasons.find((x) => x.id === view) : undefined;
   // A season added a moment ago isn't in the snapshot yet: show it empty, never the everyday steps.
   const source = view ? (season?.steps ?? NO_STEPS) : group.steps;
@@ -61,7 +63,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
   const options = [...presets.values()].filter((p) => p.playlistOn.length === 0);
   const firstPreset = options[0]?.id ?? 1;
   // Highlight the playing step only when these are the steps playing.
-  const showing = rt?.phase === 'show' && !dirty && (rt.seasonId ?? null) === view;
+  const showing = rt?.phase === 'show' && !dirty && playingView === view;
 
   const save = () =>
     run(async () => {
@@ -90,7 +92,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
       <div class="pills seasons" role="tablist" aria-label="Seasons">
         {[null, ...group.seasons.map((x) => x.id)].map((id) => {
           const x = id ? group.seasons.find((y) => y.id === id) : undefined;
-          const live = (rt?.seasonId ?? null) === id;
+          const live = playingView === id;
           return (
             <button key={id ?? 'everyday'} role="tab" aria-selected={view === id} class={`pill ${view === id ? 'active' : ''}`} onClick={() => pick(id)}>
               {live && <span class={`dot ${rt?.phase === 'show' ? 'ok' : ''}`} title={rt?.phase === 'show' ? 'Playing now' : 'Plays at the next show'} />}
@@ -117,7 +119,9 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
       </div>
       {season && season.steps.length === 0 && draft.length === 0 && (
         <div class="notice small">
-          A season with no steps is skipped, so the everyday steps keep playing on its dates. Add steps to give {season.name} its own show.
+          {season.schedule
+            ? `${season.name} has no steps of its own, so the everyday steps play on its dates (at its own show times). Add steps to give it its own show.`
+            : `A season with no steps is skipped, so the everyday steps keep playing on its dates. Add steps to give ${season.name} its own show.`}
         </div>
       )}
       {view === null && group.seasons.length > 0 && (
@@ -239,6 +243,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
       {editingSeason && (
         <SeasonDialog
           group={group}
+          snap={snap}
           season={editingSeason === 'new' ? null : editingSeason}
           onClose={() => setEditingSeason(null)}
           onSaved={(id) => {
@@ -261,11 +266,14 @@ const fmtMonthDay = (md: string) => {
 const seasonDates = (s: Season) => `${fmtMonthDay(s.dateFrom)} – ${fmtMonthDay(s.dateTo)}`;
 
 /** Add, rename, re-date, reorder or delete a season. */
-function SeasonDialog(props: { group: Group; season: Season | null; onClose: () => void; onSaved: (id: string | null) => void }) {
-  const { group, season, onClose, onSaved } = props;
+function SeasonDialog(props: { group: Group; snap: Snapshot; season: Season | null; onClose: () => void; onSaved: (id: string | null) => void }) {
+  const { group, snap, season, onClose, onSaved } = props;
   const [name, setName] = useState(season?.name ?? (group.seasons.length === 0 ? 'Christmas' : ''));
   const [from, setFrom] = useState(season?.dateFrom ?? '12-01');
   const [to, setTo] = useState(season?.dateTo ?? '12-31');
+  // null = the group's usual show times.
+  const [times, setTimes] = useState<Schedule | null>(season?.schedule ?? null);
+  const scheduled = group.schedule.mode === 'sun' || group.schedule.mode === 'times';
   const { busy, run } = useAction();
   const index = season ? group.seasons.findIndex((x) => x.id === season.id) : -1;
   const overlaps = group.seasons.filter((x) => x.id !== season?.id && rangesOverlap(from, to, x.dateFrom, x.dateTo));
@@ -279,13 +287,13 @@ function SeasonDialog(props: { group: Group; season: Season | null; onClose: () 
   const save = () => {
     if (season) {
       void send(
-        group.seasons.map((x) => (x.id === season.id ? { ...x, name, dateFrom: from, dateTo: to } : x)),
+        group.seasons.map((x) => (x.id === season.id ? { ...x, name, dateFrom: from, dateTo: to, schedule: times } : x)),
         'Season saved',
         () => season.id,
       );
     } else {
       const id = crypto.randomUUID?.() ?? `s-${Date.now().toString(36)}`;
-      void send([...group.seasons, { id, name, dateFrom: from, dateTo: to, steps: [] }], 'Season added', () => id);
+      void send([...group.seasons, { id, name, dateFrom: from, dateTo: to, steps: [], schedule: times }], 'Season added', () => id);
     }
   };
   const move = (d: number) => {
@@ -305,8 +313,8 @@ function SeasonDialog(props: { group: Group; season: Season | null; onClose: () 
         }}
       >
         <p class="muted small" style={{ margin: 0 }}>
-          On these dates, every year, the show plays this season's steps instead of the everyday steps. A show that runs past midnight keeps the steps
-          it started with.
+          On these dates, every year, the show plays this season's steps instead of the everyday steps, and can run at its own times. A show that runs
+          past midnight keeps the steps it started with.
         </p>
         <label class="field">
           Name
@@ -319,7 +327,47 @@ function SeasonDialog(props: { group: Group; season: Season | null; onClose: () 
         </div>
         {overlaps.length > 0 && (
           <div class="notice warn small">
-            Overlaps {overlaps.map((x) => x.name).join(', ')}. Where seasons overlap, the one higher in the list wins.
+            Overlaps {overlaps.map((x) => x.name).join(', ')}. Where seasons overlap, the steps come from the highest one in the list that has steps, and the show times from the highest one that has its own times.
+          </div>
+        )}
+        <div class="field">
+          Show times
+          <div class="segmented" role="radiogroup" aria-label="Show times">
+            {(
+              [
+                [null, 'Usual times'],
+                ['sun', 'Sunset → sunrise'],
+                ['times', 'Set times'],
+              ] as const
+            ).map(([mode, label]) => {
+              const on = (times?.mode ?? null) === mode;
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  class={on ? 'on' : ''}
+                  onClick={() =>
+                    setTimes((t) => {
+                      if (mode === null) return null;
+                      // Start from the group's own times, so only what differs needs changing.
+                      const base = t ?? (scheduled ? group.schedule : { ...group.schedule, startTime: '17:00', stopTime: '23:00' });
+                      return { ...base, mode, dateFrom: null, dateTo: null };
+                    })
+                  }
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        {times && <TimesEditor sched={times} snap={snap} onChange={(p) => setTimes((t) => (t ? { ...t, ...p } : t))} />}
+        {times && !scheduled && (
+          <div class="notice warn small">
+            This group's schedule is {group.schedule.mode === 'always' ? 'Always' : 'Manual'}, so its seasons' own show times aren't used. Pick Sunset → sunrise
+            or Set times in the Schedule card to use them.
           </div>
         )}
         <div class="row between" style={{ flexWrap: 'wrap' }}>

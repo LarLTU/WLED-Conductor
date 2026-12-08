@@ -108,7 +108,14 @@ export interface Season {
   /** Yearly range "MM-DD", both ends included; may wrap past New Year (12-26 to 01-06). */
   dateFrom: string;
   dateTo: string;
+  /** Empty = play the everyday steps on these dates. */
   steps: ShowStep[];
+  /**
+   * Show times on these dates ('sun' or 'times', without a date range of its
+   * own); null or absent = the group's usual times. Only used when the group
+   * itself runs on a schedule.
+   */
+  schedule?: Schedule | null;
 }
 
 export interface PresetMapping {

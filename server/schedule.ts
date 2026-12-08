@@ -1,7 +1,8 @@
 // Show-window math: when should a group's show be running?
 // All sun math is done in UTC so daylight-saving changes don't matter.
 
-import { ALL_DAYS, type Schedule, type Settings } from '../shared/types.js';
+import { timesSeasonOn, usesSeasonTimes } from '../shared/seasons.js';
+import { ALL_DAYS, type Group, type Schedule, type Season, type Settings } from '../shared/types.js';
 import { canonicalZone, localZone, wallClock, zonedTime } from '../shared/tz.js';
 
 const DAY_MS = 86_400_000;
@@ -37,7 +38,13 @@ export function sunEventUtc(dayUtcMidnight: Date, lat: number, lon: number, risi
 
   const localMean = h + ra - 0.06571 * t - 6.622;
   const ut = mod(localMean - lngHour, 24);
-  return new Date(dayUtcMidnight.getTime() + ut * 3_600_000);
+  // ut is a time of day, so it wraps at 24 h. Pick the day it belongs to: the one nearest the rough
+  // estimate the algorithm started from (6:00 / 18:00 local solar time). Otherwise, where the event
+  // is near 00:00 UTC (sunset in the Americas in spring and summer), it lands a day early on some
+  // days and two evenings' sunsets fall a minute apart.
+  const guess = (rising ? 6 : 18) - lngHour;
+  const hours = [ut - 24, ut, ut + 24].reduce((best, x) => (Math.abs(x - guess) < Math.abs(best - guess) ? x : best));
+  return new Date(dayUtcMidnight.getTime() + hours * 3_600_000);
 }
 
 export interface Window {
@@ -51,6 +58,8 @@ export interface WindowResult {
   next: Window | null;
   /** Human-readable reason when the schedule can't produce windows. */
   problem?: string;
+  /** Every window found from two days back to two days ahead, ended ones too (for joining schedules). */
+  windows?: Window[];
 }
 
 /** Nights where a sunset → set-time show would be shorter than this are skipped. */
@@ -150,17 +159,28 @@ const monthDay = (s: string | null) => {
   return m ? Number(m[1]) * 100 + Number(m[2]) : null;
 };
 
+/**
+ * An extra rule for which calendar dates a schedule may start a show on (the
+ * dates a season does or doesn't cover). `key` identifies the rule for caching.
+ */
+export interface DateFilter {
+  key: string;
+  /** month 1-12 */
+  allow: (month: number, day: number) => boolean;
+}
+
 /** Whether the show may start on the calendar day (in `tz`) that `start` falls on. */
-export function dayAllowed(start: Date, s: Schedule, tz: string): boolean {
+function dayAllowed(start: Date, s: Schedule, tz: string, extra?: DateFilter): boolean {
   const w = wallClock(start.getTime(), tz);
-  return dateAllowed(w.y, w.mo, w.d, s);
+  return dateAllowed(w.y, w.mo, w.d, s, extra);
 }
 
 /** Whether the show may start on this calendar date (day overflow allowed: d = 32 is the 1st of next month). */
-function dateAllowed(y: number, mo: number, d: number, s: Schedule): boolean {
+function dateAllowed(y: number, mo: number, d: number, s: Schedule, extra?: DateFilter): boolean {
   const date = new Date(Date.UTC(y, mo, d));
   const days = s.days ?? ALL_DAYS;
   if (days.length < 7 && !days.includes(date.getUTCDay())) return false;
+  if (extra && !extra.allow(date.getUTCMonth() + 1, date.getUTCDate())) return false;
   const from = monthDay(s.dateFrom ?? null);
   const to = monthDay(s.dateTo ?? null);
   if (from === null || to === null) return true;
@@ -173,7 +193,7 @@ const lookAheadCache = new Map<string, { next: Window | null; scannedAt: number;
 
 const hasDayFilter = (s: Schedule) => (s.days ?? ALL_DAYS).length < 7 || (monthDay(s.dateFrom ?? null) !== null && monthDay(s.dateTo ?? null) !== null);
 
-export function computeWindow(schedule: Schedule, settings: Settings, now: Date): WindowResult {
+export function computeWindow(schedule: Schedule, settings: Settings, now: Date, extra?: DateFilter): WindowResult {
   const tz = appZone(settings);
   let candidates: (from: number, to: number) => Window[];
   switch (schedule.mode) {
@@ -193,13 +213,13 @@ export function computeWindow(schedule: Schedule, settings: Settings, now: Date)
     }
     case 'times': {
       if (!parseHHMM(schedule.startTime) || !parseHHMM(schedule.stopTime)) return { current: null, next: null, problem: 'Start and stop times must look like 17:30.' };
-      const allow = hasDayFilter(schedule) ? (y: number, mo: number, d: number) => dateAllowed(y, mo, d, schedule) : undefined;
+      const allow = hasDayFilter(schedule) || extra ? (y: number, mo: number, d: number) => dateAllowed(y, mo, d, schedule, extra) : undefined;
       candidates = (from, to) => timeWindows(now, schedule.startTime, schedule.stopTime, tz, from, to, allow)!;
       break;
     }
   }
-  const filtered = hasDayFilter(schedule);
-  const keep = (ws: Window[]) => (filtered ? ws.filter((w) => dayAllowed(w.start, schedule, tz)) : ws);
+  const filtered = hasDayFilter(schedule) || !!extra;
+  const keep = (ws: Window[]) => (filtered ? ws.filter((w) => dayAllowed(w.start, schedule, tz, extra)) : ws);
   const merged = mergeWindows(keep(candidates(-2, 2)));
   const current = merged.find((w) => w.start <= now && (w.end === null || now < w.end)) ?? null;
   let next = merged.find((w) => w.start > now) ?? null;
@@ -208,7 +228,7 @@ export function computeWindow(schedule: Schedule, settings: Settings, now: Date)
     // The next show may be weeks away (a date range, or a stop time that is
     // before sunset in summer): look ahead up to a year. That is slow-ish, so
     // the answer is cached until it passes.
-    const key = JSON.stringify([schedule, settings.latitude, settings.longitude, tz]);
+    const key = JSON.stringify([schedule, settings.latitude, settings.longitude, tz, extra?.key ?? null]);
     const hit = lookAheadCache.get(key);
     // Only trust it for times after the scan (the clock may have been set back).
     const usable = hit && now.getTime() >= hit.scannedAt && (hit.next ? hit.next.start > now : now.getTime() < hit.recheckAt);
@@ -240,7 +260,91 @@ export function computeWindow(schedule: Schedule, settings: Settings, now: Date)
     };
   }
   if (!current && !next && filtered) return { current, next, problem: 'No show in the next year with these days and dates.' };
-  return { current, next };
+  return { current, next, windows: merged };
+}
+
+/**
+ * A group's show windows. On the dates of a season with its own show times the
+ * season's times are used, on all other dates the group's own schedule. Which
+ * schedule applies is decided by the date a show starts on, like its steps.
+ * Seasons' show times are only used when the group runs on a schedule.
+ */
+export function groupWindow(g: Pick<Group, 'schedule' | 'seasons'>, settings: Settings, now: Date): WindowResult {
+  const own = usesSeasonTimes(g) ? (g.seasons ?? []).filter((s) => s.schedule) : [];
+  if (own.length === 0) return strip(computeWindow(g.schedule, settings, now));
+
+  // Which season's times apply on a date depends only on the seasons that have times, in order.
+  const rules = JSON.stringify(own.map((s) => [s.id, s.dateFrom, s.dateTo]));
+  const plans = [
+    { name: null as string | null, schedule: g.schedule, allow: (mo: number, d: number) => !timesSeasonOn(g, mo, d), key: 'everyday' },
+    ...own.map((s) => ({ name: s.name, schedule: s.schedule!, allow: (mo: number, d: number) => timesSeasonOn(g, mo, d)?.id === s.id, key: s.id })),
+  ];
+  /** All windows of every part around `at`, joined where they overlap; `tag` keeps look-ahead caches apart. */
+  const joinedAt = (at: Date, tag: string) => {
+    let problem: string | undefined;
+    const windows: Window[] = [];
+    for (const plan of plans) {
+      const r = computeWindow(plan.schedule, settings, at, { key: `${plan.key}${tag} ${rules}`, allow: plan.allow });
+      windows.push(...(r.windows ?? []), ...(r.current ? [r.current] : []), ...(r.next ? [r.next] : []));
+      if (!r.problem || problem) continue;
+      // No show on these dates. Is the schedule itself the problem (no location, a bad time, polar night)?
+      const alone = computeWindow(plan.schedule, settings, at).problem;
+      if (alone) problem = plan.name ? `${plan.name}: ${alone}` : alone;
+      // The everyday times may have no dates left when seasons cover the whole year; that's fine.
+      else if (plan.name) problem = seasonHidden(g, own.find((x) => x.id === plan.key)!) ?? `${plan.name}: no show on the season's dates with these show times and days.`;
+    }
+    // Join windows that overlap (an everyday show running into a season's first night). Ended windows
+    // are included, so a joined show keeps its start after the part it started with has ended.
+    windows.sort((a, b) => a.start.getTime() - b.start.getTime());
+    const joined: Window[] = [];
+    for (const w of windows) {
+      const last = joined[joined.length - 1];
+      if (last && (last.end === null || w.start < last.end)) {
+        if (last.end !== null && (w.end === null || w.end > last.end)) last.end = w.end;
+        continue;
+      }
+      joined.push({ ...w });
+    }
+    return { joined, problem };
+  };
+
+  const { joined, problem: found } = joinedAt(now, '');
+  let problem = found;
+  const current = joined.find((w) => w.start <= now && (w.end === null || now < w.end)) ?? null;
+  let next = joined.find((w) => w.start > now) ?? null;
+  // A part's upcoming window may have been joined into the running show, and that part's following
+  // window may be further out than this look covered: find the next show from where this one ends.
+  // (current.end doesn't change during the show, so its look-ahead is cached like any other.)
+  if (current?.end) {
+    const end = current.end;
+    next = joinedAt(end, '@end').joined.find((w) => w.start >= end) ?? null;
+  }
+  if (!problem && !current && !next) problem = 'No show in the next year with these days and dates.';
+  return problem ? { current, next, problem } : { current, next };
+}
+
+/** Why a season's own times never apply because seasons above it with times cover all its dates, if so. */
+function seasonHidden(g: Pick<Group, 'schedule' | 'seasons'>, s: Season): string | null {
+  const above = new Set<string>();
+  let [m, d] = s.dateFrom.split('-').map(Number);
+  for (let i = 0; i < 370; i++) {
+    const who = timesSeasonOn(g, m, d);
+    if (who?.id === s.id) return null;
+    if (who) above.add(who.name);
+    if (`${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` === s.dateTo) break;
+    d++;
+    if (d > [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]) {
+      d = 1;
+      m = (m % 12) + 1;
+    }
+  }
+  return above.size ? `${s.name}: its dates are covered by ${[...above].join(', ')}, higher in the list, so its own show times never apply. Move it up to use them.` : null;
+}
+
+/** A result without the window list (callers only need current, next and the problem). */
+function strip(r: WindowResult): WindowResult {
+  const { windows: _w, ...rest } = r;
+  return rest;
 }
 
 /**

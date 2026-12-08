@@ -9,11 +9,11 @@
 import { EventEmitter } from 'node:events';
 import { buildStatePayload } from '../shared/look.js';
 import { mapPreset, validPreset } from '../shared/presets.js';
-import { seasonAt } from '../shared/seasons.js';
+import { seasonAt, seasonSteps } from '../shared/seasons.js';
 import type { Group, GroupPhase, GroupRuntime, LookPatch, Season, ShowStep } from '../shared/types.js';
 import type { Devices } from './devices.js';
 import type { EventLog } from './log.js';
-import { appZone, computeWindow, stepAt, stepOffsetMs, type StepPosition, type Window } from './schedule.js';
+import { appZone, groupWindow, stepAt, stepOffsetMs, type StepPosition, type Window } from './schedule.js';
 import type { Store } from './store.js';
 import { BadRequest } from './validate.js';
 
@@ -185,7 +185,7 @@ export class Conductor extends EventEmitter {
   private tickGroup(g: Group, now: Date) {
     const st = this.es(g.id);
     const rt = this.store.runtimeFor(g.id);
-    const sched = computeWindow(g.schedule, this.store.data.settings, now);
+    const sched = groupWindow(g, this.store.data.settings, now);
     st.problem = sched.problem;
     st.next = sched.next;
 
@@ -246,9 +246,9 @@ export class Conductor extends EventEmitter {
 
     if (phase === 'show' && window) {
       const season = this.seasonFor(g, st.seasonWindow, now);
-      const steps = season?.steps ?? g.steps;
+      const steps = seasonSteps(g, season);
       if (wasShowing && (season?.id ?? null) !== st.seasonId) {
-        this.log.info(`${g.name}: now playing the ${season ? `${season.name} steps` : 'everyday steps'}`);
+        this.log.info(`${g.name}: now playing the ${season?.steps.length ? `${season.name} steps` : 'everyday steps'}`);
       }
       st.steps = steps;
       st.seasonId = season?.id ?? null;
@@ -556,7 +556,7 @@ export class Conductor extends EventEmitter {
       rt.forced = null;
       rt.anchor = null;
     });
-    const sched = computeWindow(g.schedule, this.store.data.settings, new Date());
+    const sched = groupWindow(g, this.store.data.settings, new Date());
     if (sched.current && g.enabled) {
       // Inside scheduled hours: hold (with the lights kept off) so it doesn't restart.
       this.store.update(() => (rt.hold = { since: new Date().toISOString(), reason: 'Stopped by user', lightsOff: true }));
@@ -648,7 +648,7 @@ export class Conductor extends EventEmitter {
   stepsEdited(groupId: string, ref: { stepId: string; stepStartMs: number } | null) {
     const g = this.group(groupId);
     const st = this.es(groupId);
-    const steps = this.seasonFor(g, st.seasonWindow, new Date())?.steps ?? g.steps;
+    const steps = seasonSteps(g, this.seasonFor(g, st.seasonWindow, new Date()));
     const i = ref ? steps.findIndex((s) => s.id === ref.stepId) : -1;
     if (ref && i >= 0 && st.window) {
       const at = ref.stepStartMs - stepOffsetMs(steps.map((s) => s.duration), i);
