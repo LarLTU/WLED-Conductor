@@ -296,3 +296,32 @@ test('restore settings uploads cfg.json and restarts the controller', async () =
     await garage.close();
   }
 });
+
+test('seasons: saved through the group PATCH, and a playlist can be imported into one', async () => {
+  const tree = await fakeWled({ 'presets.json': { '0': {}, '1': { n: 'Red' }, '9': { n: 'Spooky', playlist: { ps: [1, 1], dur: [300, 150] } } }, 'cfg.json': { id: { name: 'Tree' }, nw: {} } });
+  try {
+    const { app, store, devices } = await server();
+    store.update((d) => d.controllers.push({ id: 'tree', name: 'Tree', host: tree.host, addedAt: '' }));
+    devices.sync();
+    const g = (await app.inject({ method: 'POST', url: '/api/groups', headers: HOST, payload: { name: 'Front' } })).json();
+    assert.deepEqual(g.seasons, []);
+    const bad = await app.inject({ method: 'PATCH', url: `/api/groups/${g.id}`, headers: HOST, payload: { seasons: [{ name: 'Halloween', dateFrom: '10-01' }] } });
+    assert.equal(bad.statusCode, 400);
+    const r = await app.inject({
+      method: 'PATCH',
+      url: `/api/groups/${g.id}`,
+      headers: HOST,
+      payload: { controllerIds: ['tree'], seasons: [{ id: 'hw', name: 'Halloween', dateFrom: '10-01', dateTo: '10-31', steps: [] }] },
+    });
+    assert.equal(r.statusCode, 200, r.body);
+    const imp = await app.inject({ method: 'POST', url: `/api/groups/${g.id}/import-playlist`, headers: HOST, payload: { controllerId: 'tree', presetId: 9, seasonId: 'hw' } });
+    assert.equal(imp.statusCode, 200, imp.body);
+    const saved = store.data.groups[0];
+    assert.deepEqual(saved.seasons[0].steps.map((s) => [s.presetId, s.duration]), [[1, 30], [1, 15]]);
+    assert.deepEqual(saved.steps, [], 'the everyday steps are untouched');
+    const unknown = await app.inject({ method: 'POST', url: `/api/groups/${g.id}/import-playlist`, headers: HOST, payload: { controllerId: 'tree', presetId: 9, seasonId: 'nope' } });
+    assert.equal(unknown.statusCode, 400);
+  } finally {
+    await tree.close();
+  }
+});

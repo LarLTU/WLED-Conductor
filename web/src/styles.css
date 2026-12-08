@@ -699,6 +699,14 @@ input[type='color'] {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, var(--panel));
 }
+.pills.seasons {
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.pills.seasons .pill {
+  padding: 4px 11px;
+  font-size: 0.88em;
+}
 
 /* ---------------------------------------------------------------- steps */
 

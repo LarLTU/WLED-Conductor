@@ -9,7 +9,8 @@
 import { EventEmitter } from 'node:events';
 import { buildStatePayload } from '../shared/look.js';
 import { mapPreset } from '../shared/presets.js';
-import type { Group, GroupPhase, GroupRuntime, LookPatch, ShowStep } from '../shared/types.js';
+import { seasonAt } from '../shared/seasons.js';
+import type { Group, GroupPhase, GroupRuntime, LookPatch, Season, ShowStep } from '../shared/types.js';
 import type { Devices } from './devices.js';
 import type { EventLog } from './log.js';
 import { appZone, computeWindow, stepAt, stepOffsetMs, type StepPosition, type Window } from './schedule.js';
@@ -30,6 +31,10 @@ interface EngineState {
   next: Window | null;
   pos: StepPosition | null;
   step: ShowStep | null;
+  /** The steps playing now (the season's, or the everyday steps). */
+  steps: ShowStep[];
+  /** The season playing now, null = everyday. */
+  seasonId: string | null;
   lastSent: Map<string, number>;
   lastResync: Map<string, number>;
   warned: Set<string>;
@@ -111,6 +116,8 @@ export class Conductor extends EventEmitter {
         next: null,
         pos: null,
         step: null,
+        steps: [],
+        seasonId: null,
         lastSent: new Map(),
         lastResync: new Map(),
         warned: new Set(),
@@ -219,14 +226,23 @@ export class Conductor extends EventEmitter {
     if (phase !== 'show') {
       st.pos = null;
       st.step = null;
+      st.steps = [];
+      st.seasonId = null;
       st.inSync = {};
       st.notes = {};
     }
 
     if (phase === 'show' && window) {
+      const season = this.seasonFor(g, window, now);
+      const steps = season?.steps ?? g.steps;
+      if (wasShowing && (season?.id ?? null) !== st.seasonId) {
+        this.log.info(`${g.name}: now playing the ${season ? `${season.name} steps` : 'everyday steps'}`);
+      }
+      st.steps = steps;
+      st.seasonId = season?.id ?? null;
       const anchor = rt.anchor ? new Date(rt.anchor.at) : window.start;
       const pos = stepAt(
-        g.steps.map((s) => s.duration),
+        steps.map((s) => s.duration),
         anchor,
         now,
       );
@@ -239,16 +255,19 @@ export class Conductor extends EventEmitter {
         }
         return;
       }
-      const step = g.steps[pos.index];
+      const step = steps[pos.index];
       st.step = step;
       // Identifies this step instance. Re-anchoring after a steps edit keeps the
       // same start time, so the current scene isn't re-sent.
       const key = `${windowKey}|${pos.stepStart.getTime()}|${step.presetId}`;
       if (st.lastKey !== key) {
-        if (!wasShowing) this.log.info(`${g.name}: show ON${window.end ? ` until ${fmtTime(window.end, appZone(this.store.data.settings))}` : ''}`);
+        if (!wasShowing) {
+          const until = window.end ? ` until ${fmtTime(window.end, appZone(this.store.data.settings))}` : '';
+          this.log.info(`${g.name}: show ON${until}${season ? ` (${season.name})` : ''}`);
+        }
         st.lastKey = key;
         st.lastResync.clear();
-        this.log.info(`${g.name}: step ${pos.index + 1}/${g.steps.length} → preset ${step.presetId}${this.presetLabel(g, step.presetId)}`);
+        this.log.info(`${g.name}: step ${pos.index + 1}/${steps.length} → preset ${step.presetId}${this.presetLabel(g, step.presetId)}`);
         this.applyStep(g, step, this.onlineMembers(g));
       } else {
         this.verify(g, step, now.getTime());
@@ -299,6 +318,16 @@ export class Conductor extends EventEmitter {
         }, OFF_RETRY_MS).unref?.();
       });
     }
+  }
+
+  /**
+   * The season for a show, by the date it started (a show that runs past
+   * midnight into a new season keeps its steps until it ends). Shows with no
+   * fixed start ("always") follow today's date.
+   */
+  private seasonFor(g: Group, window: Window | null, now: Date): Season | null {
+    const ref = window && window.start.getTime() > 0 ? window.start : now;
+    return seasonAt(g, ref, appZone(this.store.data.settings));
   }
 
   private presetLabel(g: Group, presetId: number): string {
@@ -508,13 +537,14 @@ export class Conductor extends EventEmitter {
 
   /** Jump `delta` steps forward/back, or to an absolute index. */
   skip(groupId: string, opts: { delta?: number; index?: number }) {
-    const g = this.group(groupId);
+    this.group(groupId); // throws for an unknown group
     const st = this.es(groupId);
-    if (st.phase !== 'show' || !st.pos || !st.window || g.steps.length === 0) throw new BadRequest('The show is not running');
-    const n = g.steps.length;
+    if (st.phase !== 'show' || !st.pos || !st.window || st.steps.length === 0) throw new BadRequest('The show is not running');
+    const n = st.steps.length;
+    if (opts.index !== undefined && (opts.index < 0 || opts.index >= n)) throw new BadRequest('Unknown step');
     const target = opts.index !== undefined ? opts.index : st.pos.index + (opts.delta ?? 1);
     const idx = ((target % n) + n) % n;
-    const durations = g.steps.map((s) => s.duration);
+    const durations = st.steps.map((s) => s.duration);
     const at = new Date(Date.now() - stepOffsetMs(durations, idx));
     const rt = this.store.runtimeFor(groupId);
     this.store.update(() => (rt.anchor = { at: at.toISOString(), windowKey: st.window!.start.toISOString() }));
@@ -570,9 +600,10 @@ export class Conductor extends EventEmitter {
   stepsEdited(groupId: string, ref: { stepId: string; stepStartMs: number } | null) {
     const g = this.group(groupId);
     const st = this.es(groupId);
-    const i = ref ? g.steps.findIndex((s) => s.id === ref.stepId) : -1;
+    const steps = this.seasonFor(g, st.window, new Date())?.steps ?? g.steps;
+    const i = ref ? steps.findIndex((s) => s.id === ref.stepId) : -1;
     if (ref && i >= 0 && st.window) {
-      const at = ref.stepStartMs - stepOffsetMs(g.steps.map((s) => s.duration), i);
+      const at = ref.stepStartMs - stepOffsetMs(steps.map((s) => s.duration), i);
       const rt = this.store.runtimeFor(groupId);
       this.store.update(() => (rt.anchor = { at: new Date(at).toISOString(), windowKey: st.window!.start.toISOString() }));
     } else if (st.phase === 'show') {
@@ -610,6 +641,8 @@ export class Conductor extends EventEmitter {
         windowEnd: st.window?.end?.toISOString() ?? null,
         nextStart: st.next?.start.toISOString() ?? null,
         nextStop: st.next?.end?.toISOString() ?? null,
+        // Off: the season the next show will play.
+        seasonId: st.phase === 'show' ? st.seasonId : (this.seasonFor(g, st.next, new Date())?.id ?? null),
         stepIndex: st.pos?.index ?? null,
         stepEndsAt: st.pos?.stepEnd.toISOString() ?? null,
         presetId: st.step?.presetId ?? null,

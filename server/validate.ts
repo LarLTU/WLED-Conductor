@@ -1,7 +1,7 @@
 // Validation for API input. Everything from the browser is treated as untrusted.
 
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_ALERTS, DEFAULT_MQTT, type MqttSettings, type AlertFormat, type AlertSettings, type Group, type OffAction, type PresetMapping, type Schedule, type Settings, type ShowStep } from '../shared/types.js';
+import { DEFAULT_ALERTS, DEFAULT_MQTT, type MqttSettings, type AlertFormat, type AlertSettings, type Group, type OffAction, type PresetMapping, type Schedule, type Season, type Settings, type ShowStep } from '../shared/types.js';
 import { canonicalZone } from '../shared/tz.js';
 import { parseHHMM } from './schedule.js';
 
@@ -38,6 +38,32 @@ export function steps(v: unknown): ShowStep[] {
       duration: int(s.duration, `Step ${i + 1} duration (seconds)`, 1, 86_400),
     };
   });
+}
+
+/** Seasonal shows: name, yearly date range and steps each. */
+export function seasons(v: unknown): Season[] {
+  if (!Array.isArray(v)) throw new BadRequest('seasons must be a list');
+  if (v.length > 20) throw new BadRequest('A group can have at most 20 seasons');
+  const out = v.map((s, i): Season => {
+    if (!isObj(s)) throw new BadRequest(`Season ${i + 1} is invalid`);
+    const label = typeof s.name === 'string' && s.name.trim() ? s.name.trim().slice(0, 60) : `Season ${i + 1}`;
+    if (s.dateFrom == null || s.dateTo == null || s.dateFrom === '' || s.dateTo === '') throw new BadRequest(`${label}: set both dates`);
+    let st: ShowStep[];
+    try {
+      st = steps(s.steps ?? []);
+    } catch (err) {
+      throw new BadRequest(`${label}: ${(err as Error).message}`);
+    }
+    return {
+      id: typeof s.id === 'string' && /^[a-z0-9-]{1,40}$/i.test(s.id) ? s.id : randomUUID(),
+      name: name(s.name, 'Season name'),
+      dateFrom: monthDay(s.dateFrom, `${label} start date`),
+      dateTo: monthDay(s.dateTo, `${label} end date`),
+      steps: st,
+    };
+  });
+  if (new Set(out.map((s) => s.id)).size !== out.length) throw new BadRequest('Two seasons have the same id');
+  return out;
 }
 
 export function schedule(v: unknown, current: Schedule): Schedule {
@@ -112,6 +138,7 @@ export function groupPatch(v: unknown, current: Group): Partial<Group> {
     out.enabled = v.enabled;
   }
   if (v.presetMap !== undefined) out.presetMap = presetMap(v.presetMap);
+  if (v.seasons !== undefined) out.seasons = seasons(v.seasons);
   return out;
 }
 

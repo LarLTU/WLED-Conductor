@@ -73,6 +73,7 @@ const group = (over: Partial<Group> = {}): Group => ({
   enabled: true,
   createdAt: '',
   presetMap: {},
+  seasons: [],
   ...over,
 });
 
@@ -90,6 +91,7 @@ const runtime = (over: Partial<GroupRuntime> = {}): GroupRuntime => ({
   hold: null,
   playingManually: false,
   problem: null,
+  seasonId: null,
   ...over,
 });
 

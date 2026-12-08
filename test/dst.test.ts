@@ -5,10 +5,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { computeWindow } from '../server/schedule.js';
 import { settingsPatch } from '../server/validate.js';
+import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Schedule, type Settings } from '../shared/types.js';
 
-const times = { mode: 'times' as const, startOffsetMin: 0, stopOffsetMin: 0, startTime: '17:00', stopTime: '01:00' };
-const settings = { latitude: null, longitude: null, timezone: null };
-const inZone = (timezone: string) => ({ ...settings, timezone });
+const times: Schedule = { ...DEFAULT_SCHEDULE, mode: 'times', startOffsetMin: 0, stopOffsetMin: 0, startTime: '17:00', stopTime: '01:00' };
+const settings: Settings = { latitude: null, longitude: null, timezone: null, alerts: DEFAULT_ALERTS, mqtt: DEFAULT_MQTT };
+const inZone = (timezone: string): Settings => ({ ...settings, timezone });
 
 test('set times follow the wall clock on the day DST starts', () => {
   const r = computeWindow(times, settings, new Date('2026-03-08T16:00:00Z')); // noon EDT

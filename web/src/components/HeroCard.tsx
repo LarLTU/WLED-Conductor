@@ -1,4 +1,5 @@
 import { Icon } from '../icons';
+import { hasAnySteps, stepsOf } from '../../../shared/seasons';
 import type { Group, GroupRuntime, Snapshot } from '../../../shared/types';
 import { patch, post } from '../api';
 import { presetName, type PresetRow } from '../model';
@@ -21,7 +22,9 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
     run(() => post(`/api/groups/${group.id}/actions`, { action, ...extra }), ok);
 
   const phase = rt?.phase ?? 'off';
-  const step = rt?.stepIndex != null ? group.steps[rt.stepIndex] : null;
+  const steps = stepsOf(group, rt?.seasonId);
+  const season = group.seasons.find((x) => x.id === rt?.seasonId);
+  const step = rt?.stepIndex != null ? steps[rt.stepIndex] : null;
   const remaining = rt?.stepEndsAt ? (new Date(rt.stepEndsAt).getTime() - now) / 1000 : 0;
   const pct = step ? Math.min(100, Math.max(0, (1 - remaining / step.duration) * 100)) : 0;
   const heroClass = phase === 'show' ? 'show' : phase === 'hold' ? 'hold' : phase === 'off' ? 'off' : '';
@@ -30,7 +33,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
   let sub = '';
   if (phase === 'show') {
     title = step ? presetName(step.presetId, presets) : 'No steps yet';
-    sub = step ? `Step ${rt!.stepIndex! + 1} of ${group.steps.length} · preset ${step.presetId} · ${fmtDur(remaining)} left` : 'Add steps below';
+    sub = step ? `Step ${rt!.stepIndex! + 1} of ${steps.length} · preset ${step.presetId} · ${fmtDur(remaining)} left` : 'Add steps below';
   } else if (phase === 'off') {
     title = rt?.nextStart ? `Next show ${fmtWhen(rt.nextStart, now)}` : group.schedule.mode === 'manual' ? 'Starts when you press Start' : 'Lights off';
     sub = rt?.nextStart && rt.nextStop ? `Runs until ${fmtWhen(rt.nextStop, now)}` : '';
@@ -53,6 +56,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
             <span class={`dot ${phase === 'show' ? 'ok pulse' : phase === 'hold' ? 'warn' : ''}`} />
             {PHASE_LABEL[phase]}
             {rt?.playingManually && <span class="badge accent">started by hand</span>}
+            {season && (phase === 'show' || phase === 'off') && <span class="badge">{season.name}</span>}
           </div>
           <div class="now-playing">{title}</div>
           {sub && <div class="muted">{sub}</div>}
@@ -101,7 +105,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
             </>
           )}
           {phase === 'off' && (
-            <button class="btn primary big" disabled={busy || group.steps.length === 0} onClick={() => act('start')}>
+            <button class="btn primary big" disabled={busy || !hasAnySteps(group)} onClick={() => act('start')}>
               <Icon name="play" fill /> Start show now
             </button>
           )}

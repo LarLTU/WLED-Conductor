@@ -10,6 +10,7 @@
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import mqtt, { type IClientOptions, type MqttClient } from 'mqtt';
+import { stepsOf } from '../shared/seasons.js';
 import type { Group, GroupRuntime, MqttSettings } from '../shared/types.js';
 import type { EventLog } from './log.js';
 import type { Store } from './store.js';
@@ -40,6 +41,7 @@ const ENTITIES = [
   { component: 'button', key: 'resume', name: 'Resume', extra: { payload_press: 'resume', icon: 'mdi:play' } },
   { component: 'button', key: 'next', name: 'Next step', extra: { payload_press: 'next', icon: 'mdi:skip-next' } },
   { component: 'sensor', key: 'phase', name: 'Status', extra: { value_template: '{{ value_json.phase }}', icon: 'mdi:information-outline' } },
+  { component: 'sensor', key: 'season', name: 'Season', extra: { value_template: "{{ value_json.season or 'Everyday' }}", icon: 'mdi:calendar-star' } },
   { component: 'sensor', key: 'preset', name: 'Scene', extra: { value_template: "{{ value_json.preset_name or 'none' }}", icon: 'mdi:palette' } },
   { component: 'sensor', key: 'online', name: 'Controllers online', extra: { value_template: '{{ value_json.online }}', unit_of_measurement: 'controllers', icon: 'mdi:lan-connect' } },
 ] as const;
@@ -227,7 +229,8 @@ export class MqttBridge extends EventEmitter {
         paused: r.phase === 'hold',
         enabled: g.enabled,
         step: r.stepIndex == null ? null : r.stepIndex + 1,
-        steps: g.steps.length,
+        steps: stepsOf(g, r.seasonId).length,
+        season: g.seasons.find((x) => x.id === r.seasonId)?.name ?? null,
         preset: r.presetId,
         preset_name: presetName,
         show_ends: r.windowEnd,

@@ -489,6 +489,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       enabled: false,
       createdAt: new Date().toISOString(),
       presetMap: {},
+      seasons: [],
     };
     store.update((d) => d.groups.push(g));
     log.info(`Created group ${g.name}`);
@@ -501,7 +502,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     if (patch.controllerIds) {
       for (const id of patch.controllerIds) findController(id);
     }
-    const stepsChanged = patch.steps !== undefined;
+    const stepsChanged = patch.steps !== undefined || patch.seasons !== undefined;
     const playing = stepsChanged ? conductor.currentStepRef(g.id) : null;
     const briChanged = patch.brightness !== undefined && patch.brightness !== g.brightness;
     const enabledChanged = patch.enabled !== undefined && patch.enabled !== g.enabled;
@@ -537,10 +538,13 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
   });
 
   /** Read a WLED playlist preset from a controller and turn it into show steps. */
-  app.post<{ Params: { id: string }; Body: { controllerId?: unknown; presetId?: unknown } }>(
+  app.post<{ Params: { id: string }; Body: { controllerId?: unknown; presetId?: unknown; seasonId?: unknown } }>(
     '/api/groups/:id/import-playlist',
     async (req) => {
       const g = findGroup(req.params.id);
+      // Into a season's steps, or the everyday steps when no season is given.
+      const season = req.body?.seasonId == null ? null : g.seasons.find((s) => s.id === req.body.seasonId);
+      if (season === undefined) throw new BadRequest('Unknown season');
       if (typeof req.body?.controllerId !== 'string') throw new BadRequest('Choose a controller');
       const c = findController(req.body.controllerId);
       const pid = v.presetId(req.body?.presetId);
@@ -549,9 +553,13 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       const imported = preset ? playlistToSteps(preset) : null;
       if (!imported || imported.length === 0) throw new BadRequest(`Preset ${pid} on ${c.name} is not a playlist`);
       const steps = imported.map((s) => ({ id: randomUUID(), ...s }));
-      store.update(() => (g.steps = steps));
-      log.info(`${g.name}: imported ${steps.length} steps from playlist ${pid} on ${c.name}`);
-      conductor.reapply(g.id);
+      const playing = conductor.currentStepRef(g.id);
+      store.update(() => {
+        if (season) season.steps = steps;
+        else g.steps = steps;
+      });
+      log.info(`${g.name}: imported ${steps.length} steps${season ? ` for ${season.name}` : ''} from playlist ${pid} on ${c.name}`);
+      conductor.stepsEdited(g.id, playing);
       return g;
     },
   );
@@ -583,7 +591,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
         conductor.skip(g.id, { delta: -1 });
         break;
       case 'jump':
-        if (typeof b.index !== 'number' || !Number.isInteger(b.index) || b.index < 0 || b.index >= g.steps.length) {
+        if (typeof b.index !== 'number' || !Number.isInteger(b.index) || b.index < 0) {
           throw new BadRequest('Unknown step');
         }
         conductor.skip(g.id, { index: b.index });

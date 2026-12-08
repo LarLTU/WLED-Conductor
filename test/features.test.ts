@@ -41,6 +41,7 @@ const runtime = (): GroupRuntime => ({
   hold: null,
   playingManually: false,
   problem: null,
+  seasonId: null,
 });
 
 class FakeDevices extends EventEmitter {
@@ -71,6 +72,8 @@ function addGroup(over: Partial<Group> = {}): Group {
     checkInterval: 10,
     enabled: true,
     createdAt: '',
+    presetMap: {},
+    seasons: [],
     ...over,
   };
   store.data.groups.push(g);

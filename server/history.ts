@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { hasAnySteps } from '../shared/seasons.js';
 import type { Group, GroupRuntime, ShowRecord } from '../shared/types.js';
 import type { Store } from './store.js';
 
@@ -93,7 +94,7 @@ export class ShowHistory extends EventEmitter {
         this.close(rec, t, rec.manual && !r.playingManually ? 'Scheduled show started' : undefined);
         rec = undefined;
       }
-      if (!rec && g.steps.length === 0) continue; // nothing is playing
+      if (!rec && !hasAnySteps(g)) continue; // nothing is playing
       if (!rec) {
         rec = { id: randomUUID(), groupId: g.id, group: g.name, start: now.toISOString(), end: null, manual: r.playingManually, seen: now.toISOString(), window: r.windowStart, controllers: {} };
         const created = rec;

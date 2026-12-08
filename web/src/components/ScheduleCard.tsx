@@ -247,12 +247,12 @@ function wallTime(hhmm: string): string {
 }
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const pad = (n: number) => String(n).padStart(2, '0');
 
 /** Month and day pickers for a yearly "MM-DD" date. */
-function MonthDay(props: { label: string; value: string; onChange: (v: string) => void }) {
+export function MonthDay(props: { label: string; value: string; onChange: (v: string) => void }) {
   const [mo, d] = props.value.split('-').map(Number);
   return (
     <div class="row tight" role="group" aria-label={props.label}>

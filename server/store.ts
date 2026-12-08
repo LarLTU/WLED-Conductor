@@ -64,7 +64,7 @@ async function readData(file: string): Promise<ReadResult> {
         ...raw,
         controllers: Array.isArray(raw.controllers) ? raw.controllers : [],
         // Fill in fields added in later versions.
-        groups: Array.isArray(raw.groups) ? raw.groups.map((g: Group) => ({ ...g, schedule: { ...DEFAULT_SCHEDULE, ...g.schedule }, presetMap: g.presetMap ?? {} })) : [],
+        groups: Array.isArray(raw.groups) ? raw.groups.map((g: Group) => ({ ...g, schedule: { ...DEFAULT_SCHEDULE, ...g.schedule }, presetMap: g.presetMap ?? {}, seasons: Array.isArray(g.seasons) ? g.seasons : [] })) : [],
         settings: { ...EMPTY.settings, ...raw.settings, alerts: { ...DEFAULT_ALERTS, ...raw.settings?.alerts }, mqtt: { ...DEFAULT_MQTT, ...raw.settings?.mqtt } },
         history: Array.isArray(raw.history) ? raw.history.filter(validRecord) : [],
         runtime: raw.runtime ?? {},

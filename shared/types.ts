@@ -93,6 +93,17 @@ export interface Group {
   createdAt: string;
   /** Controllers whose presets are numbered differently from the show's (by controller id). */
   presetMap: Record<string, PresetMapping>;
+  /** Seasonal shows: on dates in a season's range its steps play instead of `steps`. */
+  seasons: Season[];
+}
+
+export interface Season {
+  id: string;
+  name: string;
+  /** Yearly range "MM-DD", both ends included; may wrap past New Year (12-26 to 01-06). */
+  dateFrom: string;
+  dateTo: string;
+  steps: ShowStep[];
 }
 
 export interface PresetMapping {
@@ -220,6 +231,8 @@ export interface GroupRuntime {
   /** Next scheduled start, if the show isn't running. */
   nextStart: string | null;
   nextStop: string | null;
+  /** The season whose steps are playing (null = the everyday steps). */
+  seasonId: string | null;
   stepIndex: number | null;
   stepEndsAt: string | null;
   presetId: number | null;

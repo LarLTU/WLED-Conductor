@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, mock, test } from 'node:test';
-import type { Group, ShowStep } from '../shared/types.js';
+import { DEFAULT_SCHEDULE, type Group, type Season, type ShowStep } from '../shared/types.js';
 import { Conductor } from '../server/conductor.js';
 import type { Devices } from '../server/devices.js';
 import { EventLog } from '../server/log.js';
@@ -101,12 +101,14 @@ function addGroup(over: Partial<Group>): Group {
     name: 'Test',
     controllerIds: [...devices.conns.keys()],
     steps: steps([1, 60], [2, 60], [3, 60]),
-    schedule: { mode: 'times', startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 },
+    schedule: { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 },
     offAction: { type: 'preset', presetId: 8 },
     brightness: null,
     checkInterval: 10,
     enabled: true,
     createdAt: new Date().toISOString(),
+    presetMap: {},
+    seasons: [],
     ...over,
   };
   store.data.groups.push(g);
@@ -141,7 +143,7 @@ afterEach(async () => {
 test('off command reaches controllers that were offline when the show ended, and ones that reboot later', async () => {
   const a = devices.add('a');
   const b = devices.add('b', false);
-  addGroup({ schedule: { mode: 'times', startTime: '20:00', stopTime: '21:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '20:00', stopTime: '21:00', startOffsetMin: 0, stopOffsetMin: 0 } });
   conductor.start();
   await advance(100);
   assert.deepEqual(a.sent, [{ ps: 8, udpn: { nn: true } }]);
@@ -165,7 +167,7 @@ test('off command reaches controllers that were offline when the show ended, and
 
 test('master brightness is not sent after the show is stopped', async () => {
   const a = devices.add('a');
-  addGroup({ brightness: 100, schedule: { mode: 'manual', startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  addGroup({ brightness: 100, schedule: { ...DEFAULT_SCHEDULE, mode: 'manual', startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
   conductor.start();
   await advance(100);
   conductor.startNow('g1');
@@ -190,7 +192,7 @@ test('a preset that turns the lights off is not combined with on:true or brightn
 
 test('a hold placed during "Start show now" is released when the scheduled show starts', async () => {
   devices.add('a');
-  addGroup({ schedule: { mode: 'times', startTime: '12:01', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '12:01', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
   conductor.start();
   await advance(100);
   conductor.startNow('g1');
@@ -232,7 +234,7 @@ test('playlist steps are verified and re-synced', async () => {
 
 test('"Lights off" turns off a manually started show that is on hold', async () => {
   const a = devices.add('a');
-  addGroup({ schedule: { mode: 'manual', startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode: 'manual', startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
   conductor.start();
   await advance(100);
   conductor.startNow('g1');
@@ -275,7 +277,7 @@ test('a controller that comes back mid-show is re-synced right away', async () =
 
 test('editing step durations keeps the current step playing without re-sending it', async () => {
   const a = devices.add('a');
-  const g = addGroup({ schedule: { mode: 'manual', startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  const g = addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode: 'manual', startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
   conductor.start();
   conductor.startNow('g1');
   await advance(70_000); // on step 2
@@ -328,7 +330,7 @@ test('Stop during show hours keeps late-arriving controllers off', async () => {
 
 test('a controller that reboots quickly during the day gets the off command again', async () => {
   const a = devices.add('a');
-  addGroup({ schedule: { mode: 'times', startTime: '20:00', stopTime: '21:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '20:00', stopTime: '21:00', startOffsetMin: 0, stopOffsetMin: 0 } });
   conductor.start();
   await advance(500);
   assert.equal(a.sent.length, 1);
@@ -392,4 +394,80 @@ test('preset numbering per controller: overrides and offsets are sent, checked a
   await advance(100);
   assert.deepEqual(a.sent.at(-1), { ps: 8, udpn: { nn: true } });
   assert.deepEqual(b.sent.at(-1), { ps: 2, udpn: { nn: true } });
+});
+
+// ------------------------------------------------------------------ seasons
+
+const xmas = (over: Partial<Season> = {}): Season => ({ id: 'xmas', name: 'Christmas', dateFrom: '12-01', dateTo: '12-31', steps: [{ id: 'x0', presetId: 3, duration: 60 }, { id: 'x1', presetId: 2, duration: 60 }], ...over });
+
+test('a season plays its own steps on its dates, the everyday steps on other dates', async () => {
+  const a = devices.add('a');
+  const g = addGroup({ seasons: [xmas()] });
+  conductor.start();
+  await advance(500);
+  // 11:00 → 12:00 is 60 steps of 60 s: an even number, so step 1 of the season.
+  assert.equal(rt().seasonId, 'xmas');
+  assert.equal(rt().presetId, 3);
+  assert.equal(a.state.ps, 3);
+
+  store.update(() => (g.seasons = [xmas({ dateFrom: '10-01', dateTo: '10-31' })]));
+  conductor.stepsEdited('g1', conductor.currentStepRef('g1'));
+  await advance(500);
+  assert.equal(rt().seasonId, null);
+  assert.equal(rt().presetId, 1); // everyday: 60 steps into a 3-step loop → step 1
+  assert.equal(a.state.ps, 1);
+});
+
+test('a season with no steps is skipped; overlapping seasons: the first in the list wins', async () => {
+  devices.add('a');
+  addGroup({ seasons: [xmas({ id: 'empty', name: 'Empty', steps: [] }), xmas({ id: 'late', name: 'Late Dec', dateFrom: '12-05', dateTo: '12-24' }), xmas()] });
+  conductor.start();
+  await advance(500);
+  assert.equal(rt().seasonId, 'late');
+});
+
+test('next/prev and jump use the season steps', async () => {
+  devices.add('a');
+  addGroup({ seasons: [xmas()] });
+  conductor.start();
+  await advance(500);
+  conductor.skip('g1', { index: 1 });
+  await advance(200);
+  assert.equal(rt().stepIndex, 1);
+  assert.equal(rt().presetId, 2);
+  // The everyday show has 3 steps, but this season has 2.
+  assert.throws(() => conductor.skip('g1', { index: 2 }), (e: Error & { statusCode?: number }) => e.statusCode === 400 && /Unknown step/.test(e.message));
+  conductor.skip('g1', { delta: 1 });
+  await advance(200);
+  assert.equal(rt().stepIndex, 0); // wrapped
+});
+
+test('editing a season step keeps it playing without re-sending', async () => {
+  const a = devices.add('a');
+  const g = addGroup({ seasons: [xmas()], schedule: { ...DEFAULT_SCHEDULE, mode: 'manual', startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  conductor.start();
+  conductor.startNow('g1');
+  await advance(70_000);
+  assert.equal(rt().stepIndex, 1);
+  const sent = a.sent.length;
+  const ref = conductor.currentStepRef('g1');
+  store.update(() => (g.seasons[0].steps = [{ ...g.seasons[0].steps[0], duration: 300 }, g.seasons[0].steps[1]]));
+  conductor.stepsEdited('g1', ref);
+  await advance(2000);
+  assert.equal(rt().stepIndex, 1);
+  assert.equal(a.sent.length, sent);
+});
+
+test('a show that runs past midnight keeps the season it started with', async () => {
+  mock.timers.reset();
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: new Date(2026, 11, 31, 23, 59, 0).getTime() });
+  devices.add('a');
+  addGroup({ seasons: [xmas()], schedule: { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '17:00', stopTime: '02:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  conductor.start();
+  await advance(500);
+  assert.equal(rt().seasonId, 'xmas');
+  await advance(120_000); // 00:01 on January 1st
+  assert.equal(new Date().getDate(), 1);
+  assert.equal(rt().phase, 'show');
+  assert.equal(rt().seasonId, 'xmas');
 });

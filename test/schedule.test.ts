@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Schedule, Settings } from '../shared/types.js';
+import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Schedule, type Settings } from '../shared/types.js';
 import { computeWindow, stepAt, stepOffsetMs, sunEventUtc } from '../server/schedule.js';
 
-const HOME: Settings = { latitude: 40.71, longitude: -74.01, timezone: null };
-const sun = (over: Partial<Schedule> = {}): Schedule => ({ mode: 'sun', startOffsetMin: -1, stopOffsetMin: -2, startTime: '17:00', stopTime: '23:00', ...over });
+const HOME: Settings = { latitude: 40.71, longitude: -74.01, timezone: null, alerts: DEFAULT_ALERTS, mqtt: DEFAULT_MQTT };
+const sun = (over: Partial<Schedule> = {}): Schedule => ({ ...DEFAULT_SCHEDULE, mode: 'sun', startOffsetMin: -1, stopOffsetMin: -2, startTime: '17:00', stopTime: '23:00', ...over });
 const near = (a: Date, iso: string, minutes = 3) => assert.ok(Math.abs(a.getTime() - Date.parse(iso)) < minutes * 60_000, `${a.toISOString()} not within ${minutes}m of ${iso}`);
 
 test('sunset/sunrise for New York City in December', () => {
@@ -34,7 +34,7 @@ test('daytime: no show, next one tonight', () => {
 });
 
 test('far-east longitude still pairs each sunset with the next sunrise', () => {
-  const sydney: Settings = { latitude: -33.87, longitude: 151.21, timezone: null };
+  const sydney: Settings = { latitude: -33.87, longitude: 151.21, timezone: null, alerts: DEFAULT_ALERTS, mqtt: DEFAULT_MQTT };
   const r = computeWindow(sun({ startOffsetMin: 0, stopOffsetMin: 0 }), sydney, new Date('2026-12-06T12:00:00Z')); // 11 PM AEDT
   assert.ok(r.current, 'should be inside the night window');
   assert.ok(r.current.end! > r.current.start);
@@ -42,7 +42,7 @@ test('far-east longitude still pairs each sunset with the next sunrise', () => {
 });
 
 test('sun mode without location reports a problem', () => {
-  const r = computeWindow(sun(), { latitude: null, longitude: null, timezone: null }, new Date());
+  const r = computeWindow(sun(), { latitude: null, longitude: null, timezone: null, alerts: DEFAULT_ALERTS, mqtt: DEFAULT_MQTT }, new Date());
   assert.equal(r.current, null);
   assert.match(r.problem ?? '', /location/i);
 });
@@ -82,7 +82,7 @@ test('stepAt walks through the show and loops', () => {
 });
 
 test('polar night explains why there is no sunset → sunrise show', () => {
-  const r = computeWindow(sun(), { latitude: 78.2, longitude: 15.6, timezone: null }, new Date('2026-12-07T12:00:00Z')); // Svalbard
+  const r = computeWindow(sun(), { latitude: 78.2, longitude: 15.6, timezone: null, alerts: DEFAULT_ALERTS, mqtt: DEFAULT_MQTT }, new Date('2026-12-07T12:00:00Z')); // Svalbard
   assert.equal(r.current, null);
   assert.equal(r.next, null);
   assert.match(r.problem ?? '', /doesn't set or doesn't rise/);
@@ -98,13 +98,13 @@ test('overlapping nights merge into one window whose start stays put from day to
 });
 
 test('fixed times with the same start and stop give one window per day', () => {
-  const r = computeWindow({ mode: 'times', startOffsetMin: 0, stopOffsetMin: 0, startTime: '17:00', stopTime: '17:00' }, HOME, new Date(2026, 11, 7, 18, 0));
+  const r = computeWindow({ ...DEFAULT_SCHEDULE, mode: 'times', startOffsetMin: 0, stopOffsetMin: 0, startTime: '17:00', stopTime: '17:00' }, HOME, new Date(2026, 11, 7, 18, 0));
   assert.ok(r.current);
   assert.equal(r.current.start.getTime(), new Date(2026, 11, 7, 17, 0).getTime());
 });
 
 test('polar transition day is explained as polar, not as bad offsets', () => {
-  const r = computeWindow(sun({ startOffsetMin: 0, stopOffsetMin: 0 }), { latitude: 69.65, longitude: 18.96, timezone: null }, new Date('2026-11-27T12:00:00Z')); // Tromsø
+  const r = computeWindow(sun({ startOffsetMin: 0, stopOffsetMin: 0 }), { latitude: 69.65, longitude: 18.96, timezone: null, alerts: DEFAULT_ALERTS, mqtt: DEFAULT_MQTT }, new Date('2026-11-27T12:00:00Z')); // Tromsø
   assert.equal(r.next, null);
   assert.match(r.problem ?? '', /doesn't set or doesn't rise/);
 });

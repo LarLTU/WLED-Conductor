@@ -70,6 +70,7 @@ export function parseSetup(text: string): Pick<SetupFile, 'controllers' | 'group
       enabled: false,
       createdAt: typeof g.createdAt === 'string' ? g.createdAt : new Date().toISOString(),
       presetMap: {},
+      seasons: [],
     };
     try {
       const patch = v.groupPatch({ ...g, name: base.name }, base);

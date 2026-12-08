@@ -9,7 +9,7 @@ import { Collapse, IntInput, useAction } from '../ui';
 /** Which preset numbers exist on which controller: spot gaps before showtime. */
 export function PresetMatrix({ group, snap, presets }: { group: Group; snap: Snapshot; presets: Map<number, PresetRow> }) {
   const { busy, run } = useAction();
-  const used = new Set(group.steps.map((s) => s.presetId));
+  const used = new Set([...group.steps, ...group.seasons.flatMap((x) => x.steps)].map((s) => s.presetId));
   if (group.offAction.type === 'preset') used.add(group.offAction.presetId);
   const problems = [...presets.values()].filter((p) => used.has(p.id) && p.missingOn.length > 0).length + [...used].filter((id) => !presets.has(id)).length;
 

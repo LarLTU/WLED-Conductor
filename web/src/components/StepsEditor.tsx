@@ -1,23 +1,44 @@
 import { Icon } from '../icons';
-import { useEffect, useState } from 'preact/hooks';
-import type { Group, GroupRuntime, ShowStep, Snapshot } from '../../../shared/types';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import type { Group, GroupRuntime, Season, ShowStep, Snapshot } from '../../../shared/types';
 import { patch, post } from '../api';
 import { controllerName, type PresetRow } from '../model';
 import { Dialog, fmtDur, parseDur, useAction } from '../ui';
+import { MONTHS, MonthDay } from './ScheduleCard';
 
+const NO_STEPS: ShowStep[] = [];
 let tmpId = 0;
 const newId = () => `new-${Date.now().toString(36)}-${tmpId++}`;
 
 export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined; snap: Snapshot; presets: Map<number, PresetRow> }) {
   const { group, rt, snap, presets } = props;
-  const [draft, setDraft] = useState<ShowStep[]>(group.steps);
+  // Which steps are being edited: a season's (by id) or the everyday steps (null).
+  const [view, setView] = useState<string | null>(rt?.seasonId ?? null);
+  const season = view ? group.seasons.find((x) => x.id === view) : undefined;
+  // A season added a moment ago isn't in the snapshot yet: show it empty, never the everyday steps.
+  const source = view ? (season?.steps ?? NO_STEPS) : group.steps;
+  const seen = useRef<string | null>(null);
+  if (season) seen.current = season.id;
+  const [draft, setDraft] = useState<ShowStep[]>(source);
   const [dirty, setDirty] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [editingSeason, setEditingSeason] = useState<Season | 'new' | null>(null);
   const { busy, run } = useAction();
 
   useEffect(() => {
-    if (!dirty) setDraft(group.steps);
-  }, [group.steps]);
+    if (view && !season && seen.current === view) setView(null); // the season was deleted
+  }, [view, season]);
+  useEffect(() => {
+    if (!dirty) setDraft(source);
+  }, [source]);
+
+  const pick = (id: string | null) => {
+    if (id === view) return;
+    if (dirty && !confirm('Discard the unsaved changes to these steps?')) return;
+    setView(id);
+    setDraft((id ? group.seasons.find((x) => x.id === id)?.steps : null) ?? group.steps);
+    setDirty(false);
+  };
 
   const update = (fn: (s: ShowStep[]) => ShowStep[]) => {
     setDraft((cur) => fn(cur.map((s) => ({ ...s }))));
@@ -34,11 +55,15 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
   const total = draft.reduce((a, s) => a + s.duration, 0);
   const options = [...presets.values()].filter((p) => p.playlistOn.length === 0);
   const firstPreset = options[0]?.id ?? 1;
-  const showing = rt?.phase === 'show' && !dirty;
+  // Highlight the playing step only when these are the steps playing.
+  const showing = rt?.phase === 'show' && !dirty && (rt.seasonId ?? null) === view;
 
   const save = () =>
     run(async () => {
-      await patch(`/api/groups/${group.id}`, { steps: draft.map((s) => ({ ...s, id: s.id.startsWith('new-') ? undefined : s.id })) });
+      if (view && !season) throw new Error('That season is still being saved. Try again in a moment.');
+      const steps = draft.map((s) => ({ ...s, id: s.id.startsWith('new-') ? undefined : s.id }));
+      if (season) await patch(`/api/groups/${group.id}`, { seasons: group.seasons.map((x) => (x.id === season.id ? { ...x, steps } : x)) });
+      else await patch(`/api/groups/${group.id}`, { steps });
       setDirty(false);
     }, 'Show saved');
 
@@ -48,6 +73,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
         <div>
           <h2>Show steps</h2>
           <div class="muted small">
+            {season ? `${season.name} (${seasonDates(season)}) · ` : ''}
             {draft.length} step{draft.length === 1 ? '' : 's'} · loops every {fmtDur(total)}
           </div>
         </div>
@@ -55,6 +81,37 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
           Import WLED playlist…
         </button>
       </div>
+
+      <div class="pills seasons" role="tablist" aria-label="Seasons">
+        {[null, ...group.seasons.map((x) => x.id)].map((id) => {
+          const x = id ? group.seasons.find((y) => y.id === id) : undefined;
+          const live = (rt?.seasonId ?? null) === id;
+          return (
+            <button key={id ?? 'everyday'} role="tab" aria-selected={view === id} class={`pill ${view === id ? 'active' : ''}`} onClick={() => pick(id)}>
+              {live && <span class={`dot ${rt?.phase === 'show' ? 'ok' : ''}`} title={rt?.phase === 'show' ? 'Playing now' : 'Plays at the next show'} />}
+              {x ? x.name : 'Everyday'}
+            </button>
+          );
+        })}
+        {season && (
+          <button class="btn ghost sm" onClick={() => setEditingSeason(season)}>
+            Edit season
+          </button>
+        )}
+        <button class="btn ghost sm" onClick={() => setEditingSeason('new')} disabled={group.seasons.length >= 20}>
+          + Season
+        </button>
+      </div>
+      {season && season.steps.length === 0 && draft.length === 0 && (
+        <div class="notice small">
+          A season with no steps is skipped, so the everyday steps keep playing on its dates. Add steps to give {season.name} its own show.
+        </div>
+      )}
+      {!season && group.seasons.length > 0 && (
+        <div class="muted small" style={{ marginBottom: 10 }}>
+          These play on dates outside every season.
+        </div>
+      )}
 
       {draft.length === 0 ? (
         <div class="notice">
@@ -150,7 +207,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
             <button
               class="btn ghost sm"
               onClick={() => {
-                setDraft(group.steps);
+                setDraft(source);
                 setDirty(false);
               }}
             >
@@ -163,10 +220,169 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
         )}
       </div>
 
-      {importing && <ImportDialog group={group} snap={snap} onClose={() => setImporting(false)} onDone={() => setDirty(false)} />}
+      {importing && (
+        <ImportDialog group={group} season={season} current={source.length} snap={snap} onClose={() => setImporting(false)} onDone={() => setDirty(false)} />
+      )}
+      {editingSeason && (
+        <SeasonDialog
+          group={group}
+          season={editingSeason === 'new' ? null : editingSeason}
+          onClose={() => setEditingSeason(null)}
+          onSaved={(id) => {
+            // Renaming or re-dating the season being edited keeps any unsaved step changes.
+            if (id === view) return;
+            setView(id);
+            setDraft(id ? (group.seasons.find((x) => x.id === id)?.steps ?? NO_STEPS) : group.steps);
+            setDirty(false);
+          }}
+        />
+      )}
     </div>
   );
 }
+
+const fmtMonthDay = (md: string) => {
+  const [m, d] = md.split('-').map(Number);
+  return `${MONTHS[m - 1]} ${d}`;
+};
+const seasonDates = (s: Season) => `${fmtMonthDay(s.dateFrom)} – ${fmtMonthDay(s.dateTo)}`;
+
+/** Add, rename, re-date, reorder or delete a season. */
+function SeasonDialog(props: { group: Group; season: Season | null; onClose: () => void; onSaved: (id: string | null) => void }) {
+  const { group, season, onClose, onSaved } = props;
+  const [name, setName] = useState(season?.name ?? (group.seasons.length === 0 ? 'Christmas' : ''));
+  const [from, setFrom] = useState(season?.dateFrom ?? '12-01');
+  const [to, setTo] = useState(season?.dateTo ?? '12-31');
+  const { busy, run } = useAction();
+  const index = season ? group.seasons.findIndex((x) => x.id === season.id) : -1;
+  const overlaps = group.seasons.filter((x) => x.id !== season?.id && rangesOverlap(from, to, x.dateFrom, x.dateTo));
+
+  const send = async (seasons: Season[], ok: string, pickId: () => string | null) => {
+    if (await run(() => patch(`/api/groups/${group.id}`, { seasons }), ok)) {
+      onClose();
+      onSaved(pickId());
+    }
+  };
+  const save = () => {
+    if (season) {
+      void send(
+        group.seasons.map((x) => (x.id === season.id ? { ...x, name, dateFrom: from, dateTo: to } : x)),
+        'Season saved',
+        () => season.id,
+      );
+    } else {
+      const id = crypto.randomUUID?.() ?? `s-${Date.now().toString(36)}`;
+      void send([...group.seasons, { id, name, dateFrom: from, dateTo: to, steps: [] }], 'Season added', () => id);
+    }
+  };
+  const move = (d: number) => {
+    const list = [...group.seasons];
+    const j = index + d;
+    [list[index], list[j]] = [list[j], list[index]];
+    void send(list, 'Order saved', () => season!.id);
+  };
+
+  return (
+    <Dialog title={season ? `Edit ${season.name}` : 'New season'} onClose={onClose}>
+      <form
+        class="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <p class="muted small" style={{ margin: 0 }}>
+          On these dates, every year, the show plays this season's steps instead of the everyday steps. A show that runs past midnight keeps the steps
+          it started with.
+        </p>
+        <label class="field">
+          Name
+          <input type="text" value={name} maxLength={60} placeholder="Halloween" onInput={(e) => setName((e.target as HTMLInputElement).value)} autoFocus />
+        </label>
+        <div class="row" style={{ flexWrap: 'wrap' }}>
+          <MonthDay label="From" value={from} onChange={setFrom} />
+          <span class="muted">to</span>
+          <MonthDay label="To" value={to} onChange={setTo} />
+        </div>
+        {overlaps.length > 0 && (
+          <div class="notice warn small">
+            Overlaps {overlaps.map((x) => x.name).join(', ')}. Where seasons overlap, the one higher in the list wins.
+          </div>
+        )}
+        <div class="row between" style={{ flexWrap: 'wrap' }}>
+          <div class="row tight">
+            {season && (
+              <>
+                <button
+                  type="button"
+                  class="btn danger sm"
+                  disabled={busy}
+                  onClick={() => {
+                    if (!confirm(`Delete the season “${season.name}” and its ${season.steps.length} steps?`)) return;
+                    void send(
+                      group.seasons.filter((x) => x.id !== season.id),
+                      'Season deleted',
+                      () => null,
+                    );
+                  }}
+                >
+                  Delete
+                </button>
+                {group.seasons.length > 1 && (
+                  <>
+                    <button type="button" class="btn ghost icon sm" aria-label="Move up in the list" disabled={busy || index === 0} onClick={() => move(-1)}>
+                      <Icon name="up" />
+                    </button>
+                    <button
+                      type="button"
+                      class="btn ghost icon sm"
+                      aria-label="Move down in the list"
+                      disabled={busy || index === group.seasons.length - 1}
+                      onClick={() => move(1)}
+                    >
+                      <Icon name="down" />
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+          <div class="row tight">
+            <button type="button" class="btn ghost" onClick={onClose}>
+              Cancel
+            </button>
+            <button class="btn primary" disabled={busy || !name.trim()}>
+              {season ? 'Save' : 'Add season'}
+            </button>
+          </div>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Whether two yearly date ranges share at least one day. */
+function rangesOverlap(a1: string, a2: string, b1: string, b2: string): boolean {
+  const days = (from: string, to: string) => {
+    const out = new Set<number>();
+    let [m, d] = from.split('-').map(Number);
+    const [tm, td] = to.split('-').map(Number);
+    for (let i = 0; i < 400; i++) {
+      out.add(m * 100 + d);
+      if (m === tm && d === td) break;
+      d++;
+      if (d > DAYS[m - 1]) {
+        d = 1;
+        m = (m % 12) + 1;
+      }
+    }
+    return out;
+  };
+  const a = days(a1, a2);
+  for (const x of days(b1, b2)) if (a.has(x)) return true;
+  return false;
+}
+const DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 function DurationInput({ value, onChange }: { value: number; onChange: (v: number) => void }) {
   const [text, setText] = useState(fmtDur(value));
@@ -200,7 +416,8 @@ function DurationInput({ value, onChange }: { value: number; onChange: (v: numbe
   );
 }
 
-function ImportDialog({ group, snap, onClose, onDone }: { group: Group; snap: Snapshot; onClose: () => void; onDone: () => void }) {
+function ImportDialog(props: { group: Group; season: Season | undefined; current: number; snap: Snapshot; onClose: () => void; onDone: () => void }) {
+  const { group, season, current, snap, onClose, onDone } = props;
   const candidates = group.controllerIds.flatMap((cid) =>
     (snap.statuses[cid]?.presets ?? []).filter((p) => p.playlist).map((p) => ({ cid, presetId: p.id, name: p.name })),
   );
@@ -227,7 +444,11 @@ function ImportDialog({ group, snap, onClose, onDone }: { group: Group; snap: Sn
             </select>
           </label>
         )}
-        {group.steps.length > 0 && <div class="notice warn">This replaces the {group.steps.length} steps you have now.</div>}
+        {current > 0 && (
+          <div class="notice warn">
+            This replaces the {current} {season ? `${season.name} ` : ''}steps you have now.
+          </div>
+        )}
         <div class="row" style={{ justifyContent: 'flex-end' }}>
           <button class="btn ghost" onClick={onClose}>
             Cancel
@@ -237,7 +458,7 @@ function ImportDialog({ group, snap, onClose, onDone }: { group: Group; snap: Sn
             disabled={busy || !pick}
             onClick={async () => {
               const [controllerId, presetId] = pick.split(':');
-              if (await run(() => post(`/api/groups/${group.id}/import-playlist`, { controllerId, presetId: Number(presetId) }), 'Playlist imported')) {
+              if (await run(() => post(`/api/groups/${group.id}/import-playlist`, { controllerId, presetId: Number(presetId), seasonId: season?.id ?? null }), 'Playlist imported')) {
                 onDone();
                 onClose();
               }
