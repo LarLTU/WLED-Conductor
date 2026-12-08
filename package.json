@@ -18,7 +18,8 @@
     "start": "node dist/server/server/index.js",
     "mock": "tsx tools/mock-wled.ts",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.test.json",
-    "test": "node --import tsx --test test/*.test.ts"
+    "test": "node --import tsx --test test/*.test.ts",
+    "test:e2e": "npm run build && playwright test"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",
@@ -29,6 +30,7 @@
     "ws": "^8.23.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.1",
     "@preact/preset-vite": "^2.10.6",
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",

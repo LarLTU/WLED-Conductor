@@ -2,6 +2,7 @@
 //
 //   npm run mock               -> 2 devices on ports 9001, 9002
 //   npm run mock -- 3 9100     -> 3 devices on ports 9100-9102
+//   MOCK_MDNS=false            -> don't advertise them (the browser tests)
 //
 // Each device speaks enough of the WLED JSON API, WebSocket and /upload to
 // exercise the conductor, and is advertised over mDNS as _wled._tcp.
@@ -235,15 +236,18 @@ function send(res: http.ServerResponse, body: unknown) {
 const count = Number(process.argv[2] ?? 2);
 const basePort = Number(process.argv[3] ?? 9001);
 const names = ['Mega Tree', 'Garage', 'Porch', 'Bushes', 'Gable', 'Fence'];
-const bonjour = new Bonjour();
+const bonjour = process.env.MOCK_MDNS === 'false' ? null : new Bonjour();
 for (let i = 0; i < count; i++) {
   const name = names[i] ?? `Mock ${i + 1}`;
   const dev = new MockDevice(name, basePort + i, i === 0 ? 'tree' : 'garage', i === 0 ? 1400 : 329);
   dev.listen();
-  bonjour.publish({ name: `wled-mock-${i + 1}`, type: 'wled', port: basePort + i, host: 'localhost' });
+  bonjour?.publish({ name: `wled-mock-${i + 1}`, type: 'wled', port: basePort + i, host: 'localhost' });
   console.log(`Mock WLED "${name}" on http://127.0.0.1:${basePort + i}`);
 }
-process.on('SIGINT', () => {
-  bonjour.unpublishAll(() => process.exit(0));
-  setTimeout(() => process.exit(0), 500);
-});
+for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(sig, () => {
+    if (!bonjour) process.exit(0);
+    bonjour.unpublishAll(() => process.exit(0));
+    setTimeout(() => process.exit(0), 500);
+  });
+}
