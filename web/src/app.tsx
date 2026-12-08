@@ -120,7 +120,7 @@ export function App() {
           {tab === 'settings' && <SettingsPage snap={snap} passwordRequired={passwordRequired} />}
         </main>
       )}
-      <footer class="foot">WLED Conductor{snap ? ` ${snap.server.version}` : ''}</footer>
+      <footer class="foot">WLED Conductor{snap ? ` ${snap.server.version}` : ''} · by DLL Digital</footer>
       <Toasts />
     </div>
   );

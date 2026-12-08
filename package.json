@@ -4,6 +4,7 @@
   "description": "Web app to manage WLED controllers and keep groups of them in sync with conductor-managed scenes and presets.",
   "private": true,
   "type": "module",
+  "author": "DLL Digital",
   "license": "MIT",
   "engines": {
     "node": ">=20"

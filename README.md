@@ -224,6 +224,10 @@ All endpoints are JSON. The UI receives a full snapshot over `GET /api/live` (We
 | POST | `/api/alerts/test` | Send a test alert with the saved alert settings |
 | POST | `/api/discovery/rescan` · `/api/discovery/scan` | mDNS re-query · subnet scan `{subnet}` |
 
+## Credits
+
+WLED Conductor is made by DLL Digital.
+
 ## License
 
 [MIT](LICENSE). WLED is a separate project with its own license; see [github.com/wled/WLED](https://github.com/wled/WLED).
