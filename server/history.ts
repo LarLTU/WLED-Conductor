@@ -1,9 +1,11 @@
 // A record of each show: when it ran, and per controller how often it had to
-// be re-synced and how long it was offline. Shown on the Activity tab and
+// be re-synced, how long it was offline and how long it was online but out of
+// step (a missing preset, or a re-sync that doesn't take). Shown on the Activity tab and
 // sent as the optional end-of-show report.
 
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { controllerIssues, minutes } from '../shared/report.js';
 import { hasAnySteps } from '../shared/seasons.js';
 import type { Group, GroupRuntime, ShowRecord } from '../shared/types.js';
 import type { Store } from './store.js';
@@ -19,6 +21,8 @@ const SEEN_EVERY_MS = 5 * 60_000;
 /** Controllers are still connecting this long after startup; don't count them offline yet. */
 const STARTUP_GRACE_MS = 30_000;
 
+type TimeField = 'offlineSec' | 'outOfStepSec';
+
 export interface EngineSource extends EventEmitter {
   runtime(): Record<string, GroupRuntime>;
 }
@@ -29,8 +33,8 @@ export interface DeviceSource {
 }
 
 export class ShowHistory extends EventEmitter {
-  /** `${recordId}|${controllerId}` → when it went offline */
-  private offlineSince = new Map<string, number>();
+  /** `${field}|${recordId}|${controllerId}` → when it went offline / out of step */
+  private since = new Map<string, number>();
   private startedAt = 0;
 
   constructor(
@@ -103,35 +107,30 @@ export class ShowHistory extends EventEmitter {
           if (d.history.length > KEEP) d.history.splice(0, d.history.length - KEEP);
         });
       }
-      this.track(g, rec, t);
+      this.track(g, r, rec, t);
     }
     this.firstTick = false;
   };
   private firstTick = true;
 
-  private track(g: Group, rec: ShowRecord, t: number) {
+  private track(g: Group, r: GroupRuntime, rec: ShowRecord, t: number) {
     let changed = false;
     for (const id of g.controllerIds) {
       if (!rec.controllers[id]) {
-        rec.controllers[id] = { name: this.devices.nameOf(id), resyncs: 0, offlineSec: 0 };
+        rec.controllers[id] = { name: this.devices.nameOf(id), resyncs: 0, offlineSec: 0, outOfStepSec: 0 };
         changed = true;
       }
-      const key = `${rec.id}|${id}`;
       const online = !!this.devices.get(id)?.online;
-      const since = this.offlineSince.get(key);
-      if (!online && since === undefined && t - this.startedAt >= STARTUP_GRACE_MS) this.offlineSince.set(key, t);
-      if (online && since !== undefined) {
-        this.offlineSince.delete(key);
-        rec.controllers[id].offlineSec += Math.max(0, Math.round((t - since) / 1000));
-        changed = true;
-      }
+      changed = this.clock('offlineSec', rec, id, !online && t - this.startedAt >= STARTUP_GRACE_MS, t) || changed;
+      // inSync is missing while a command settles; only a definite "no" counts.
+      changed = this.clock('outOfStepSec', rec, id, online && r.inSync[id] === false, t) || changed;
     }
-    // A controller removed from the group mid-show stops counting as offline.
-    for (const [key, since] of this.offlineSince) {
-      const [recId, id] = key.split('|');
+    // A controller removed from the group mid-show stops counting.
+    for (const [key, since] of this.since) {
+      const [field, recId, id] = key.split('|') as [TimeField, string, string];
       if (recId !== rec.id || g.controllerIds.includes(id)) continue;
-      if (rec.controllers[id]) rec.controllers[id].offlineSec += Math.max(0, Math.round((t - since) / 1000));
-      this.offlineSince.delete(key);
+      addTime(rec, id, field, t - since);
+      this.since.delete(key);
       changed = true;
     }
     if (!rec.seen || t - Date.parse(rec.seen) >= SEEN_EVERY_MS) {
@@ -144,20 +143,31 @@ export class ShowHistory extends EventEmitter {
     }
   }
 
-  /** Add offline time up to `t` for controllers still offline, and restart their clocks at `t`. */
+  /** Start or stop a controller's offline / out-of-step clock. Returns true when time was added. */
+  private clock(field: TimeField, rec: ShowRecord, id: string, running: boolean, t: number): boolean {
+    const key = `${field}|${rec.id}|${id}`;
+    const since = this.since.get(key);
+    if (running && since === undefined) this.since.set(key, t);
+    if (running || since === undefined) return false;
+    this.since.delete(key);
+    addTime(rec, id, field, t - since);
+    return true;
+  }
+
+  /** Add the time up to `t` for clocks still running, and restart them at `t`. */
   private flushOffline(rec: ShowRecord, t: number) {
-    for (const [key, since] of this.offlineSince) {
-      const [recId, id] = key.split('|');
+    for (const [key, since] of this.since) {
+      const [field, recId, id] = key.split('|') as [TimeField, string, string];
       if (recId !== rec.id) continue;
-      if (rec.controllers[id]) rec.controllers[id].offlineSec += Math.max(0, Math.round((t - since) / 1000));
-      this.offlineSince.set(key, t);
+      addTime(rec, id, field, t - since);
+      this.since.set(key, t);
     }
   }
 
   private onResync = (groupId: string, controllerId: string) => {
     const rec = this.openRecord(groupId);
     if (!rec) return;
-    const c = (rec.controllers[controllerId] ??= { name: this.devices.nameOf(controllerId), resyncs: 0, offlineSec: 0 });
+    const c = (rec.controllers[controllerId] ??= { name: this.devices.nameOf(controllerId), resyncs: 0, offlineSec: 0, outOfStepSec: 0 });
     c.resyncs++;
     this.store.emit('change'); // saved with the next "seen", not on every re-sync
   };
@@ -168,7 +178,7 @@ export class ShowHistory extends EventEmitter {
     const end = restarted ? Date.parse(rec.seen!) : t;
     this.store.update(() => {
       this.flushOffline(rec, end);
-      for (const key of [...this.offlineSince.keys()]) if (key.startsWith(`${rec.id}|`)) this.offlineSince.delete(key);
+      for (const key of [...this.since.keys()]) if (key.split('|')[1] === rec.id) this.since.delete(key);
       rec.end = new Date(end).toISOString();
       rec.seen = undefined;
       const reason = restarted ? 'Conductor restarted' : endedBy;
@@ -177,6 +187,11 @@ export class ShowHistory extends EventEmitter {
     const g = this.store.data.groups.find((x) => x.id === rec.groupId);
     this.emit('ended', rec, g);
   }
+}
+
+function addTime(rec: ShowRecord, id: string, field: TimeField, ms: number) {
+  const c = rec.controllers[id];
+  if (c) c[field] = (c[field] ?? 0) + Math.max(0, Math.round(ms / 1000));
 }
 
 function endReason(g: Group, r: GroupRuntime | undefined): string | undefined {
@@ -191,14 +206,7 @@ export function showReport(rec: ShowRecord, timeZone: string): { title: string; 
   const fmt = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone });
   const lines = [`${fmt(rec.start)} – ${rec.end ? fmt(rec.end) : 'now'} (${duration(rec)})${rec.manual ? ', started by hand' : ''}.`];
   if (rec.endedBy) lines.push(`Ended early: ${rec.endedBy}.`);
-  const issues = Object.values(rec.controllers)
-    .map((c) => {
-      const parts: string[] = [];
-      if (c.offlineSec >= 60) parts.push(`offline ${minutes(c.offlineSec)}`);
-      if (c.resyncs) parts.push(`${c.resyncs} re-sync${c.resyncs === 1 ? '' : 's'}`);
-      return parts.length ? `${c.name}: ${parts.join(', ')}` : null;
-    })
-    .filter((x): x is string => !!x);
+  const issues = controllerIssues(rec);
   lines.push(...(issues.length ? issues : ['All controllers stayed in step.']));
   return { title: `${rec.group} show report`, message: lines.join('\n'), problems: issues.length > 0 };
 }
@@ -207,9 +215,4 @@ function duration(rec: ShowRecord): string {
   return minutes(((rec.end ? Date.parse(rec.end) : Date.now()) - Date.parse(rec.start)) / 1000);
 }
 
-/** 7180 → "2 h 0 min" (rounds to whole minutes first, so never "1 h 60 min"). */
-export function minutes(sec: number): string {
-  const total = Math.max(0, Math.round(sec / 60));
-  const h = Math.floor(total / 60);
-  return h ? `${h} h ${total % 60} min` : `${total} min`;
-}
+export { minutes };

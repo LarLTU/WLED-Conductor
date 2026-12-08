@@ -490,6 +490,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       createdAt: new Date().toISOString(),
       presetMap: {},
       seasons: [],
+      resumeAfterMin: null,
     };
     store.update((d) => d.groups.push(g));
     log.info(`Created group ${g.name}`);

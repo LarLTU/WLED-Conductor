@@ -198,6 +198,14 @@ export class Conductor extends EventEmitter {
       this.log.info(`${g.name}: hold released, show starting`);
     }
 
+    // The group's resume timer ends a pause or manual control on its own.
+    const resumeAt = resumesAt(g, rt);
+    if (resumeAt !== null && now.getTime() >= resumeAt) {
+      this.store.update(() => (rt.hold = null));
+      this.log.info(`${g.name}: resumed after ${g.resumeAfterMin} min on hold`);
+      st.lastKey = null;
+    }
+
     // "Start show now" runs until stopped, or until the scheduled show it ran into ends.
     let window = sched.current;
     if (rt.forced) {
@@ -476,7 +484,9 @@ export class Conductor extends EventEmitter {
     const rt = this.store.runtimeFor(groupId);
     if (!rt.hold) this.log.info(`${g.name}: on hold (${reason})`);
     // Keep the original start time if already on hold, so the release rule still applies.
-    this.store.update(() => (rt.hold = { since: rt.hold?.since ?? new Date().toISOString(), reason }));
+    // "touched" restarts the resume timer on every pause or manual change.
+    const now = new Date().toISOString();
+    this.store.update(() => (rt.hold = { since: rt.hold?.since ?? now, reason, touched: now }));
     this.tick();
   }
 
@@ -557,6 +567,11 @@ export class Conductor extends EventEmitter {
     const g = this.group(groupId);
     const st = this.es(groupId);
     if (st.phase === 'show' || st.phase === 'off') this.hold(groupId, 'Manual control');
+    else {
+      // Already paused: restart the resume timer.
+      const rt = this.store.runtimeFor(groupId);
+      if (rt.hold) this.store.update(() => (rt.hold!.touched = new Date().toISOString()));
+    }
     const ids = this.onlineMembers(g);
     if (action.type === 'preset') {
       for (const id of ids) void this.sendTo(id, { on: true, ps: mapPreset(g.presetMap, id, action.presetId), udpn: { nn: true } }, st);
@@ -648,7 +663,7 @@ export class Conductor extends EventEmitter {
         presetId: st.step?.presetId ?? null,
         inSync: { ...st.inSync },
         notes: { ...st.notes },
-        hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason } : null,
+        hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason, resumesAt: iso(resumesAt(g, rt)) } : null,
         playingManually: !!rt.forced,
         problem: st.problem ?? null,
       };
@@ -656,5 +671,13 @@ export class Conductor extends EventEmitter {
     return out;
   }
 }
+
+/** When a pause ends on its own: the group's resume timer, counted from the last pause or manual change. Not for Stop. */
+function resumesAt(g: Group, rt: { hold: { since: string; lightsOff?: boolean; touched?: string } | null }): number | null {
+  if (!rt.hold || rt.hold.lightsOff || !g.resumeAfterMin) return null;
+  return Date.parse(rt.hold.touched ?? rt.hold.since) + g.resumeAfterMin * 60_000;
+}
+
+const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
 
 const fmtTime = (d: Date, timeZone: string) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone });

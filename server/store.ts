@@ -11,7 +11,8 @@ import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Controller, type G
 export interface PersistedRuntime {
   /** windowKey is only present in files written by older versions. */
   /** lightsOff: keep sending "off" to members that come online (Stop pressed during show hours). */
-  hold: { since: string; reason: string; lightsOff?: boolean; windowKey?: string | null } | null;
+  /** touched: the last pause or manual change, for the resume timer. */
+  hold: { since: string; reason: string; lightsOff?: boolean; windowKey?: string | null; touched?: string } | null;
   forced: { start: string; sawScheduled: boolean } | null;
   anchor: { at: string; windowKey: string } | null;
 }
@@ -64,7 +65,7 @@ async function readData(file: string): Promise<ReadResult> {
         ...raw,
         controllers: Array.isArray(raw.controllers) ? raw.controllers : [],
         // Fill in fields added in later versions.
-        groups: Array.isArray(raw.groups) ? raw.groups.map((g: Group) => ({ ...g, schedule: { ...DEFAULT_SCHEDULE, ...g.schedule }, presetMap: g.presetMap ?? {}, seasons: Array.isArray(g.seasons) ? g.seasons : [] })) : [],
+        groups: Array.isArray(raw.groups) ? raw.groups.map((g: Group) => ({ ...g, schedule: { ...DEFAULT_SCHEDULE, ...g.schedule }, presetMap: g.presetMap ?? {}, seasons: Array.isArray(g.seasons) ? g.seasons : [], resumeAfterMin: g.resumeAfterMin ?? null })) : [],
         settings: { ...EMPTY.settings, ...raw.settings, alerts: { ...DEFAULT_ALERTS, ...raw.settings?.alerts }, mqtt: { ...DEFAULT_MQTT, ...raw.settings?.mqtt } },
         history: Array.isArray(raw.history) ? raw.history.filter(validRecord) : [],
         runtime: raw.runtime ?? {},

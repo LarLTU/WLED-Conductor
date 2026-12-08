@@ -11,12 +11,19 @@ import { lookFromWled } from '../../shared/look.js';
 import type { ControllerInfo, ControllerLiveState, ControllerStatus, PresetSummary } from '../../shared/types.js';
 import { getJson, postState, summarizePresets, type RawPresets } from './client.js';
 
-const POLL_MS = 5000;
-/** After an HTTP command, read the state back this much later (WLED loads presets asynchronously). */
-const HTTP_READBACK_MS = 1000;
-const HTTP_ONLINE_GRACE_MS = 12000;
-const WS_IDLE_TIMEOUT_MS = 35000;
-const WS_PING_MS = 15000;
+/** Timings, in ms. Only tests change them. */
+export const timing = {
+  poll: 5000,
+  /** After an HTTP command, read the state back this much later (WLED loads presets asynchronously). */
+  readback: 1000,
+  /** How long without a sign of life before a controller counts as offline. */
+  onlineGrace: 12000,
+  wsIdleTimeout: 35000,
+  wsPing: 15000,
+  /** First socket retry delay; it doubles up to wsRetryMax. */
+  wsRetry: 2000,
+  wsRetryMax: 30000,
+};
 
 interface RawInfo {
   ver?: string;
@@ -57,7 +64,7 @@ export class DeviceConnection extends EventEmitter {
 
   private ws: WebSocket | null = null;
   private wsRetryTimer: NodeJS.Timeout | null = null;
-  private wsRetryDelay = 2000;
+  private wsRetryDelay = timing.wsRetry;
   private pollTimer: NodeJS.Timeout | null = null;
   private pingTimer: NodeJS.Timeout | null = null;
   private lastWsMessage = 0;
@@ -122,7 +129,7 @@ export class DeviceConnection extends EventEmitter {
     await postState(this.host, body);
     // The reply to a POST still shows the previous preset, because WLED applies
     // presets on its next loop. Read the state back shortly instead.
-    setTimeout(() => void this.poll(), HTTP_READBACK_MS);
+    setTimeout(() => void this.poll(), timing.readback);
   }
 
   async refreshPresets(): Promise<PresetSummary[]> {
@@ -167,17 +174,19 @@ export class DeviceConnection extends EventEmitter {
     if (this.stopped) return;
     const ws = new WebSocket(`ws://${this.host}/ws`, { handshakeTimeout: 4000 });
     this.ws = ws;
+    let opened = false;
     ws.on('open', () => {
-      this.wsRetryDelay = 2000;
+      opened = true;
+      this.wsRetryDelay = timing.wsRetry;
       this.transport = 'ws';
       this.lastWsMessage = Date.now();
       this.pingTimer = setInterval(() => {
-        if (Date.now() - this.lastWsMessage > WS_IDLE_TIMEOUT_MS) {
+        if (Date.now() - this.lastWsMessage > timing.wsIdleTimeout) {
           ws.terminate();
           return;
         }
         if (ws.readyState === WebSocket.OPEN) ws.send('{"v":true}');
-      }, WS_PING_MS);
+      }, timing.wsPing);
     });
     ws.on('message', (data) => {
       this.lastWsMessage = Date.now();
@@ -195,7 +204,8 @@ export class DeviceConnection extends EventEmitter {
     const onDown = (why?: string) => {
       if (this.ws !== ws) return;
       this.ws = null;
-      this.wsDownAt = Date.now();
+      // A socket that was open is a sign of life; a failed attempt to open one is not.
+      if (opened) this.wsDownAt = Date.now();
       if (this.pingTimer) clearInterval(this.pingTimer);
       this.pingTimer = null;
       if (this.transport === 'ws') this.transport = null;
@@ -203,7 +213,7 @@ export class DeviceConnection extends EventEmitter {
       // Polling keeps status fresh while the socket is down; retry the socket with backoff.
       if (!this.stopped) {
         this.wsRetryTimer = setTimeout(() => this.connectWs(), this.wsRetryDelay);
-        this.wsRetryDelay = Math.min(this.wsRetryDelay * 2, 30000);
+        this.wsRetryDelay = Math.min(this.wsRetryDelay * 2, timing.wsRetryMax);
         void this.poll();
       }
     };
@@ -212,7 +222,7 @@ export class DeviceConnection extends EventEmitter {
   }
 
   private startPolling() {
-    this.pollTimer = setInterval(() => void this.poll(), POLL_MS);
+    this.pollTimer = setInterval(() => void this.poll(), timing.poll);
     void this.poll();
   }
 
@@ -234,14 +244,14 @@ export class DeviceConnection extends EventEmitter {
       // instead of waiting out the backoff.
       if (!wasOnline && !this.ws && !this.stopped) {
         if (this.wsRetryTimer) clearTimeout(this.wsRetryTimer);
-        this.wsRetryDelay = 2000;
-        this.wsRetryTimer = setTimeout(() => this.connectWs(), 1000);
+        this.wsRetryDelay = timing.wsRetry;
+        this.wsRetryTimer = setTimeout(() => this.connectWs(), Math.min(1000, timing.wsRetry));
       }
     } catch (err) {
       this.error = (err as Error).message.replace(`${this.host}: `, '');
       // Allow a short grace from the last sign of life (socket or HTTP) before calling it offline.
       const lastSign = Math.max(this.lastSeen ?? 0, this.wsDownAt);
-      if (Date.now() - lastSign > HTTP_ONLINE_GRACE_MS && !(this.ws && this.ws.readyState === WebSocket.OPEN)) {
+      if (Date.now() - lastSign > timing.onlineGrace && !(this.ws && this.ws.readyState === WebSocket.OPEN)) {
         this.setOnline(false);
       }
     }

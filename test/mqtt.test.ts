@@ -74,6 +74,7 @@ const group = (over: Partial<Group> = {}): Group => ({
   createdAt: '',
   presetMap: {},
   seasons: [],
+  resumeAfterMin: null,
   ...over,
 });
 

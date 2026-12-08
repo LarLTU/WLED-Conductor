@@ -1,24 +1,11 @@
+import { controllerIssues, minutes } from '../../../shared/report';
 import type { ShowRecord, Snapshot } from '../../../shared/types';
 import { fmtClock, fmtWhen, fmtStamp } from '../ui';
 
-/** Rounds to whole minutes first, so never "1 h 60 min". */
-function mins(sec: number): string {
-  const total = Math.max(0, Math.round(sec / 60));
-  const h = Math.floor(total / 60);
-  return h ? `${h} h ${total % 60} min` : `${total} min`;
-}
-
-const duration = (r: ShowRecord) => mins(((r.end ? Date.parse(r.end) : Date.now()) - Date.parse(r.start)) / 1000);
+const duration = (r: ShowRecord) => minutes(((r.end ? Date.parse(r.end) : Date.now()) - Date.parse(r.start)) / 1000);
 
 function ShowRow({ r }: { r: ShowRecord }) {
-  const issues = Object.values(r.controllers)
-    .map((c) => {
-      const parts: string[] = [];
-      if (c.offlineSec >= 60) parts.push(`offline ${mins(c.offlineSec)}`);
-      if (c.resyncs) parts.push(`${c.resyncs} re-sync${c.resyncs === 1 ? '' : 's'}`);
-      return parts.length ? `${c.name}: ${parts.join(', ')}` : null;
-    })
-    .filter(Boolean);
+  const issues = controllerIssues(r);
   return (
     <div class="log-row">
       <span class="t">{fmtWhen(r.start)}</span>

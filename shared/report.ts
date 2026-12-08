@@ -1,0 +1,24 @@
+// Text for a show's per-controller problems, shared by the end-of-show report
+// and the Activity tab.
+
+import type { ShowRecord } from './types.js';
+
+/** 7180 → "2 h 0 min" (rounds to whole minutes first, so never "1 h 60 min"). */
+export function minutes(sec: number): string {
+  const total = Math.max(0, Math.round(sec / 60));
+  const h = Math.floor(total / 60);
+  return h ? `${h} h ${total % 60} min` : `${total} min`;
+}
+
+/** "Garage: offline 5 min, out of step 12 min, 3 re-syncs", one line per controller with problems. */
+export function controllerIssues(rec: ShowRecord): string[] {
+  return Object.values(rec.controllers)
+    .map((c) => {
+      const parts: string[] = [];
+      if (c.offlineSec >= 60) parts.push(`offline ${minutes(c.offlineSec)}`);
+      if ((c.outOfStepSec ?? 0) >= 60) parts.push(`out of step ${minutes(c.outOfStepSec!)}`);
+      if (c.resyncs) parts.push(`${c.resyncs} re-sync${c.resyncs === 1 ? '' : 's'}`);
+      return parts.length ? `${c.name}: ${parts.join(', ')}` : null;
+    })
+    .filter((x): x is string => !!x);
+}

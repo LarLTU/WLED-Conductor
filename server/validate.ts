@@ -139,6 +139,7 @@ export function groupPatch(v: unknown, current: Group): Partial<Group> {
   }
   if (v.presetMap !== undefined) out.presetMap = presetMap(v.presetMap);
   if (v.seasons !== undefined) out.seasons = seasons(v.seasons);
+  if (v.resumeAfterMin !== undefined) out.resumeAfterMin = v.resumeAfterMin === null ? null : int(v.resumeAfterMin, 'Resume after (minutes)', 1, 1440);
   return out;
 }
 

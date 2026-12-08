@@ -40,7 +40,13 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
   } else if (phase === 'hold') {
     title = rt?.hold?.reason ?? 'On hold';
     const autoResume = group.schedule.mode === 'sun' || group.schedule.mode === 'times';
-    sub = `Since ${fmtClock(rt?.hold?.since)}. The conductor isn't touching the lights${autoResume ? ', and resumes on its own when the next show starts' : ' until you press Resume'}.`;
+    const timer = rt?.hold?.resumesAt;
+    const ends = timer
+      ? `, and resumes on its own ${fmtWhen(timer, now)}`
+      : autoResume
+        ? ', and resumes on its own when the next show starts'
+        : ' until you press Resume';
+    sub = `Since ${fmtClock(rt?.hold?.since)}. The conductor isn't touching the lights${ends}.`;
   } else if (phase === 'disabled') {
     title = 'Hands off';
     sub = 'The conductor is leaving these controllers alone. Turn it on when the show is set up.';

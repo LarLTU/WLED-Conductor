@@ -325,3 +325,53 @@ test('seasons: saved through the group PATCH, and a playlist can be imported int
     await tree.close();
   }
 });
+
+test('editing steps through the API: a moved step keeps playing, a removed one hands over', async () => {
+  const tree = await fakeWled({
+    'json/si': { state: { on: true, bri: 128, ps: 1, seg: [{ id: 0 }] }, info: { ver: '0.15.0', name: 'Tree', uptime: 5 } },
+    'presets.json': { '0': {}, '1': { n: 'Red', on: true }, '2': { n: 'Green', on: true }, '3': { n: 'Blue', on: true } },
+    'json/effects': ['Solid'],
+    'json/palettes': ['Default'],
+  });
+  try {
+    const { app, store, devices, conductor } = await server();
+    store.update((d) => d.controllers.push({ id: 'tree', name: 'Tree', host: tree.host, addedAt: '' }));
+    devices.sync();
+    const deadline = Date.now() + 3000;
+    while (!devices.get('tree')?.rawPresets && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(devices.get('tree')?.online, 'fake controller online');
+
+    const g = (await app.inject({ method: 'POST', url: '/api/groups', headers: HOST, payload: { name: 'Front' } })).json();
+    const steps = [
+      { id: 'red', presetId: 1, duration: 600 },
+      { id: 'green', presetId: 2, duration: 600 },
+      { id: 'blue', presetId: 3, duration: 600 },
+    ];
+    const set = await app.inject({ method: 'PATCH', url: `/api/groups/${g.id}`, headers: HOST, payload: { controllerIds: ['tree'], steps, enabled: true, schedule: { mode: 'manual' } } });
+    assert.equal(set.statusCode, 200, set.body);
+    await app.inject({ method: 'POST', url: `/api/groups/${g.id}/actions`, headers: HOST, payload: { action: 'start' } });
+    await app.inject({ method: 'POST', url: `/api/groups/${g.id}/actions`, headers: HOST, payload: { action: 'jump', index: 1 } });
+    assert.equal(conductor.runtime()[g.id].presetId, 2);
+    await new Promise((r) => setTimeout(r, 100));
+    const sent = () => tree.states.filter((s) => (s as { ps?: number }).ps !== undefined).map((s) => (s as { ps: number }).ps);
+    const before = sent().length;
+    assert.equal(sent().at(-1), 2);
+
+    // Move the playing step (green) to the end: it keeps playing, at its new place, without a re-send.
+    const moved = [steps[0], steps[2], steps[1]];
+    await app.inject({ method: 'PATCH', url: `/api/groups/${g.id}`, headers: HOST, payload: { steps: moved } });
+    assert.equal(conductor.runtime()[g.id].stepIndex, 2);
+    assert.equal(conductor.runtime()[g.id].presetId, 2);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(sent().length, before, 'not sent again');
+
+    // Remove it: the show moves on to whatever step is current now, and sends it.
+    await app.inject({ method: 'PATCH', url: `/api/groups/${g.id}`, headers: HOST, payload: { steps: [steps[0], steps[2]] } });
+    assert.notEqual(conductor.runtime()[g.id].presetId, 2);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(sent().length, before + 1);
+    assert.equal(sent().at(-1), conductor.runtime()[g.id].presetId);
+  } finally {
+    await tree.close();
+  }
+});

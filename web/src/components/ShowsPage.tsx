@@ -188,12 +188,47 @@ function MembersDialog({ group, snap, onClose }: { group: Group; snap: Snapshot;
   );
 }
 
+const RESUME_CHOICES: [number | null, string][] = [
+  [null, 'Never (press Resume)'],
+  [15, 'After 15 minutes'],
+  [30, 'After 30 minutes'],
+  [60, 'After 1 hour'],
+  [120, 'After 2 hours'],
+  [240, 'After 4 hours'],
+  [480, 'After 8 hours'],
+];
+
 function GroupSettings({ group }: { group: Group }) {
   const [name, setName] = useState(group.name);
   const { busy, run } = useAction();
   useEffect(() => setName(group.name), [group.name]);
+  const scheduled = group.schedule.mode === 'sun' || group.schedule.mode === 'times';
+  const choices = RESUME_CHOICES.some(([m]) => m === group.resumeAfterMin)
+    ? RESUME_CHOICES
+    : [...RESUME_CHOICES, [group.resumeAfterMin, `After ${group.resumeAfterMin} minutes`] as [number | null, string]];
   return (
     <div class="card">
+      <label class="field" style={{ marginBottom: 16 }}>
+        Resume a paused show
+        <select
+          value={group.resumeAfterMin ?? ''}
+          disabled={busy}
+          onChange={(e) => {
+            const v = (e.target as HTMLSelectElement).value;
+            void run(() => patch(`/api/groups/${group.id}`, { resumeAfterMin: v === '' ? null : Number(v) }), 'Saved');
+          }}
+        >
+          {choices.map(([m, label]) => (
+            <option key={label} value={m ?? ''}>
+              {m === null && scheduled ? 'At the next show' : label}
+            </option>
+          ))}
+        </select>
+        <span class="muted small">
+          Counted from the last pause or manual change. Stop is not timed: it keeps the lights off
+          {scheduled ? ' until the next show' : ' until you press Start'}.
+        </span>
+      </label>
       <div class="row between">
         <div class="row">
           <label class="field">

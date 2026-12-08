@@ -74,6 +74,7 @@ function addGroup(over: Partial<Group> = {}): Group {
     createdAt: '',
     presetMap: {},
     seasons: [],
+    resumeAfterMin: null,
     ...over,
   };
   store.data.groups.push(g);
@@ -140,13 +141,39 @@ test('a show is recorded with offline time and re-syncs per controller', async (
   h.stop();
 });
 
+test('time out of step is counted, but not while offline or while a command settles', async () => {
+  addGroup();
+  const h = new ShowHistory(store, engine, devices);
+  h.start();
+  engine.set('g1', { phase: 'show', inSync: { a: true, b: true } });
+  await tickFor(60_000);
+  engine.set('g1', { inSync: { a: true, b: false } }); // e.g. Garage is missing the preset
+  await tickFor(4 * MIN);
+  engine.set('g1', { inSync: { a: true } }); // settling after a re-sync: unknown, not counted
+  await tickFor(MIN);
+  devices.online.set('b', false);
+  engine.set('g1', { inSync: { a: true, b: false } }); // offline counts as offline, not out of step
+  await tickFor(2 * MIN);
+  devices.online.set('b', true);
+  engine.set('g1', { phase: 'off', inSync: {} });
+  await tickFor(1000);
+  const rec = store.data.history[0];
+  assert.ok(Math.abs(rec.controllers.b.outOfStepSec! - 240) <= 2, `out of step ${rec.controllers.b.outOfStepSec}`);
+  assert.ok(Math.abs(rec.controllers.b.offlineSec - 120) <= 2, `offline ${rec.controllers.b.offlineSec}`);
+  assert.equal(rec.controllers.a.outOfStepSec, 0);
+  const report = showReport(rec, 'UTC');
+  assert.match(report.message, /Garage: offline 2 min, out of step 4 min/);
+  assert.ok(report.problems);
+  h.stop();
+});
+
 test('a paused show ends with the reason, and the next one gets a new record', async () => {
   addGroup();
   const h = new ShowHistory(store, engine, devices);
   h.start();
   engine.set('g1', { phase: 'show' });
   await tickFor(5000);
-  engine.set('g1', { phase: 'hold', hold: { since: new Date().toISOString(), reason: 'Stopped by user' } });
+  engine.set('g1', { phase: 'hold', hold: { since: new Date().toISOString(), reason: 'Stopped by user', resumesAt: null } });
   await tickFor(1000);
   engine.set('g1', { phase: 'show', hold: null });
   await tickFor(1000);

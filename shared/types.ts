@@ -95,6 +95,11 @@ export interface Group {
   presetMap: Record<string, PresetMapping>;
   /** Seasonal shows: on dates in a season's range its steps play instead of `steps`. */
   seasons: Season[];
+  /**
+   * Resume the show this many minutes after the last pause or manual change;
+   * null = stay paused until Resume (or, on a schedule, the next show).
+   */
+  resumeAfterMin: number | null;
 }
 
 export interface Season {
@@ -167,7 +172,8 @@ export interface ShowRecord {
   seen?: string;
   /** Start of the scheduled window it belongs to, so back-to-back windows (a 24 h set-time show) get one record each. */
   window?: string | null;
-  controllers: Record<string, { name: string; resyncs: number; offlineSec: number }>;
+  /** Per controller: re-syncs, time offline, and time online but not showing the show (e.g. a missing preset). */
+  controllers: Record<string, { name: string; resyncs: number; offlineSec: number; outOfStepSec?: number }>;
 }
 
 export interface ControllerInfo {
@@ -240,7 +246,8 @@ export interface GroupRuntime {
   inSync: Record<string, boolean>;
   /** Per controller: why it can't be synced (e.g. "Preset 4 is missing"). */
   notes: Record<string, string>;
-  hold: { since: string; reason: string } | null;
+  /** resumesAt: when the pause ends on its own (the group's resume timer), if it does. */
+  hold: { since: string; reason: string; resumesAt: string | null } | null;
   playingManually: boolean;
   /** Why the schedule can't run (e.g. no location set). */
   problem: string | null;

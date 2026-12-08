@@ -109,6 +109,7 @@ function addGroup(over: Partial<Group>): Group {
     createdAt: new Date().toISOString(),
     presetMap: {},
     seasons: [],
+    resumeAfterMin: null,
     ...over,
   };
   store.data.groups.push(g);
@@ -470,4 +471,43 @@ test('a show that runs past midnight keeps the season it started with', async ()
   assert.equal(new Date().getDate(), 1);
   assert.equal(rt().phase, 'show');
   assert.equal(rt().seasonId, 'xmas');
+});
+
+// ------------------------------------------------------------- resume timer
+
+test('the resume timer ends a pause, counted from the last manual change', async () => {
+  const a = devices.add('a');
+  addGroup({ resumeAfterMin: 15, schedule: { ...DEFAULT_SCHEDULE, mode: 'always' } });
+  conductor.start();
+  await advance(500);
+  conductor.hold('g1', 'Paused by user');
+  await advance(10 * 60_000);
+  conductor.manual('g1', { type: 'preset', presetId: 2 }); // restarts the timer
+  assert.equal(rt().phase, 'hold');
+  const resumesAt = Date.parse(rt().hold!.resumesAt!);
+  assert.ok(Math.abs(resumesAt - (Date.now() + 15 * 60_000)) < 1000, 'resumes 15 min after the manual change');
+  await advance(14 * 60_000);
+  assert.equal(rt().phase, 'hold');
+  const before = a.sent.length;
+  await advance(70_000);
+  assert.equal(rt().phase, 'show');
+  assert.ok(a.sent.slice(before).some((b) => b.ps === rt().presetId), 'the show sent its own preset again');
+});
+
+test('the resume timer does not restart a stopped show, and is off by default', async () => {
+  devices.add('a');
+  const g = addGroup({ resumeAfterMin: 15, schedule: { ...DEFAULT_SCHEDULE, mode: 'always' } });
+  conductor.start();
+  await advance(500);
+  conductor.stopNow('g1');
+  assert.equal(rt().hold?.resumesAt, null);
+  await advance(20 * 60_000);
+  assert.equal(rt().phase, 'hold');
+
+  conductor.resume('g1');
+  store.update(() => (g.resumeAfterMin = null));
+  conductor.hold('g1', 'Paused by user');
+  assert.equal(rt().hold?.resumesAt, null);
+  await advance(20 * 60_000);
+  assert.equal(rt().phase, 'hold');
 });
