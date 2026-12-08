@@ -1,5 +1,5 @@
 # ---- build ----
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -7,7 +7,7 @@ COPY . .
 RUN npm run build && npm prune --omit=dev
 
 # ---- run ----
-FROM node:24-alpine
+FROM node:26-alpine
 # tzdata so TZ=America/New_York etc. works for "set times" schedules and log timestamps
 RUN apk add --no-cache tzdata
 WORKDIR /app

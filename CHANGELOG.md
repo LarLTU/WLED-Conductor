@@ -4,6 +4,8 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
+- The Docker image now runs on Node.js 26 (the current LTS release).
+
 ## 1.0.0 - 2026-12-08
 
 The first public release.

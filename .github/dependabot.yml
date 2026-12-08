@@ -13,7 +13,16 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # One pull request for all action updates; they all change the same workflow file.
+      actions:
+        patterns: ['*']
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # Moving to a new Node.js major is a deliberate choice (the even-numbered LTS
+      # releases), not an automatic update.
+      - dependency-name: node
+        update-types: [version-update:semver-major]
