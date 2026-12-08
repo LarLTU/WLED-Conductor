@@ -60,6 +60,10 @@ The HTTP API is described in [docs/API.md](docs/API.md).
 - UI text is plain and short, written for someone setting up lights rather than for developers.
 - Add a line to the *Unreleased* section of [CHANGELOG.md](CHANGELOG.md) for anything a user would notice.
 
+## Dependency updates
+
+Dependabot opens weekly pull requests for npm packages, GitHub Actions and the Docker base image. Don't merge them on GitHub: apply the update in a commit of your own (on a branch, through a normal pull request) and Dependabot closes its pull request by itself once `main` has the new version. Check the release notes of major updates first. The Docker image build only runs on `main`, so updates to the `docker/*` actions or the base image are only fully tested by the build after merging.
+
 ## Releasing
 
 1. Move the *Unreleased* notes in `CHANGELOG.md` under a new version heading, and set the same version in `package.json` (`npm version <x.y.z> --no-git-tag-version`).
