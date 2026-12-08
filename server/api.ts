@@ -13,6 +13,7 @@ import type { Conductor } from './conductor.js';
 import type { Devices } from './devices.js';
 import { Discovery, localPrefixes } from './discovery.js';
 import type { EventLog } from './log.js';
+import type { MqttBridge } from './mqtt.js';
 import { appZone, computeWindow } from './schedule.js';
 import type { Store } from './store.js';
 import * as v from './validate.js';
@@ -28,6 +29,7 @@ export interface Ctx {
   backups: Backups;
   log: EventLog;
   alerts: Alerts;
+  mqtt?: MqttBridge;
   version: string;
   /** Extra origins (e.g. "https://lights.example.com") allowed to use the API, for reverse proxies that rewrite Host. */
   allowedOrigins?: string[];
@@ -52,11 +54,13 @@ export function buildSnapshot(ctx: Ctx): Snapshot {
     groups: store.data.groups,
     runtime: conductor.runtime(),
     discovered: discovery.list(store.data.controllers),
-    settings: store.data.settings,
+    // The MQTT password never goes to the browser.
+    settings: { ...store.data.settings, mqtt: { ...store.data.settings.mqtt, password: store.data.settings.mqtt.password ? v.MASKED : '' } },
     sun: sunInfo(store),
     log: log.entries.slice(-150),
     history: store.data.history.slice(-30).reverse(),
     discovery: { enabled: discovery.enabled, scanning: discovery.scanning, subnets: localPrefixes() },
+    mqtt: { connected: !!ctx.mqtt?.connected, error: ctx.mqtt?.error ?? null },
     server: { version: ctx.version, timezone: localZone(), notice: ctx.store.loadProblem },
   };
 }
@@ -154,7 +158,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       for (const s of sockets) if (s.readyState === s.OPEN) s.send(json);
     }, 150);
   };
-  for (const src of [store, devices, conductor, discovery, log]) src.on('change', broadcast);
+  for (const src of [store, devices, conductor, discovery, log, ...(ctx.mqtt ? [ctx.mqtt] : [])]) src.on('change', broadcast);
 
   app.get('/api/live', { websocket: true }, (socket) => {
     sockets.add(socket);
@@ -618,7 +622,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     if (zone !== zoneBefore) log.info(`Time zone set to ${zone}${store.data.settings.timezone ? '' : " (the server's)"}`);
     // Location and time zone move show times; alert settings don't.
     if (patch.latitude !== undefined || patch.longitude !== undefined || patch.timezone !== undefined) conductor.scheduleEdited(store.data.groups.map((g) => g.id));
-    return store.data.settings;
+    return buildSnapshot(ctx).settings;
   });
 
   app.post('/api/alerts/test', async () => {

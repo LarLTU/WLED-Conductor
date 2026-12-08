@@ -6,7 +6,7 @@
 import { EventEmitter } from 'node:events';
 import { copyFile, mkdir, open, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { DEFAULT_ALERTS, DEFAULT_SCHEDULE, type Controller, type Group, type Settings, type ShowRecord } from '../shared/types.js';
+import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Controller, type Group, type Settings, type ShowRecord } from '../shared/types.js';
 
 export interface PersistedRuntime {
   /** windowKey is only present in files written by older versions. */
@@ -30,7 +30,7 @@ const EMPTY: Data = {
   version: 1,
   controllers: [],
   groups: [],
-  settings: { latitude: null, longitude: null, timezone: null, alerts: DEFAULT_ALERTS },
+  settings: { latitude: null, longitude: null, timezone: null, alerts: DEFAULT_ALERTS, mqtt: DEFAULT_MQTT },
   runtime: {},
   history: [],
 };
@@ -65,7 +65,7 @@ async function readData(file: string): Promise<ReadResult> {
         controllers: Array.isArray(raw.controllers) ? raw.controllers : [],
         // Fill in fields added in later versions.
         groups: Array.isArray(raw.groups) ? raw.groups.map((g: Group) => ({ ...g, schedule: { ...DEFAULT_SCHEDULE, ...g.schedule }, presetMap: g.presetMap ?? {} })) : [],
-        settings: { ...EMPTY.settings, ...raw.settings, alerts: { ...DEFAULT_ALERTS, ...raw.settings?.alerts } },
+        settings: { ...EMPTY.settings, ...raw.settings, alerts: { ...DEFAULT_ALERTS, ...raw.settings?.alerts }, mqtt: { ...DEFAULT_MQTT, ...raw.settings?.mqtt } },
         history: Array.isArray(raw.history) ? raw.history.filter(validRecord) : [],
         runtime: raw.runtime ?? {},
       },

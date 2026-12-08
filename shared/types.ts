@@ -117,12 +117,27 @@ export interface AlertSettings {
 
 export const DEFAULT_ALERTS: AlertSettings = { url: null, format: 'ntfy', afterMinutes: 5, summary: false };
 
+export interface MqttSettings {
+  /** Broker address, e.g. mqtt://192.168.1.10:1883 or mqtts://…; null = MQTT off. */
+  url: string | null;
+  username: string;
+  /** Never sent to the browser; the snapshot shows "********" when one is set. */
+  password: string;
+  /** Topic prefix: <prefix>/<group id>/state, <prefix>/<group id>/set, <prefix>/status. */
+  prefix: string;
+  /** Publish Home Assistant discovery so each group appears as a device. */
+  homeAssistant: boolean;
+}
+
+export const DEFAULT_MQTT: MqttSettings = { url: null, username: '', password: '', prefix: 'wled-conductor', homeAssistant: true };
+
 export interface Settings {
   latitude: number | null;
   longitude: number | null;
   /** IANA time zone for set-time schedules and clock display; null = the server's zone. */
   timezone: string | null;
   alerts: AlertSettings;
+  mqtt: MqttSettings;
 }
 
 /** One show, from when it started to when it stopped, for the Activity tab and the nightly report. */
@@ -247,6 +262,7 @@ export interface Snapshot {
   /** Recent shows, newest first. */
   history: ShowRecord[];
   discovery: { enabled: boolean; scanning: boolean; subnets: string[] };
+  mqtt: { connected: boolean; error: string | null };
   server: { version: string; timezone: string; /** Set when the saved setup had to be recovered at startup. */ notice: string | null };
 }
 

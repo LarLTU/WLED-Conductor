@@ -1,0 +1,281 @@
+// MQTT bridge, for Home Assistant and other home automation.
+//
+//   <prefix>/status            "online" / "offline" (retained, offline is the last will)
+//   <prefix>/<group id>/state  JSON state of a group's show (retained, published on change)
+//   <prefix>/<group id>/set    commands: start, stop, pause, resume, next, prev
+//
+// With Home Assistant discovery on, each group shows up in Home Assistant as a
+// device with a Show switch, Pause/Resume/Next buttons and status sensors.
+
+import { randomBytes } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import mqtt, { type IClientOptions, type MqttClient } from 'mqtt';
+import type { Group, GroupRuntime, MqttSettings } from '../shared/types.js';
+import type { EventLog } from './log.js';
+import type { Store } from './store.js';
+
+const HA_PREFIX = 'homeassistant';
+const COMMANDS = ['start', 'stop', 'pause', 'resume', 'next', 'prev'] as const;
+type Command = (typeof COMMANDS)[number];
+
+export interface ShowControl extends EventEmitter {
+  runtime(): Record<string, GroupRuntime>;
+  startNow(groupId: string): void;
+  stopNow(groupId: string): void;
+  hold(groupId: string, reason: string): void;
+  resume(groupId: string): void;
+  skip(groupId: string, opts: { delta?: number }): void;
+}
+
+interface DeviceSource {
+  get(id: string): { online: boolean; presets: { id: number; name: string }[] } | undefined;
+}
+
+type ConnectFn = (url: string, opts: IClientOptions) => MqttClient;
+
+/** The Home Assistant entities published for each group. */
+const ENTITIES = [
+  { component: 'switch', key: 'show', name: 'Show', extra: { value_template: "{{ 'ON' if value_json.showing else 'OFF' }}", payload_on: 'start', payload_off: 'stop', icon: 'mdi:string-lights' } },
+  { component: 'button', key: 'pause', name: 'Pause', extra: { payload_press: 'pause', icon: 'mdi:pause' } },
+  { component: 'button', key: 'resume', name: 'Resume', extra: { payload_press: 'resume', icon: 'mdi:play' } },
+  { component: 'button', key: 'next', name: 'Next step', extra: { payload_press: 'next', icon: 'mdi:skip-next' } },
+  { component: 'sensor', key: 'phase', name: 'Status', extra: { value_template: '{{ value_json.phase }}', icon: 'mdi:information-outline' } },
+  { component: 'sensor', key: 'preset', name: 'Scene', extra: { value_template: "{{ value_json.preset_name or 'none' }}", icon: 'mdi:palette' } },
+  { component: 'sensor', key: 'online', name: 'Controllers online', extra: { value_template: '{{ value_json.online }}', unit_of_measurement: 'controllers', icon: 'mdi:lan-connect' } },
+] as const;
+
+export class MqttBridge extends EventEmitter {
+  connected = false;
+  error: string | null = null;
+  private client: MqttClient | null = null;
+  private cfgKey = '';
+  private prefix = '';
+  /** Last payload per state topic, so only changes are published. */
+  private lastState = new Map<string, string>();
+  /** Group id → "name" of the discovery config last published. */
+  private discovered = new Map<string, string>();
+  private warned = new Set<string>();
+
+  constructor(
+    private store: Store,
+    private shows: ShowControl,
+    private devices: DeviceSource,
+    private log: EventLog,
+    private connectFn: ConnectFn = mqtt.connect,
+  ) {
+    super();
+  }
+
+  start() {
+    this.store.on('change', this.sync);
+    this.shows.on('tick', this.publishStates);
+    this.sync();
+  }
+
+  async stop() {
+    this.store.off('change', this.sync);
+    this.shows.off('tick', this.publishStates);
+    await this.disconnect();
+  }
+
+  private get cfg(): MqttSettings {
+    return this.store.data.settings.mqtt;
+  }
+
+  /** Settings or groups changed: reconnect if the broker settings changed, else update discovery. */
+  private sync = () => {
+    const key = JSON.stringify([this.cfg.url, this.cfg.username, this.cfg.password, this.cfg.prefix]);
+    if (key !== this.cfgKey) {
+      this.cfgKey = key;
+      void this.connect();
+      return;
+    }
+    if (this.connected) this.publishDiscovery();
+  };
+
+  private async connect() {
+    await this.disconnect();
+    const cfg = this.cfg;
+    this.error = null;
+    if (!cfg.url) {
+      this.emit('change');
+      return;
+    }
+    this.prefix = cfg.prefix;
+    const status = `${cfg.prefix}/status`;
+    const client = this.connectFn(cfg.url, {
+      clientId: `wled-conductor-${randomBytes(4).toString('hex')}`,
+      username: cfg.username || undefined,
+      password: cfg.password || undefined,
+      reconnectPeriod: 5000,
+      connectTimeout: 10_000,
+      will: { topic: status, payload: Buffer.from('offline'), retain: true, qos: 1 },
+    });
+    this.client = client;
+    client.on('connect', () => {
+      if (this.client !== client) return;
+      this.connected = true;
+      this.error = null;
+      this.warned.clear();
+      this.log.info(`Connected to the MQTT broker (${redact(cfg.url!)})`);
+      client.publish(status, 'online', { retain: true, qos: 1 });
+      client.subscribe([`${cfg.prefix}/+/set`, `${HA_PREFIX}/status`]);
+      this.lastState.clear();
+      this.discovered.clear();
+      this.publishDiscovery();
+      this.publishStates();
+      this.emit('change');
+    });
+    client.on('close', () => {
+      if (this.client !== client) return;
+      if (this.connected) this.log.warn('Lost the connection to the MQTT broker; retrying');
+      this.connected = false;
+      this.emit('change');
+    });
+    client.on('error', (err) => {
+      if (this.client !== client) return;
+      this.error = err.message;
+      if (!this.warned.has(err.message) && this.warned.size < 20) this.log.warn(`MQTT: ${err.message}`);
+      this.warned.add(err.message);
+      this.emit('change');
+    });
+    client.on('message', (topic, payload) => this.onMessage(topic, payload.toString('utf8')));
+  }
+
+  private async disconnect() {
+    const client = this.client;
+    if (!client) return;
+    this.client = null;
+    const wasConnected = this.connected;
+    this.connected = false;
+    if (wasConnected) {
+      // A clean disconnect doesn't send the last will, so say "offline" ourselves.
+      await new Promise<void>((r) => client.publish(`${this.prefix}/status`, 'offline', { retain: true, qos: 1 }, () => r()));
+    }
+    await new Promise<void>((r) => client.end(false, {}, () => r()));
+  }
+
+  private onMessage(topic: string, text: string) {
+    if (topic === `${HA_PREFIX}/status`) {
+      // Home Assistant restarted: send discovery and state again.
+      if (text === 'online') {
+        this.discovered.clear();
+        this.lastState.clear();
+        this.publishDiscovery();
+        this.publishStates();
+      }
+      return;
+    }
+    const m = new RegExp(`^${escapeRe(this.prefix)}/([^/]+)/set$`).exec(topic);
+    if (!m) return;
+    const g = this.store.data.groups.find((x) => x.id === m[1]);
+    if (!g) return;
+    let cmd = text.trim().toLowerCase();
+    try {
+      const j = JSON.parse(text);
+      if (j && typeof j === 'object' && typeof j.action === 'string') cmd = j.action.toLowerCase();
+    } catch {
+      // plain text command
+    }
+    if (cmd === 'on') cmd = 'start';
+    if (cmd === 'off') cmd = 'stop';
+    if (!COMMANDS.includes(cmd as Command)) {
+      this.log.warn(`MQTT: unknown command "${cmd.slice(0, 40)}" for ${g.name} (use ${COMMANDS.join(', ')})`);
+      return;
+    }
+    try {
+      this.run(g, cmd as Command);
+      this.log.info(`${g.name}: ${cmd} (from MQTT)`);
+    } catch (err) {
+      this.log.warn(`${g.name}: MQTT ${cmd} failed: ${(err as Error).message}`);
+    }
+  }
+
+  private run(g: Group, cmd: Command) {
+    switch (cmd) {
+      case 'start':
+        return this.shows.startNow(g.id);
+      case 'stop':
+        return this.shows.stopNow(g.id);
+      case 'pause':
+        return this.shows.hold(g.id, 'Paused from MQTT');
+      case 'resume':
+        return this.shows.resume(g.id);
+      case 'next':
+        return this.shows.skip(g.id, { delta: 1 });
+      case 'prev':
+        return this.shows.skip(g.id, { delta: -1 });
+    }
+  }
+
+  /** Publish each group's state when it changed. */
+  private publishStates = () => {
+    const client = this.client;
+    if (!client || !this.connected) return;
+    const rt = this.shows.runtime();
+    for (const g of this.store.data.groups) {
+      const r = rt[g.id];
+      if (!r) continue;
+      const online = g.controllerIds.filter((id) => this.devices.get(id)?.online).length;
+      const presetName =
+        r.presetId == null
+          ? null
+          : (g.controllerIds.map((id) => this.devices.get(id)?.presets.find((p) => p.id === r.presetId)?.name).find(Boolean) ?? `Preset ${r.presetId}`);
+      const state = {
+        phase: r.phase,
+        showing: r.phase === 'show',
+        paused: r.phase === 'hold',
+        enabled: g.enabled,
+        step: r.stepIndex == null ? null : r.stepIndex + 1,
+        steps: g.steps.length,
+        preset: r.presetId,
+        preset_name: presetName,
+        show_ends: r.windowEnd,
+        next_show: r.nextStart,
+        online,
+        controllers: g.controllerIds.length,
+      };
+      const topic = `${this.prefix}/${g.id}/state`;
+      const payload = JSON.stringify(state);
+      if (this.lastState.get(topic) === payload) continue;
+      this.lastState.set(topic, payload);
+      client.publish(topic, payload, { retain: true, qos: 0 });
+    }
+  };
+
+  /** Home Assistant discovery: add/rename devices for groups, remove deleted ones. */
+  private publishDiscovery() {
+    const client = this.client;
+    if (!client || !this.connected) return;
+    const want = new Map(this.cfg.homeAssistant ? this.store.data.groups.map((g) => [g.id, g.name]) : []);
+    for (const [id, name] of want) {
+      if (this.discovered.get(id) === name) continue;
+      for (const e of ENTITIES) {
+        const config = {
+          name: e.name,
+          unique_id: `wledc_${id}_${e.key}`,
+          object_id: `wled_conductor_${slug(name)}_${e.key}`,
+          availability_topic: `${this.prefix}/status`,
+          ...(e.component === 'button' || e.component === 'switch' ? { command_topic: `${this.prefix}/${id}/set` } : {}),
+          ...(e.component !== 'button' ? { state_topic: `${this.prefix}/${id}/state` } : {}),
+          ...e.extra,
+          device: { identifiers: [`wledc_${id}`], name: `${name} lights`, manufacturer: 'WLED Conductor', model: 'Show group' },
+        };
+        client.publish(`${HA_PREFIX}/${e.component}/wledc_${id}/${e.key}/config`, JSON.stringify(config), { retain: true, qos: 1 });
+      }
+      this.discovered.set(id, name);
+    }
+    for (const id of [...this.discovered.keys()]) {
+      if (want.has(id)) continue;
+      // An empty retained config removes the entity from Home Assistant.
+      for (const e of ENTITIES) client.publish(`${HA_PREFIX}/${e.component}/wledc_${id}/${e.key}/config`, '', { retain: true, qos: 1 });
+      client.publish(`${this.prefix}/${id}/state`, '', { retain: true, qos: 0 });
+      this.discovered.delete(id);
+    }
+  }
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'group';
+/** The broker address without a password, for log lines. */
+const redact = (url: string) => url.replace(/\/\/[^@/]*@/, '//');

@@ -1,6 +1,6 @@
 import { Icon } from '../icons';
 import { useEffect, useState } from 'preact/hooks';
-import type { AlertSettings, Snapshot } from '../../../shared/types';
+import type { AlertSettings, MqttSettings, Snapshot } from '../../../shared/types';
 import { get, patch, post } from '../api';
 import { appZoneOf, fmtWhen, IntInput, Switch, toast, useAction, zoneMismatch } from '../ui';
 
@@ -139,6 +139,72 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
   );
 }
 
+function MqttCard({ snap }: { snap: Snapshot }) {
+  const saved = snap.settings.mqtt;
+  const [m, setM] = useState<MqttSettings>(saved);
+  const { busy, run } = useAction();
+  useEffect(() => setM(saved), [saved.url, saved.username, saved.password, saved.prefix, saved.homeAssistant]);
+  const dirty = (['url', 'username', 'password', 'prefix', 'homeAssistant'] as const).some((k) => (m[k] ?? '') !== (saved[k] ?? ''));
+  const status = snap.mqtt;
+  const example = snap.groups[0] ? `${m.prefix}/${snap.groups[0].id}/set` : `${m.prefix}/<group id>/set`;
+
+  return (
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Home Assistant / MQTT</h2>
+          <div class="muted small">Control and watch the shows from Home Assistant or anything else that speaks MQTT.</div>
+        </div>
+        {saved.url && (status.connected ? <span class="badge ok">Connected</span> : <span class="badge bad">{status.error ? 'Not connected' : 'Connecting…'}</span>)}
+      </div>
+      <div class="stack">
+        <label class="field">
+          Broker address
+          <input
+            type="text"
+            placeholder="mqtt://192.168.1.10:1883"
+            value={m.url ?? ''}
+            onInput={(e) => setM({ ...m, url: (e.target as HTMLInputElement).value.trim() || null })}
+          />
+        </label>
+        <div class="row">
+          <label class="field">
+            User name
+            <input type="text" autoComplete="off" value={m.username} onInput={(e) => setM({ ...m, username: (e.target as HTMLInputElement).value })} />
+          </label>
+          <label class="field">
+            Password
+            <input
+              type="password"
+              autoComplete="new-password"
+              value={m.password}
+              onFocus={(e) => m.password === '********' && (e.target as HTMLInputElement).select()}
+              onInput={(e) => setM({ ...m, password: (e.target as HTMLInputElement).value })}
+            />
+          </label>
+          <label class="field">
+            Topic prefix
+            <input type="text" value={m.prefix} onInput={(e) => setM({ ...m, prefix: (e.target as HTMLInputElement).value.trim() })} />
+          </label>
+        </div>
+        <Switch checked={m.homeAssistant} onChange={(v) => setM({ ...m, homeAssistant: v })} label="Add each group to Home Assistant automatically (MQTT discovery)" />
+        {status.error && saved.url && !status.connected && <div class="notice bad">{status.error}</div>}
+        <div class="muted small">
+          Each group gets a Show switch, Pause, Resume and Next buttons, and status sensors. Other tools can send <span class="mono">start</span>,{' '}
+          <span class="mono">stop</span>, <span class="mono">pause</span>, <span class="mono">resume</span>, <span class="mono">next</span> or{' '}
+          <span class="mono">prev</span> to <span class="mono">{example}</span> and read <span class="mono">…/state</span>. Leave the address empty to turn
+          MQTT off.
+        </div>
+        <div>
+          <button class="btn primary" disabled={busy || !dirty} onClick={() => run(() => patch('/api/settings', { mqtt: m }), m.url ? 'MQTT saved' : 'MQTT turned off')}>
+            Save
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function SetupFileCard() {
   const { busy, run } = useAction();
   return (
@@ -148,7 +214,8 @@ function SetupFileCard() {
           <h2>Setup file</h2>
           <div class="muted small">
             Download everything you set up here (controllers, groups, shows, schedules and settings) as one file, to keep a copy or move to another
-            machine. Presets live on the controllers; back those up on the Controllers tab.
+            machine. It includes the alert address and MQTT password, so keep it somewhere private. Presets live on the controllers; back those up on
+            the Controllers tab.
           </div>
         </div>
       </div>
@@ -270,6 +337,8 @@ export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passw
       <TimeZoneCard snap={snap} />
 
       <AlertsCard snap={snap} />
+
+      <MqttCard snap={snap} />
 
       <SetupFileCard />
 

@@ -15,6 +15,7 @@ import { Devices } from './devices.js';
 import { Discovery } from './discovery.js';
 import { ShowHistory } from './history.js';
 import { EventLog } from './log.js';
+import { MqttBridge } from './mqtt.js';
 import { appZone } from './schedule.js';
 import { Store } from './store.js';
 
@@ -64,13 +65,14 @@ async function main() {
   const autoBackup = new AutoBackup(backups, store, devices, log);
   const history = new ShowHistory(store, conductor, devices);
   const alerts = new Alerts(store, devices, conductor, log, history);
+  const mqtt = new MqttBridge(store, conductor, devices, log);
 
   const auth = new Auth(PASSWORD, DATA_DIR);
   await auth.init();
 
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'warn' } });
   await app.register(fastifyWebsocket);
-  await registerApi(app, { store, devices, conductor, discovery, backups, log, alerts, version, allowedOrigins: ALLOWED_ORIGINS, allowedHosts: ALLOWED_HOSTS, auth });
+  await registerApi(app, { store, devices, conductor, discovery, backups, log, alerts, mqtt, version, allowedOrigins: ALLOWED_ORIGINS, allowedHosts: ALLOWED_HOSTS, auth });
 
   const webDir = [path.resolve(here, '../../web'), path.resolve(process.cwd(), 'dist/web')].find((p) => existsSync(path.join(p, 'index.html')));
   if (webDir) {
@@ -91,6 +93,7 @@ async function main() {
   alerts.startupNotice(store.loadProblem);
   conductor.start();
   autoBackup.start();
+  mqtt.start();
 
   await app.listen({ port: PORT, host: HOST });
   log.info(`WLED Conductor ${version} listening on http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} (data in ${DATA_DIR}, time zone ${appZone(store.data.settings)})`);
@@ -102,6 +105,7 @@ async function main() {
     alerts.stop();
     history.stop();
     history.save();
+    await Promise.race([mqtt.stop(), new Promise((r) => setTimeout(r, 2000))]);
     devices.stopAll();
     discovery.stop();
     await store.flush().catch(() => {});

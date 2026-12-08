@@ -1,7 +1,7 @@
 // Validation for API input. Everything from the browser is treated as untrusted.
 
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_ALERTS, type AlertFormat, type AlertSettings, type Group, type OffAction, type PresetMapping, type Schedule, type Settings, type ShowStep } from '../shared/types.js';
+import { DEFAULT_ALERTS, DEFAULT_MQTT, type MqttSettings, type AlertFormat, type AlertSettings, type Group, type OffAction, type PresetMapping, type Schedule, type Settings, type ShowStep } from '../shared/types.js';
 import { canonicalZone } from '../shared/tz.js';
 import { parseHHMM } from './schedule.js';
 
@@ -135,7 +135,7 @@ export function presetMap(v: unknown): Record<string, PresetMapping> {
   return out;
 }
 
-export function settingsPatch(v: unknown, current: Settings = { latitude: null, longitude: null, timezone: null, alerts: DEFAULT_ALERTS }): Partial<Settings> {
+export function settingsPatch(v: unknown, current: Settings = { latitude: null, longitude: null, timezone: null, alerts: DEFAULT_ALERTS, mqtt: DEFAULT_MQTT }): Partial<Settings> {
   if (!isObj(v)) throw new BadRequest('Expected an object');
   const out: Partial<Settings> = {};
   const coord = (x: unknown, what: string, lim: number) => {
@@ -154,6 +154,46 @@ export function settingsPatch(v: unknown, current: Settings = { latitude: null, 
     }
   }
   if (v.alerts !== undefined) out.alerts = alerts(v.alerts, current.alerts);
+  if (v.mqtt !== undefined) out.mqtt = mqtt(v.mqtt, current.mqtt);
+  return out;
+}
+
+/** The placeholder the UI gets instead of the saved MQTT password. */
+export const MASKED = '********';
+
+function mqtt(v: unknown, current: MqttSettings): MqttSettings {
+  if (!isObj(v)) throw new BadRequest('mqtt must be an object');
+  const out = { ...current };
+  if (v.url !== undefined) {
+    if (v.url === null || v.url === '') out.url = null;
+    else {
+      let u: URL | null = null;
+      try {
+        u = typeof v.url === 'string' && v.url.length <= 300 ? new URL(v.url.trim()) : null;
+      } catch {
+        // handled below
+      }
+      if (!u || !['mqtt:', 'mqtts:', 'ws:', 'wss:'].includes(u.protocol) || !u.hostname) {
+        throw new BadRequest('The MQTT broker address must look like mqtt://192.168.1.10:1883 (or mqtts://, ws://, wss://)');
+      }
+      out.url = u.toString().replace(/\/$/, '');
+    }
+  }
+  for (const k of ['username', 'password'] as const) {
+    if (v[k] === undefined || (k === 'password' && v[k] === MASKED)) continue;
+    if (typeof v[k] !== 'string' || (v[k] as string).length > 200) throw new BadRequest(`MQTT ${k} must be text`);
+    out[k] = v[k] as string;
+  }
+  if (v.prefix !== undefined) {
+    if (typeof v.prefix !== 'string' || !/^[A-Za-z0-9_-][A-Za-z0-9_/-]{0,62}$/.test(v.prefix) || v.prefix.endsWith('/')) {
+      throw new BadRequest('The MQTT topic prefix may use letters, numbers, - _ and /');
+    }
+    out.prefix = v.prefix;
+  }
+  if (v.homeAssistant !== undefined) {
+    if (typeof v.homeAssistant !== 'boolean') throw new BadRequest('homeAssistant must be true or false');
+    out.homeAssistant = v.homeAssistant;
+  }
   return out;
 }
 

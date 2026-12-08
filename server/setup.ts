@@ -1,7 +1,7 @@
 // Export and import of the app's whole setup (controllers, groups, settings),
 // for moving to another machine or keeping a copy off the server.
 
-import { DEFAULT_ALERTS, DEFAULT_SCHEDULE, type Controller, type Group, type Settings } from '../shared/types.js';
+import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Controller, type Group, type Settings } from '../shared/types.js';
 import type { Store } from './store.js';
 import * as v from './validate.js';
 import { BadRequest } from './validate.js';
@@ -83,7 +83,7 @@ export function parseSetup(text: string): Pick<SetupFile, 'controllers' | 'group
   });
   if (new Set(groups.map((g) => g.id)).size !== groups.length) throw new BadRequest('Two groups in the file have the same id');
 
-  const empty: Settings = { latitude: null, longitude: null, timezone: null, alerts: { ...DEFAULT_ALERTS } };
+  const empty: Settings = { latitude: null, longitude: null, timezone: null, alerts: { ...DEFAULT_ALERTS }, mqtt: { ...DEFAULT_MQTT } };
   const settings: Settings = { ...empty, ...(isObj(raw.settings) ? v.settingsPatch(raw.settings, empty) : {}) };
   return { controllers, groups, settings };
 }
