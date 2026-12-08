@@ -18,6 +18,7 @@ It runs on anything that runs Node.js 20+ or Docker: a Raspberry Pi, a mini PC, 
 - **Live status** for every controller over WLED's WebSocket: online/offline, current preset, effect, colors, brightness, firmware and LED count. It falls back to HTTP polling if the socket is unavailable.
 - **Shows**:
   - Ordered steps (preset + duration), built by hand or **imported from an existing WLED playlist preset**.
+  - **Seasons**: give a group its own steps for Halloween, Christmas or any other yearly date range. On other dates it plays the everyday steps. A show that runs past midnight keeps the steps it started with.
   - Schedules: sunset → sunrise with minute offsets, sunset → a set stop time (a curfew such as 23:00), fixed daily times (runs past midnight), always on, or manual only.
   - Pick the **days of the week** and a yearly **date range** (e.g. Dec 1 – Jan 6), so the show stops by itself after the season.
   - A **time zone** setting for set times, in case the server's own zone is wrong.
@@ -25,13 +26,18 @@ It runs on anything that runs Node.js 20+ or Docker: a Raspberry Pi, a mini PC, 
   - Positions are computed from the show's start time, so restarting the conductor resumes on the right step instead of starting over.
 - **Automatic re-sync**: a controller that drifts (rebooted, turned off, changed by hand) is put back on the current step. Each controller is re-synced at most once every *N* seconds (default 10).
 - **Transport controls**: Prev, Next, jump to a step, Restart, Pause, Stop, and Start show now.
-- **Pause for testing**: any manual change puts the group **on hold**, so the conductor won't undo it while you test. Hold ends when you press Resume, or by itself when the next scheduled show starts, so a forgotten pause never costs a night. (With the *Always* or *Manual* schedules there is no next show, so press Resume.)
+- **Pause for testing**: any manual change puts the group **on hold**, so the conductor won't undo it while you test. Hold ends when you press Resume, or by itself when the next scheduled show starts, so a forgotten pause never costs a night. You can also have a pause end on its own after 15 minutes to 8 hours, counted from the last change; this is the way to do it with the *Always* or *Manual* schedules, which have no next show.
 - **Master brightness** for the whole group, applied on top of every preset.
 - **Preset matrix** listing which preset numbers exist on which controller. Steps flag presets that are missing on a controller.
+  - **Copy a preset** from one controller to another (its look only; the target's segment layout is kept). The target's presets are backed up first.
+  - **Preset numbering per controller**, for a controller whose presets are numbered differently: an offset (Garage uses the show's number + 10) and single overrides (the show's 4 is Garage's 17).
 - **Quick look**: push one effect, palette and colors to every segment of every controller in a group, for checking wiring.
-- **Backups**: the conductor keeps copies of each controller's `presets.json` and `cfg.json`. It takes one when you add a controller, before every restore, once a day, and about a minute after presets are saved on the controller (at most once an hour). Unchanged files aren't stored again, and up to 30 of each are kept. You can download any copy or restore presets from it or from a file.
+- **Backups**: the conductor keeps copies of each controller's `presets.json` and `cfg.json`. It takes one when you add a controller, before every restore, once a day, and about a minute after presets are saved on the controller (at most once an hour). Unchanged files aren't stored again, and up to 30 of each are kept. You can download any copy, restore presets from it or from a file, or restore a controller's settings (`cfg.json`), which restarts it.
 - **Alerts** to your phone through [ntfy](https://ntfy.sh), a Discord webhook, or any JSON webhook (Home Assistant and others): when a controller is offline or out of step for a few minutes during a show, when a schedule can't run, and when something goes wrong in the conductor. Optionally a short report when each show ends.
-- **Recent shows** on the Activity tab: when each show ran, and per controller how long it was offline and how often it had to be put back on the show.
+- **Home Assistant / MQTT**: each group appears in Home Assistant as a device with a Show switch, Pause / Resume / Next buttons and status sensors (MQTT discovery), so the show can follow presence, a wall switch or an automation. See [Home Assistant / MQTT](#home-assistant--mqtt).
+- **Setup file**: download your whole setup (controllers, groups, shows, schedules, settings) from Settings and import it on another machine. The setup it replaces is kept in `DATA_DIR`.
+- **Optional password** (`PASSWORD`), and a host allow-list that blocks DNS-rebinding attacks.
+- **Recent shows** on the Activity tab: when each show ran, and per controller how long it was offline, how long it was out of step (e.g. a missing preset) and how often it had to be put back on the show.
 - **Activity log** of scene changes, re-syncs and connection events. It is kept across restarts (`DATA_DIR/activity.jsonl`), and the same lines go to stdout for `docker logs`.
 
 ## How syncing works
@@ -76,6 +82,7 @@ A ready-made multi-arch image (amd64 and arm64) is published to `ghcr.io/larltu/
 | Add Path | Container Path `/data` → Host Path `/mnt/user/appdata/wled-conductor` |
 | Add Variable | Key `TZ` → `America/New_York` |
 | Add Variable (optional) | Key `PORT` → `8080` (change if 8080 is taken) |
+| Add Variable (optional) | Key `PASSWORD` → a password for the UI |
 | Extra Parameters (Advanced View) | `--restart unless-stopped` (so a crashed container comes back by itself) |
 
 Click **Apply**, then open the WebUI from the container's icon.
@@ -114,6 +121,8 @@ Data goes to `/var/lib/wled-conductor`. The service runs as an unprivileged dyna
 | `TZ` | system | Default time zone for fixed-time schedules and the times shown in the app. Settings → Time zone overrides it |
 | `LOG_LEVEL` | `warn` | Web server log level |
 | `ALLOWED_ORIGINS` | *(empty)* | Comma-separated extra origins allowed to use the API, e.g. `https://lights.example.com`. Only needed behind a reverse proxy that rewrites the `Host` header |
+| `PASSWORD` | *(empty)* | Require this password to use the UI and API. Scripts can send it as `Authorization: Bearer <password>` or with Basic auth (any user name) |
+| `ALLOWED_HOSTS` | *(empty)* | Comma-separated domain names this server may be reached by, e.g. `lights.example.com`. IP addresses, `localhost`, single-word names (`unraid`) and local names (`.local`, `.lan`, `.home.arpa`…) always work. Needed when a reverse proxy passes a public domain in the `Host` header; `*` turns the check off |
 
 Everything else is set in the UI and stored in `DATA_DIR`:
 
@@ -130,7 +139,25 @@ Everything else is set in the UI and stored in `DATA_DIR`:
 - **Steps should be regular presets**, not playlists. The conductor is the playlist now.
 - **Pause before testing.** Changes made in the WLED app during a show are undone within the re-sync interval. Press **Pause**, or use the manual controls, which pause automatically.
 - WLED allows only a few WebSocket clients at a time. The conductor uses one per controller. If a controller shows *polling* instead of *live*, close some WLED browser tabs.
-- The UI has no login. Keep it on your LAN, or put it behind a reverse proxy with authentication if you expose it. The API refuses requests and live-feed connections that come from other websites (checked with the browser's `Origin` header), so a web page open on your network can't control the lights.
+- With no `PASSWORD` set, anyone on your network can use the UI. Set one before exposing the port, or put it behind a reverse proxy with authentication. Either way the API refuses requests and live-feed connections that come from other websites (checked with the browser's `Origin` header) and requests for unknown domain names (DNS rebinding), so a web page open on your network can't control the lights.
+
+## Home Assistant / MQTT
+
+Set the broker address (e.g. `mqtt://192.168.1.10:1883`, or `mqtts://` for TLS), user name and password in **Settings → Home Assistant / MQTT**. With discovery on, each group shows up in Home Assistant as a device called "*group name* lights" with:
+
+- a **Show** switch (on = start the show now, off = stop),
+- **Pause**, **Resume** and **Next step** buttons,
+- **Status**, **Season**, **Scene** and **Controllers online** sensors.
+
+Anything else that speaks MQTT can use the topics directly (the prefix is `wled-conductor` unless you change it):
+
+| Topic | |
+|---|---|
+| `wled-conductor/status` | `online` / `offline` (retained; `offline` is also the last will) |
+| `wled-conductor/<group id>/state` | JSON: `phase`, `showing`, `paused`, `step`, `steps`, `season`, `preset`, `preset_name`, `show_ends`, `next_show`, `online`, `controllers` (retained, sent on change) |
+| `wled-conductor/<group id>/set` | `start`, `stop`, `pause`, `resume`, `next`, `prev` (also `ON` / `OFF`, or JSON `{"action": "pause"}`) |
+
+The group id is shown in the help text on the Settings page. Deleting a group removes its device from Home Assistant.
 
 ## Development
 
@@ -150,6 +177,8 @@ To simulate a power cut on a mock controller: `curl -X POST 'http://127.0.0.1:90
 ```
 server/            Fastify API, show engine, WLED connections, discovery, backups
   conductor.ts     the show engine (schedule → step → send → verify → re-sync)
+  mqtt.ts          MQTT bridge and Home Assistant discovery
+  auth.ts          optional password and host allow-list
   schedule.ts      sunset/sunrise and show-window math
   wled/            WLED HTTP client and live WebSocket connection
 shared/            types and helpers used by both server and UI
@@ -166,6 +195,10 @@ All endpoints are JSON. The UI receives a full snapshot over `GET /api/live` (We
 |---|---|---|
 | GET | `/api/snapshot` | Everything the UI shows |
 | GET | `/api/health` | Health check |
+| GET | `/api/session` | Whether a password is required and whether this browser is signed in |
+| POST | `/api/login` · `/api/logout` | `{password}` sign in (sets a cookie) · sign out |
+| GET | `/api/export` | Download the whole setup |
+| POST | `/api/import` | `{content}`: replace the setup with an exported file (the old one is kept in `DATA_DIR`) |
 | POST | `/api/controllers` | Add `{host, name?}` |
 | PATCH/DELETE | `/api/controllers/:id` | Rename / change host / remove |
 | POST | `/api/controllers/:id/state` | `{on?, bri?, ps?}` (pauses its group's show) |
@@ -173,12 +206,14 @@ All endpoints are JSON. The UI receives a full snapshot over `GET /api/live` (We
 | GET/POST | `/api/controllers/:id/backups` | List / take a backup |
 | GET | `/api/controllers/:id/backups/:backupId` | Download a backup |
 | POST | `/api/controllers/:id/restore-presets` | `{backupId}` or `{content}` |
+| POST | `/api/controllers/:id/restore-cfg` | `{backupId}` of a `cfg.json` backup; restarts the controller |
+| POST | `/api/controllers/:id/copy-preset` | `{fromControllerId, fromPresetId, toPresetId}` |
 | GET | `/api/controllers/:id/location` | Lat/long from the controller's settings |
 | POST | `/api/groups` | Create `{name}` |
-| PATCH/DELETE | `/api/groups/:id` | Update steps, schedule, members… / delete |
-| POST | `/api/groups/:id/import-playlist` | `{controllerId, presetId}` |
+| PATCH/DELETE | `/api/groups/:id` | Update steps, seasons, schedule, members, presetMap, resumeAfterMin… / delete |
+| POST | `/api/groups/:id/import-playlist` | `{controllerId, presetId, seasonId?}` |
 | POST | `/api/groups/:id/actions` | `{action: start\|stop\|next\|prev\|jump\|hold\|resume\|preset\|power\|look, …}` |
-| PATCH | `/api/settings` | `{latitude, longitude, timezone, alerts: {url, format, afterMinutes, summary}}` |
+| PATCH | `/api/settings` | `{latitude, longitude, timezone, alerts: {url, format, afterMinutes, summary}, mqtt: {url, username, password, prefix, homeAssistant}}` |
 | POST | `/api/alerts/test` | Send a test alert with the saved alert settings |
 | POST | `/api/discovery/rescan` · `/api/discovery/scan` | mDNS re-query · subnet scan `{subnet}` |
 
