@@ -66,6 +66,8 @@ async function fakeWled(opts: FakeOpts) {
   });
   const wss = new WebSocketServer({ noServer: true });
   srv.on('upgrade', (req, socket, head) => {
+    // The client may reset a refused or dropped socket; that must not crash the test run.
+    socket.on('error', () => {});
     f.wsAttempts.push(Date.now());
     if (!f.acceptWs || f.failing) {
       socket.end('HTTP/1.1 503 Service Unavailable\r\n\r\n');
