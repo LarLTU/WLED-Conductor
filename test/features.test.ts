@@ -275,7 +275,7 @@ test('a schedule that cannot run alerts right away, and again when fixed', async
   engine.set('g1', { phase: 'off', problem: 'Set your location in Settings to use sunset/sunrise.' });
   await tickFor(3000);
   assert.equal(sent.length, 1);
-  assert.match(sent[0].title, /Yard: the show can't run/);
+  assert.match(sent[0].title, /Yard: the show can't run/); // no show now and none coming
   engine.set('g1', { problem: null });
   await tickFor(61_000);
   assert.equal(sent.length, 2);
@@ -491,6 +491,75 @@ test('no "schedule fixed" when the group is turned off instead', async () => {
   engine.set('g1', { phase: 'disabled' });
   await tickFor(2 * MIN, 5000);
   assert.equal(sent.length, 1);
+  a.stop();
+});
+
+test('a problem alerted before a restart is not alerted again after it, but its fix is', async () => {
+  addGroup();
+  const first = alerts({ afterMinutes: 1 });
+  engine.set('g1', { phase: 'show' });
+  devices.online.set('b', false);
+  await tickFor(61_000);
+  assert.equal(first.sent.length, 1);
+  first.a.stop();
+  await store.flush();
+
+  // Restart: a fresh store read from disk, and fresh alerts.
+  store = new Store(dir);
+  await store.load();
+  const second = alerts({ afterMinutes: 1 });
+  await tickFor(5 * MIN, 5000);
+  assert.equal(second.sent.length, 0, 'still offline: no second alert');
+  devices.online.set('b', true);
+  await tickFor(61_000);
+  assert.deepEqual(second.sent.map((m) => m.title), ['Garage is back online']);
+  assert.deepEqual(store.data.alerted, {});
+  second.a.stop();
+});
+
+test('a saved alert for a problem that cleared while stopped sends its fix once; turning alerts off forgets them', async () => {
+  addGroup();
+  store.data.alerted = { 'offline:b': { since: new Date(NOON - 3600_000).toISOString(), groupId: 'g1' }, 'sync:a': { since: 'not a date', groupId: 'g1' } };
+  const { a, sent } = alerts({ afterMinutes: 1 });
+  engine.set('g1', { phase: 'off' });
+  await tickFor(2 * MIN, 5000);
+  assert.deepEqual(sent.map((m) => m.title), ['Garage is back online']);
+  a.stop();
+
+  store.data.alerted = { 'offline:b': { since: new Date(NOON).toISOString(), groupId: 'g1' } };
+  const off = alerts();
+  store.data.settings.alerts.url = null;
+  await tickFor(2000);
+  assert.deepEqual(store.data.alerted, {});
+  off.a.stop();
+});
+
+test('an alert that could not be delivered is not saved as sent, so it goes out after a restart', async () => {
+  addGroup();
+  store.data.settings.alerts = { ...DEFAULT_ALERTS, url: 'http://example.invalid/topic', afterMinutes: 1 };
+  const failing = new Alerts(store, devices, engine, log, new EventEmitter(), async () => {
+    throw new Error('network down');
+  });
+  failing.start();
+  engine.set('g1', { phase: 'show' });
+  devices.online.set('b', false);
+  await tickFor(61_000);
+  assert.deepEqual(store.data.alerted, {});
+  failing.stop();
+
+  const again = alerts({ afterMinutes: 1 });
+  await tickFor(61_000);
+  assert.deepEqual(again.sent.map((m) => m.title), ['Garage is offline']);
+  assert.ok(store.data.alerted?.['offline:b']);
+  again.a.stop();
+});
+
+test('a schedule problem while the show still runs is not called "can\'t run"', async () => {
+  addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode: 'times' } });
+  const { a, sent } = alerts();
+  engine.set('g1', { phase: 'off', nextStart: new Date(NOON + 3600_000).toISOString(), problem: "Eve: no show on the season's dates with these show times and days." });
+  await tickFor(2000);
+  assert.deepEqual(sent.map((m) => m.title), ['Yard: schedule problem']);
   a.stop();
 });
 

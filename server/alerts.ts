@@ -34,13 +34,18 @@ interface DeviceSource {
   nameOf(id: string): string;
 }
 
+/**
+ * A problem being watched, keyed "problem:<group id>", "offline:<controller id>"
+ * or "sync:<controller id>". Alerted ones are saved, so a problem that was
+ * already alerted before a restart isn't alerted again after it.
+ */
 interface Watch {
   since: number;
   alerted: boolean;
   /** When the problem was last seen gone (it is cleared after CLEAR_AFTER_MS). */
   goodSince?: number;
-  /** Sent when the problem clears, if the alert went out. Null = clear silently. */
-  recovery: () => AlertMessage | null;
+  /** The group it was seen in. */
+  groupId: string;
 }
 
 export class Alerts {
@@ -55,7 +60,13 @@ export class Alerts {
     private log: EventLog,
     private history: EventEmitter,
     private sender: AlertSender = postAlert,
-  ) {}
+  ) {
+    // Problems alerted before a restart: keep them alerted, so they aren't sent again.
+    for (const [key, a] of Object.entries(store.data.alerted ?? {})) {
+      const since = Date.parse(a.since);
+      if (Number.isFinite(since)) this.watch.set(key, { since, alerted: true, groupId: a.groupId });
+    }
+  }
 
   start() {
     this.engine.on('tick', this.onTick);
@@ -76,6 +87,7 @@ export class Alerts {
   private onTick = (now: Date) => {
     if (!this.cfg.url) {
       this.watch.clear();
+      if (Object.keys(this.store.data.alerted ?? {}).length) this.store.update((d) => (d.alerted = {}));
       return;
     }
     const t = now.getTime();
@@ -83,15 +95,28 @@ export class Alerts {
     const mins = `${this.cfg.afterMinutes} minute${this.cfg.afterMinutes === 1 ? '' : 's'}`;
     const rt = this.engine.runtime();
     const seen = new Set<string>();
-    const bad = (key: string, after: number, msg: AlertMessage, recovery: Watch['recovery']) => {
+    const bad = (key: string, groupId: string, after: number, msg: AlertMessage) => {
       seen.add(key);
       let w = this.watch.get(key);
-      if (!w) this.watch.set(key, (w = { since: t, alerted: false, recovery }));
-      w.recovery = recovery;
+      if (!w) this.watch.set(key, (w = { since: t, alerted: false, groupId }));
+      // Moved to another group: its "fixed" message is about the new group, also after a restart.
+      // (Only once it has left the old one, so a controller listed in two groups can't flip it every tick.)
+      const id = key.slice(key.indexOf(':') + 1);
+      if (w.groupId !== groupId && !this.store.data.groups.find((x) => x.id === w!.groupId)?.controllerIds.includes(id)) {
+        w.groupId = groupId;
+        const saved = this.store.data.alerted?.[key];
+        if (saved) this.store.update(() => (saved.groupId = groupId));
+      }
       w.goodSince = undefined;
       if (!w.alerted && t - w.since >= after) {
         w.alerted = true;
-        this.send(msg);
+        const watch = w;
+        // Saved once delivered, so an alert that couldn't be sent is sent again after a restart.
+        this.send(msg, () => {
+          if (this.watch.get(key) !== watch || !watch.alerted) return; // cleared meanwhile
+          const since = new Date(watch.since).toISOString();
+          this.store.update((d) => ((d.alerted ??= {})[key] = { since, groupId: watch.groupId }));
+        });
       }
     };
 
@@ -99,28 +124,18 @@ export class Alerts {
       const r = rt[g.id];
       if (!r) continue;
       if (g.enabled && r.problem && (g.schedule.mode === 'sun' || g.schedule.mode === 'times')) {
-        bad(`problem:${g.id}`, 0, { title: `${g.name}: the show can't run`, message: r.problem, level: 'problem' }, () => {
-          // Only "fixed" if the group still runs on a schedule; not when it was turned off or deleted.
-          const now = this.store.data.groups.find((x) => x.id === g.id);
-          const ok = now && now.enabled && (now.schedule.mode === 'sun' || now.schedule.mode === 'times') && !this.engine.runtime()[g.id]?.problem;
-          return ok ? { title: `${g.name}: schedule fixed`, message: 'The show can run again.', level: 'ok' } : null;
-        });
+        // A problem with one season's times while the show still runs on other dates isn't "can't run".
+        const runs = r.phase === 'show' || !!r.nextStart;
+        bad(`problem:${g.id}`, g.id, 0, { title: `${g.name}: ${runs ? 'schedule problem' : "the show can't run"}`, message: r.problem, level: 'problem' });
       }
       if (r.phase !== 'show') continue;
       for (const id of g.controllerIds) {
         const name = this.devices.nameOf(id);
         if (!this.devices.get(id)?.online) {
-          bad(`offline:${id}`, limit, { title: `${name} is offline`, message: `${name} has been offline for ${mins} during the ${g.name} show.`, level: 'problem' }, () =>
-            this.devices.get(id)?.online ? { title: `${name} is back online`, message: `${name} is back online.`, level: 'ok' } : null,
-          );
+          bad(`offline:${id}`, g.id, limit, { title: `${name} is offline`, message: `${name} has been offline for ${mins} during the ${g.name} show.`, level: 'problem' });
         } else if (r.inSync[id] === false) {
           const note = r.notes[id] ? ` (${r.notes[id]})` : '';
-          bad(
-            `sync:${id}`,
-            limit,
-            { title: `${name} is out of step`, message: `${name} hasn't been showing the ${g.name} show for ${mins}${note}.`, level: 'problem' },
-            () => (this.inStep(g.id, id) ? { title: `${name} is back in step`, message: `${name} is showing the ${g.name} show again.`, level: 'ok' } : null),
-          );
+          bad(`sync:${id}`, g.id, limit, { title: `${name} is out of step`, message: `${name} hasn't been showing the ${g.name} show for ${mins}${note}.`, level: 'problem' });
         }
       }
     }
@@ -130,16 +145,38 @@ export class Alerts {
       w.goodSince ??= t;
       if (t - w.goodSince < CLEAR_AFTER_MS) continue;
       this.watch.delete(key);
-      const msg = w.alerted ? w.recovery() : null;
+      if (!w.alerted) continue;
+      if (Object.hasOwn(this.store.data.alerted ?? {}, key)) this.store.update((d) => delete d.alerted![key]);
+      const msg = this.recovery(key, w.groupId);
       if (msg) this.send(msg);
     }
   };
+
+  /** The "it's fixed" message for a problem that has cleared, or null to clear it silently. */
+  private recovery(key: string, groupId: string): AlertMessage | null {
+    const [kind, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+    const g = this.store.data.groups.find((x) => x.id === groupId);
+    if (kind === 'problem') {
+      // Only "fixed" if the group still runs on a schedule; not when it was turned off or deleted.
+      const ok = g && g.enabled && (g.schedule.mode === 'sun' || g.schedule.mode === 'times') && !this.engine.runtime()[g.id]?.problem;
+      return ok ? { title: `${g.name}: schedule fixed`, message: 'The schedule problem is gone.', level: 'ok' } : null;
+    }
+    const name = this.devices.nameOf(id);
+    if (kind === 'offline') return this.devices.get(id)?.online ? { title: `${name} is back online`, message: `${name} is back online.`, level: 'ok' } : null;
+    if (kind === 'sync' && g) return this.inStep(g.id, id) ? { title: `${name} is back in step`, message: `${name} is showing the ${g.name} show again.`, level: 'ok' } : null;
+    return null;
+  }
 
   /** Whether a controller is online, in the group and showing its show right now. */
   private inStep(groupId: string, id: string): boolean {
     const g = this.store.data.groups.find((x) => x.id === groupId);
     const r = this.engine.runtime()[groupId];
     return !!g && g.controllerIds.includes(id) && r?.phase === 'show' && !!this.devices.get(id)?.online && r.inSync[id] === true;
+  }
+
+  /** Forget every watched problem (a new setup was imported); ongoing ones are noticed afresh. */
+  reset() {
+    this.watch.clear();
   }
 
   /** Alert about a problem found before alerts started (a setup restored from its backup copy). */
@@ -171,7 +208,7 @@ export class Alerts {
     await this.sender(this.cfg, { title: 'Test alert from WLED Conductor', message: 'Alerts are working.', level: 'info' });
   }
 
-  private send(m: AlertMessage) {
+  private send(m: AlertMessage, delivered?: () => void) {
     const cfg = this.cfg;
     if (!cfg.url) return;
     this.sender(cfg, m).then(
@@ -179,6 +216,7 @@ export class Alerts {
         this.log.info(`Alert sent: ${m.title}`);
         if (this.failing) this.log.info('Alerts are being delivered again');
         this.failing = false;
+        delivered?.();
       },
       (err: Error) => {
         // Warn once until it works again. Never at error level: that would trigger another alert.

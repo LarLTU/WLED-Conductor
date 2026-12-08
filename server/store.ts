@@ -25,6 +25,8 @@ export interface Data {
   runtime: Record<string, PersistedRuntime>;
   /** Recent shows, oldest first. */
   history: ShowRecord[];
+  /** Problems an alert was sent for and that haven't cleared yet, by watch key. */
+  alerted?: Record<string, { since: string; groupId: string }>;
 }
 
 const EMPTY: Data = {
@@ -34,6 +36,7 @@ const EMPTY: Data = {
   settings: { latitude: null, longitude: null, timezone: null, alerts: DEFAULT_ALERTS, mqtt: DEFAULT_MQTT },
   runtime: {},
   history: [],
+  alerted: {},
 };
 
 /** Drop damaged history records rather than let them break the show engine. */
@@ -50,6 +53,17 @@ function validRecord(r: unknown): r is ShowRecord {
     typeof x.controllers === 'object' &&
     Object.values(x.controllers).every((c) => !!c && typeof c.resyncs === 'number' && typeof c.offlineSec === 'number')
   );
+}
+
+function validAlerted(x: unknown): Data['alerted'] {
+  const out: NonNullable<Data['alerted']> = {};
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return out;
+  for (const [k, a] of Object.entries(x as Record<string, unknown>)) {
+    const e = a as { since?: unknown; groupId?: unknown };
+    if (k in Object.prototype || !e || typeof e.groupId !== 'string' || typeof e.since !== 'string' || !Number.isFinite(Date.parse(e.since))) continue;
+    out[k] = { since: e.since, groupId: e.groupId };
+  }
+  return out;
 }
 
 type ReadResult = { ok: true; data: Data } | { ok: false; missing: boolean; error: string };
@@ -69,6 +83,7 @@ async function readData(file: string): Promise<ReadResult> {
         settings: { ...EMPTY.settings, ...raw.settings, alerts: { ...DEFAULT_ALERTS, ...raw.settings?.alerts }, mqtt: { ...DEFAULT_MQTT, ...raw.settings?.mqtt } },
         history: Array.isArray(raw.history) ? raw.history.filter(validRecord) : [],
         runtime: raw.runtime ?? {},
+        alerted: validAlerted(raw.alerted),
       },
     };
   } catch (err) {
