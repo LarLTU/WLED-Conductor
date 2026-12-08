@@ -18,7 +18,7 @@ It runs on anything that runs Node.js 20+ or Docker: a Raspberry Pi, a mini PC, 
 - **Live status** for every controller over WLED's WebSocket: online/offline, current preset, effect, colors, brightness, firmware and LED count. It falls back to HTTP polling if the socket is unavailable.
 - **Shows**:
   - Ordered steps (preset + duration), built by hand or **imported from an existing WLED playlist preset**.
-  - **Seasons**: give a group its own steps for Halloween, Christmas or any other yearly date range. On other dates it plays the everyday steps. A show that runs past midnight keeps the steps it started with.
+  - **Seasons**: give a group its own steps for Halloween, Christmas or any other yearly date range. On other dates it plays the everyday steps. A season can also have its **own show times** (for example, later nights on Christmas Eve), with or without its own steps; a season with only times keeps the steps that would play anyway (another season's, or the everyday steps). A show that runs past midnight keeps the steps it started with.
   - Schedules: sunset → sunrise with minute offsets, sunset → a set stop time (a curfew such as 23:00), fixed daily times (runs past midnight), always on, or manual only.
   - Pick the **days of the week** and a yearly **date range** (e.g. Dec 1 – Jan 6), so the show stops by itself after the season.
   - A **time zone** setting for set times, in case the server's own zone is wrong.
@@ -30,10 +30,11 @@ It runs on anything that runs Node.js 20+ or Docker: a Raspberry Pi, a mini PC, 
 - **Master brightness** for the whole group, applied on top of every preset.
 - **Preset matrix** listing which preset numbers exist on which controller. Steps flag presets that are missing on a controller.
   - **Copy a preset** from one controller to another (its look only; the target's segment layout is kept). The target's presets are backed up first.
+  - **Compare a preset** across the group's controllers: effect, palette, colors, speed and segments side by side, with the differences marked.
   - **Preset numbering per controller**, for a controller whose presets are numbered differently: an offset (Garage uses the show's number + 10) and single overrides (the show's 4 is Garage's 17).
 - **Quick look**: push one effect, palette and colors to every segment of every controller in a group, for checking wiring.
 - **Backups**: the conductor keeps copies of each controller's `presets.json` and `cfg.json`. It takes one when you add a controller, before every restore, once a day, and about a minute after presets are saved on the controller (at most once an hour). Unchanged files aren't stored again, and up to 30 of each are kept. You can download any copy, restore presets from it or from a file, or restore a controller's settings (`cfg.json`), which restarts it.
-- **Alerts** to your phone through [ntfy](https://ntfy.sh), a Discord webhook, or any JSON webhook (Home Assistant and others): when a controller is offline or out of step for a few minutes during a show, when a schedule can't run, and when something goes wrong in the conductor. Optionally a short report when each show ends.
+- **Alerts** to your phone through [ntfy](https://ntfy.sh), a Discord webhook, or any JSON webhook (Home Assistant and others): when a controller is offline or out of step for a few minutes during a show, when a schedule can't run, and when something goes wrong in the conductor. Each problem is alerted once, also across a restart of the conductor, and again when it's fixed. Optionally a short report when each show ends.
 - **Home Assistant / MQTT**: each group appears in Home Assistant as a device with a Show switch, Pause / Resume / Next buttons and status sensors (MQTT discovery), so the show can follow presence, a wall switch or an automation. See [Home Assistant / MQTT](#home-assistant--mqtt).
 - **Setup file**: download your whole setup (controllers, groups, shows, schedules, settings) from Settings and import it on another machine. The setup it replaces is kept in `DATA_DIR`. The file includes the alert address and the MQTT password, so keep it private.
 - **Optional password** (`PASSWORD`), and a host allow-list that blocks DNS-rebinding attacks.
@@ -168,7 +169,10 @@ npm run dev       # terminal 2: API on :8080 (auto-restart) + UI on http://local
 npm test          # unit tests (schedule math, WLED helpers)
 npm run typecheck
 npm run build     # production build into dist/
+npm run test:e2e  # build, then browser tests of the UI
 ```
+
+The browser tests start their own fake controllers (on :9301 and :9302, not advertised) and the app (on :8790) with an empty setup in a temporary folder and discovery off, so they never touch real controllers. The first time, install the browser with `npx playwright install --only-shell chromium`.
 
 To simulate a power cut on a mock controller: `curl -X POST 'http://127.0.0.1:9002/mock/reboot?down=8'`.
 
@@ -184,6 +188,8 @@ server/            Fastify API, show engine, WLED connections, discovery, backup
 shared/            types and helpers used by both server and UI
 web/               Preact UI (Vite)
 tools/mock-wled.ts fake WLED controllers for development
+test/              unit and API tests (node:test)
+e2e/               browser tests (Playwright)
 deploy/            systemd unit
 ```
 
@@ -212,6 +218,7 @@ All endpoints are JSON. The UI receives a full snapshot over `GET /api/live` (We
 | POST | `/api/groups` | Create `{name}` |
 | PATCH/DELETE | `/api/groups/:id` | Update steps, seasons, schedule, members, presetMap, resumeAfterMin… / delete |
 | POST | `/api/groups/:id/import-playlist` | `{controllerId, presetId, seasonId?}` |
+| GET | `/api/groups/:id/compare/:presetId` | A show preset on each controller (after its numbering), side by side |
 | POST | `/api/groups/:id/actions` | `{action: start\|stop\|next\|prev\|jump\|hold\|resume\|preset\|power\|look, …}` |
 | PATCH | `/api/settings` | `{latitude, longitude, timezone, alerts: {url, format, afterMinutes, summary}, mqtt: {url, username, password, prefix, homeAssistant}}` |
 | POST | `/api/alerts/test` | Send a test alert with the saved alert settings |
