@@ -296,12 +296,27 @@ function BackupsDialog({ c, onClose }: { c: Controller; onClose: () => void }) {
     }, `Presets restored on ${c.name}`);
   };
 
+  const restoreCfg = (b: BackupEntry) => {
+    if (
+      !confirm(
+        `Replace ${c.name}'s own settings (Wi-Fi, LEDs, sync, everything in Config) with the backup from ${fmtWhen(b.at)}, then restart it?\n\n` +
+          'Use this after a factory reset or a bad settings change. If the backup has a different Wi-Fi or IP setup, the controller may come back on another address. The current settings are backed up first.',
+      )
+    )
+      return;
+    void run(async () => {
+      await post(`/api/controllers/${c.id}/restore-cfg`, { backupId: b.id });
+      await load();
+    }, `Settings restored on ${c.name}; it is restarting`);
+  };
+
   return (
     <Dialog title={`Backups · ${c.name}`} onClose={onClose} wide>
       <div class="stack">
         <p class="muted" style={{ margin: 0 }}>
-          The conductor keeps copies of this controller's <span class="mono">presets.json</span> and <span class="mono">cfg.json</span>. It takes one when you add
-          the controller and before every restore. Identical copies are skipped, and the newest 30 of each are kept.
+          The conductor keeps copies of this controller's <span class="mono">presets.json</span> (presets) and <span class="mono">cfg.json</span> (its own
+          settings). It takes one when you add the controller, before every restore, once a day, and shortly after presets are saved. Identical copies
+          are skipped, and the newest 30 of each are kept.
         </p>
         <div class="row">
           <button
@@ -340,7 +355,7 @@ function BackupsDialog({ c, onClose }: { c: Controller; onClose: () => void }) {
           <div class="list">
             {list.map((b) => (
               <div class="list-item" key={b.id}>
-                <span class={`badge ${b.kind === 'presets' ? 'accent' : ''}`}>{b.kind}</span>
+                <span class={`badge ${b.kind === 'presets' ? 'accent' : ''}`}>{b.kind === 'presets' ? 'presets' : 'settings'}</span>
                 <div class="grow">
                   <div>{fmtWhen(b.at)}</div>
                   <div class="faint small">{(b.size / 1024).toFixed(1)} KB</div>
@@ -348,8 +363,12 @@ function BackupsDialog({ c, onClose }: { c: Controller; onClose: () => void }) {
                 <a class="btn sm" href={`/api/controllers/${c.id}/backups/${b.id}`} download>
                   Download
                 </a>
-                {b.kind === 'presets' && (
+                {b.kind === 'presets' ? (
                   <button class="btn sm" disabled={busy} onClick={() => restore({ backupId: b.id }, `the backup from ${fmtWhen(b.at)}`)}>
+                    Restore
+                  </button>
+                ) : (
+                  <button class="btn sm" disabled={busy} onClick={() => restoreCfg(b)}>
                     Restore
                   </button>
                 )}

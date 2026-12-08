@@ -8,6 +8,7 @@ import fastifyWebsocket from '@fastify/websocket';
 import Fastify from 'fastify';
 import { Alerts } from './alerts.js';
 import { registerApi } from './api.js';
+import { Auth } from './auth.js';
 import { AutoBackup, Backups } from './backups.js';
 import { Conductor } from './conductor.js';
 import { Devices } from './devices.js';
@@ -24,6 +25,8 @@ const HOST = process.env.HOST ?? '0.0.0.0';
 const DATA_DIR = path.resolve(process.env.DATA_DIR ?? 'data');
 const DISCOVERY = !/^(0|false|no|off)$/i.test(process.env.DISCOVERY ?? 'true');
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').filter((s) => s.trim());
+const ALLOWED_HOSTS = (process.env.ALLOWED_HOSTS ?? '').split(',').filter((s) => s.trim());
+const PASSWORD = process.env.PASSWORD || null;
 
 function findUp(rel: string): string | null {
   for (const base of [here, path.resolve(here, '..'), path.resolve(here, '../..'), path.resolve(here, '../../..'), process.cwd()]) {
@@ -62,9 +65,12 @@ async function main() {
   const history = new ShowHistory(store, conductor, devices);
   const alerts = new Alerts(store, devices, conductor, log, history);
 
+  const auth = new Auth(PASSWORD, DATA_DIR);
+  await auth.init();
+
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'warn' } });
   await app.register(fastifyWebsocket);
-  await registerApi(app, { store, devices, conductor, discovery, backups, log, alerts, version, allowedOrigins: ALLOWED_ORIGINS });
+  await registerApi(app, { store, devices, conductor, discovery, backups, log, alerts, version, allowedOrigins: ALLOWED_ORIGINS, allowedHosts: ALLOWED_HOSTS, auth });
 
   const webDir = [path.resolve(here, '../../web'), path.resolve(process.cwd(), 'dist/web')].find((p) => existsSync(path.join(p, 'index.html')));
   if (webDir) {

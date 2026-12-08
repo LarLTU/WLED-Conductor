@@ -19,8 +19,45 @@ const fromHash = (): TabId => {
   return (TABS.find((t) => t.id === h)?.id ?? 'shows') as TabId;
 };
 
+function SignIn({ onDone }: { onDone: () => void }) {
+  const [pw, setPw] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <form
+      class="card"
+      style={{ maxWidth: 380, margin: '40px auto' }}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setError('');
+        try {
+          await post('/api/login', { password: pw });
+          onDone();
+        } catch (err) {
+          setError((err as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <h2 style={{ marginBottom: 12 }}>Sign in</h2>
+      <div class="stack">
+        <label class="field">
+          Password
+          <input type="password" autoFocus autoComplete="current-password" value={pw} onInput={(e) => setPw((e.target as HTMLInputElement).value)} />
+        </label>
+        {error && <div class="notice bad">{error}</div>}
+        <button class="btn primary" type="submit" disabled={busy || !pw}>
+          Sign in
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export function App() {
-  const { snap, status } = useLive();
+  const { snap, status, passwordRequired, reconnect } = useLive();
   const [tab, setTab] = useState<TabId>(fromHash());
 
   useEffect(() => {
@@ -57,11 +94,13 @@ export function App() {
         </nav>
         <div class="live" title={status === 'live' ? 'Connected to the conductor' : 'Reconnecting to the conductor…'}>
           <span class={`dot ${status === 'live' ? 'ok' : status === 'down' ? 'bad pulse' : 'warn pulse'}`} />
-          <span class="live-label">{status === 'live' ? 'Live' : status === 'down' ? 'Reconnecting…' : 'Connecting…'}</span>
+          <span class="live-label">{status === 'live' ? 'Live' : status === 'down' ? 'Reconnecting…' : status === 'sign-in' ? 'Signed out' : 'Connecting…'}</span>
         </div>
       </header>
 
-      {!snap ? (
+      {status === 'sign-in' ? (
+        <SignIn onDone={reconnect} />
+      ) : !snap ? (
         <div class="card empty">
           <div class="muted">{status === 'down' ? "Can't reach the conductor server. Retrying…" : 'Loading…'}</div>
         </div>
@@ -78,7 +117,7 @@ export function App() {
           {tab === 'shows' && <ShowsPage snap={snap} goto={goto} />}
           {tab === 'controllers' && <ControllersPage snap={snap} />}
           {tab === 'activity' && <ActivityPage snap={snap} />}
-          {tab === 'settings' && <SettingsPage snap={snap} />}
+          {tab === 'settings' && <SettingsPage snap={snap} passwordRequired={passwordRequired} />}
         </main>
       )}
       <footer class="foot">WLED Conductor{snap ? ` ${snap.server.version}` : ''}</footer>

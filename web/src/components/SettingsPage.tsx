@@ -139,7 +139,50 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
   );
 }
 
-export function SettingsPage({ snap }: { snap: Snapshot }) {
+function SetupFileCard() {
+  const { busy, run } = useAction();
+  return (
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Setup file</h2>
+          <div class="muted small">
+            Download everything you set up here (controllers, groups, shows, schedules and settings) as one file, to keep a copy or move to another
+            machine. Presets live on the controllers; back those up on the Controllers tab.
+          </div>
+        </div>
+      </div>
+      <div class="row">
+        <a class="btn" href="/api/export" download>
+          Download setup
+        </a>
+        <label class={`btn${busy ? ' disabled' : ''}`}>
+          Import setup…
+          <input
+            type="file"
+            accept=".json,application/json"
+            style={{ display: 'none' }}
+            disabled={busy}
+            onChange={async (e) => {
+              const input = e.target as HTMLInputElement;
+              const file = input.files?.[0];
+              input.value = '';
+              if (!file) return;
+              if (!confirm(`Replace this app's whole setup with “${file.name}”? A copy of the current setup is kept in the data folder first.`)) return;
+              const content = await file.text();
+              void run(async () => {
+                const r = await post<{ controllers: number; groups: number; kept: string }>('/api/import', { content });
+                toast(`Imported ${r.controllers} controllers and ${r.groups} groups. The old setup was kept as ${r.kept}.`);
+              });
+            }}
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passwordRequired: boolean }) {
   const [lat, setLat] = useState(snap.settings.latitude?.toString() ?? '');
   const [lon, setLon] = useState(snap.settings.longitude?.toString() ?? '');
   const [from, setFrom] = useState(snap.controllers[0]?.id ?? '');
@@ -228,6 +271,8 @@ export function SettingsPage({ snap }: { snap: Snapshot }) {
 
       <AlertsCard snap={snap} />
 
+      <SetupFileCard />
+
       <div class="card">
         <h2 style={{ marginBottom: 10 }}>Running the conductor</h2>
         <div class="stack small muted">
@@ -235,6 +280,20 @@ export function SettingsPage({ snap }: { snap: Snapshot }) {
             For the smoothest shows, set each controller's <b>boot preset</b> to your “Off” preset (Config → LED Preferences) and remove any WLED timers that
             start the playlist. The conductor turns the show on and off. A controller that reboots mid-show is put back on the right scene within a
             second or two of coming back online.
+          </div>
+          <div>
+            {passwordRequired ? (
+              <>
+                The conductor asks for a password (set with <span class="mono">PASSWORD</span>).{' '}
+                <button class="btn sm" onClick={() => void post('/api/logout').then(() => location.reload())}>
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <>
+                No password is set. Anyone on your network can use this page. To require one, set <span class="mono">PASSWORD</span> and restart.
+              </>
+            )}
           </div>
           <div>Version {snap.server.version}</div>
         </div>

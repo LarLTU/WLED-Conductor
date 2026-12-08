@@ -7,6 +7,7 @@ import { sanitizePatch } from '../shared/look.js';
 import { DEFAULT_SCHEDULE, type Catalog, type Controller, type Group, type LiveMessage, type Snapshot } from '../shared/types.js';
 import { localZone } from '../shared/tz.js';
 import type { Alerts } from './alerts.js';
+import { type Auth, hostAllowed, hostName, SESSION_COOKIE } from './auth.js';
 import type { Backups } from './backups.js';
 import type { Conductor } from './conductor.js';
 import type { Devices } from './devices.js';
@@ -16,7 +17,8 @@ import { appZone, computeWindow } from './schedule.js';
 import type { Store } from './store.js';
 import * as v from './validate.js';
 import { BadRequest } from './validate.js';
-import { getJson, normalizeHost, playlistToSteps, uploadFile, type RawPresets } from './wled/client.js';
+import { exportSetup, parseSetup } from './setup.js';
+import { getJson, normalizeHost, playlistToSteps, postState, uploadFile, type RawPresets } from './wled/client.js';
 
 export interface Ctx {
   store: Store;
@@ -29,7 +31,14 @@ export interface Ctx {
   version: string;
   /** Extra origins (e.g. "https://lights.example.com") allowed to use the API, for reverse proxies that rewrite Host. */
   allowedOrigins?: string[];
+  /** Domain names this server may be reached as, besides IPs and local names ("*" = any). */
+  allowedHosts?: string[];
+  /** Optional password. */
+  auth?: Auth;
 }
+
+/** API paths that work without signing in. */
+const PUBLIC_PATHS = new Set(['/api/health', '/api/session', '/api/login', '/api/logout']);
 
 class NotFound extends Error {
   statusCode = 404;
@@ -61,6 +70,35 @@ function sunInfo(store: Store): Snapshot['sun'] {
 
 export async function registerApi(app: FastifyInstance, ctx: Ctx) {
   const { store, devices, conductor, discovery, backups, log } = ctx;
+
+  // ---------------------------------------------------------------- host allow-list and password
+  const originHosts = (ctx.allowedOrigins ?? []).flatMap((o) => {
+    try {
+      return [new URL(o.trim()).hostname.toLowerCase()];
+    } catch {
+      return [];
+    }
+  });
+  const hostsOk = new Set([...(ctx.allowedHosts ?? []).map((h) => (h.trim() === '*' ? '*' : hostName(h))), ...originHosts]);
+  const warnedHosts = new Set<string>();
+  const auth = ctx.auth;
+  app.addHook('onRequest', async (req, reply) => {
+    if (!hostAllowed(req.headers.host, hostsOk)) {
+      const h = hostName(req.headers.host ?? '');
+      if (!warnedHosts.has(h) && warnedHosts.size < 20) {
+        warnedHosts.add(h);
+        log.warn(`Refused a request for ${h}. If that is the address you use for the conductor, add it to ALLOWED_HOSTS.`);
+      }
+      return reply
+        .code(403)
+        .type('text/plain')
+        .send(`This server isn't set up to be reached as ${h}. If that is your address for it, add ${h} to the ALLOWED_HOSTS setting and restart.`);
+    }
+    const p = req.url.split('?')[0];
+    if (auth?.enabled && p.startsWith('/api/') && !PUBLIC_PATHS.has(p) && !auth.check(req.headers)) {
+      return reply.code(401).send({ error: 'Sign in first', signIn: true });
+    }
+  });
 
   // ---------------------------------------------------------------- same-origin guard
   // The UI has no login, so at least make sure other web pages open in a browser
@@ -118,6 +156,25 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     const age = Date.now() - conductor.lastTickAt;
     if (age > 15_000) return reply.code(503).send({ ok: false, error: `show engine has not run for ${Math.round(age / 1000)} s`, version: ctx.version });
     return { ok: true, version: ctx.version };
+  });
+
+  app.get('/api/session', async (req) => ({ passwordRequired: !!auth?.enabled, signedIn: !auth?.enabled || auth.check(req.headers) }));
+
+  app.post<{ Body: { password?: unknown } }>('/api/login', async (req, reply) => {
+    if (!auth?.enabled) return { ok: true };
+    const token = auth.login(req.body?.password, req.ip);
+    if (!token) {
+      log.warn(`Wrong password from ${req.ip}`);
+      return reply.code(401).send({ error: 'Wrong password' });
+    }
+    const https = req.protocol === 'https' || String(req.headers['x-forwarded-proto'] ?? '').startsWith('https');
+    reply.header('Set-Cookie', `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000${https ? '; Secure' : ''}`);
+    return { ok: true };
+  });
+
+  app.post('/api/logout', async (_req, reply) => {
+    reply.header('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+    return { ok: true };
   });
 
   app.post('/api/notice/dismiss', async () => {
@@ -306,6 +363,62 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       return conn(c.id).refreshPresets().catch(() => []);
     },
   );
+
+  /** Restore cfg.json (the controller's own settings) from one of its backups, then restart it. */
+  app.post<{ Params: { id: string }; Body: { backupId?: unknown } }>('/api/controllers/:id/restore-cfg', async (req) => {
+    const c = findController(req.params.id);
+    const id = req.body?.backupId;
+    if (typeof id !== 'string' || !id.endsWith('-cfg')) throw new BadRequest('Choose a settings (cfg) backup of this controller');
+    const text = await backups.read(c.id, id).catch(() => {
+      throw new NotFound('Backup not found');
+    });
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new BadRequest('That backup is not valid JSON');
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !('nw' in parsed || 'id' in parsed)) {
+      throw new BadRequest("That backup doesn't look like WLED settings");
+    }
+    await backups.take(c.id, c.host).catch((e: Error) => {
+      throw new BadRequest(`Couldn't back up the current settings first, so nothing was changed: ${e.message}`);
+    });
+    await uploadFile(c.host, '/cfg.json', JSON.stringify(parsed)).catch((e: Error) => {
+      throw new BadRequest(`Upload failed: ${e.message}`);
+    });
+    // WLED reads cfg.json at boot.
+    await postState(c.host, { rb: true }).catch(() => {});
+    log.info(`Restored settings on ${c.name}; it is restarting`);
+    return { ok: true };
+  });
+
+  // ---------------------------------------------------------------- whole setup
+  app.get('/api/export', async (_req, reply: FastifyReply) => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    reply.header('Content-Disposition', `attachment; filename="wled-conductor-setup-${stamp}.json"`);
+    reply.header('Cache-Control', 'no-store');
+    return exportSetup(store, ctx.version);
+  });
+
+  app.post<{ Body: { content?: unknown } }>('/api/import', { bodyLimit: 2 * 1024 * 1024 }, async (req) => {
+    if (typeof req.body?.content !== 'string') throw new BadRequest('Choose a setup file');
+    const setup = parseSetup(req.body.content);
+    // Keep what's here now, in case the import was a mistake.
+    const kept = await store.saveCopy('before-import').catch((e: Error) => {
+      throw new BadRequest(`Couldn't save a copy of the current setup first, so nothing was changed: ${e.message}`);
+    });
+    store.update((d) => {
+      d.controllers = setup.controllers;
+      d.groups = setup.groups;
+      d.settings = setup.settings;
+      d.runtime = {};
+    });
+    devices.sync();
+    for (const g of store.data.groups) conductor.reapply(g.id);
+    log.info(`Imported a setup: ${setup.controllers.length} controllers, ${setup.groups.length} groups. The previous setup was kept as ${kept}.`);
+    return { controllers: setup.controllers.length, groups: setup.groups.length, kept };
+  });
 
   // ---------------------------------------------------------------- groups
   app.post<{ Body: { name?: unknown } }>('/api/groups', async (req) => {

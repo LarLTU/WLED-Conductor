@@ -4,7 +4,7 @@
 // ever unreadable (e.g. damaged by a power cut or a failing disk).
 
 import { EventEmitter } from 'node:events';
-import { copyFile, mkdir, open, readFile, rename } from 'node:fs/promises';
+import { copyFile, mkdir, open, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_ALERTS, DEFAULT_SCHEDULE, type Controller, type Group, type Settings, type ShowRecord } from '../shared/types.js';
 
@@ -126,6 +126,13 @@ export class Store extends EventEmitter {
     this.emit('change');
     this.scheduleSave();
     return result;
+  }
+
+  /** Write the current setup to a side file in DATA_DIR (e.g. before an import); returns its name. */
+  async saveCopy(label: string): Promise<string> {
+    const name = `conductor.${label}-${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')}.json`;
+    await writeFile(path.join(this.dataDir, name), JSON.stringify(this.data, null, 2));
+    return name;
   }
 
   runtimeFor(groupId: string): PersistedRuntime {
