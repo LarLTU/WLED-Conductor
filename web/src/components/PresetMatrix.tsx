@@ -1,14 +1,16 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { Icon } from '../icons';
+import type { CompareResult } from '../../../shared/compare';
 import { mapPreset, validPreset } from '../../../shared/presets';
 import type { Group, PresetMapping, Snapshot } from '../../../shared/types';
-import { patch, post } from '../api';
+import { get, patch, post } from '../api';
 import { controllerName, type PresetRow } from '../model';
-import { Collapse, IntInput, useAction } from '../ui';
+import { Collapse, Dialog, IntInput, Switch, useAction } from '../ui';
 
 /** Which preset numbers exist on which controller: spot gaps before showtime. */
 export function PresetMatrix({ group, snap, presets }: { group: Group; snap: Snapshot; presets: Map<number, PresetRow> }) {
   const { busy, run } = useAction();
+  const [comparing, setComparing] = useState<PresetRow | null>(null);
   const used = new Set([...group.steps, ...group.seasons.flatMap((x) => x.steps)].map((s) => s.presetId));
   if (group.offAction.type === 'preset') used.add(group.offAction.presetId);
   const problems = [...presets.values()].filter((p) => used.has(p.id) && p.missingOn.length > 0).length + [...used].filter((id) => !presets.has(id)).length;
@@ -39,7 +41,14 @@ export function PresetMatrix({ group, snap, presets }: { group: Group; snap: Sna
               <tbody>
                 {[...presets.values()].map((p) => (
                   <tr key={p.id} class={used.has(p.id) ? 'used' : ''}>
-                    <td class="mono">{p.id}</td>
+                    <td class="mono">
+                      {p.id}
+                      {group.controllerIds.length > 1 && Object.keys(p.byController).length > 0 && (
+                        <button class="btn ghost sm" style={{ marginLeft: 6 }} title={`Compare preset ${p.id} on each controller`} onClick={() => setComparing(p)}>
+                          Compare
+                        </button>
+                      )}
+                    </td>
                     {group.controllerIds.map((cid) => {
                       const name = p.byController[cid];
                       return (
@@ -82,7 +91,115 @@ export function PresetMatrix({ group, snap, presets }: { group: Group; snap: Sna
           </div>
         </>
       )}
+      {comparing && <CompareDialog group={group} row={comparing} onClose={() => setComparing(null)} />}
     </Collapse>
+  );
+}
+
+/** One preset on every controller, side by side, with the differences marked. */
+function CompareDialog({ group, row, onClose }: { group: Group; row: PresetRow; onClose: () => void }) {
+  const [data, setData] = useState<CompareResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [onlyDiff, setOnlyDiff] = useState(true);
+  useEffect(() => {
+    let live = true;
+    get<CompareResult>(`/api/groups/${group.id}/compare/${row.id}`).then(
+      (r) => live && setData(r),
+      (e: Error) => live && setError(e.message),
+    );
+    return () => {
+      live = false;
+    };
+  }, [group.id, row.id]);
+
+  const diffs = data?.rows.filter((r) => r.differs).length ?? 0;
+  const absent = data?.columns.filter((c) => c.status !== 'ok') ?? [];
+  const missing = absent.filter((c) => c.status === 'missing').map((c) => c.name);
+  const unread = absent.filter((c) => c.status === 'unknown').map((c) => c.name);
+  const summary = diffs
+    ? { cls: 'warn', text: `${diffs} difference${diffs === 1 ? '' : 's'}` }
+    : absent.length
+      ? { cls: 'warn', text: [missing.length ? `Not on ${missing.join(', ')}` : '', unread.length ? `Couldn't check ${unread.join(', ')}` : ''].filter(Boolean).join(' · ') }
+      : { cls: 'ok', text: 'The same everywhere' };
+  const rows = data ? data.rows.filter((r) => !onlyDiff || r.differs) : [];
+  let section = '';
+  return (
+    <Dialog title={`Preset ${row.id} on each controller`} onClose={onClose} wide>
+      <div class="stack">
+        {error && <div class="notice bad">{error}</div>}
+        {!data && !error && <div class="muted">Reading the presets…</div>}
+        {data && (
+          <>
+            <div class="row between" style={{ flexWrap: 'wrap' }}>
+              <span class={`badge ${summary.cls}`}>{summary.text}</span>
+              <Switch checked={onlyDiff} onChange={setOnlyDiff} label="Only differences" />
+            </div>
+            <div class="table-wrap">
+              <table class="matrix compare">
+                <thead>
+                  <tr>
+                    <th>Setting</th>
+                    {data.columns.map((c, i) => (
+                      <th key={i}>
+                        {c.name} <span class="faint">#{c.presetId}</span>
+                        {c.status !== 'ok' && <div class="bad-text small">{c.status === 'missing' ? 'Missing' : c.note}</div>}
+                        {c.status === 'ok' && c.note && <div class="faint small" style={{ textTransform: 'none', letterSpacing: 0 }}>{c.note}</div>}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.length === 0 && (
+                    <tr>
+                      <td colSpan={data.columns.length + 1} class="muted">
+                        {onlyDiff ? (absent.length ? 'No differences between the controllers that could be compared.' : 'No differences.') : 'Nothing to compare.'}
+                      </td>
+                    </tr>
+                  )}
+                  {rows.map((r) => {
+                    const head = r.section !== section;
+                    section = r.section;
+                    return [
+                      head && (
+                        <tr key={`${r.section}-head`} class="section">
+                          <td colSpan={data.columns.length + 1}>{r.section}</td>
+                        </tr>
+                      ),
+                      <tr key={`${r.section}-${r.label}`} class={r.differs ? 'differs' : ''}>
+                        <td class="muted">{r.label}</td>
+                        {r.values.map((v, i) => (
+                          <td key={i}>{r.label === 'Colors' ? <Colors value={v} /> : v}</td>
+                        ))}
+                      </tr>,
+                    ];
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div class="muted small">
+              Read from each controller's saved presets. LED ranges usually differ between controllers; that's expected. To make one match another,
+              use Copy on a controller that is missing the preset, or change it in WLED.
+            </div>
+          </>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+/** "#ff0000 #ffffff w20 #000000" as swatches with the hex values. */
+function Colors({ value }: { value: string }) {
+  const parts = value.match(/#[0-9a-f]{6,8}( w\d+)?/gi);
+  if (!parts) return <>{value}</>;
+  return (
+    <span class="swatches" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
+      {parts.map((c, i) => (
+        <span key={i} class="row tight" style={{ gap: 4 }}>
+          <span class="swatch" style={{ background: c.slice(0, 7) }} />
+          <span class="mono small">{c}</span>
+        </span>
+      ))}
+    </span>
   );
 }
 

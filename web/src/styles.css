@@ -797,6 +797,29 @@ input[type='color'] {
   color: var(--bad);
   font-weight: 600;
 }
+.matrix.compare td {
+  white-space: normal;
+  vertical-align: top;
+}
+.matrix.compare tr.section td {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+  background: var(--panel-2);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.matrix.compare tr.differs td {
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+.matrix.compare tr.differs td:first-child {
+  box-shadow: inset 3px 0 0 var(--warn);
+}
+.bad-text {
+  color: var(--bad);
+  text-transform: none;
+  letter-spacing: 0;
+}
 
 /* ---------------------------------------------------------------- controllers */
 

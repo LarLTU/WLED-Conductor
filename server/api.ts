@@ -3,7 +3,9 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
+import { comparePreset, type CompareResult, type CompareSource } from '../shared/compare.js';
 import { sanitizePatch } from '../shared/look.js';
+import { mapPreset, validPreset } from '../shared/presets.js';
 import { DEFAULT_SCHEDULE, type Catalog, type Controller, type Group, type LiveMessage, type Snapshot } from '../shared/types.js';
 import { localZone } from '../shared/tz.js';
 import type { Alerts } from './alerts.js';
@@ -494,7 +496,9 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       d.groups = setup.groups;
       d.settings = setup.settings;
       d.runtime = {};
+      d.alerted = {};
     });
+    ctx.alerts.reset();
     devices.sync();
     for (const g of store.data.groups) conductor.reapply(g.id);
     log.info(`Imported a setup: ${setup.controllers.length} controllers, ${setup.groups.length} groups. The previous setup was kept as ${kept}.`);
@@ -547,8 +551,8 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       }
     });
     if (enabledChanged) log.info(`${g.name}: conductor ${g.enabled ? 'enabled' : 'paused (hands off)'}`);
-    // Before anything ticks, so the schedule edit itself can't release a hold.
-    if (patch.schedule) conductor.scheduleEdited([g.id], { tick: false });
+    // Before anything ticks, so the schedule edit itself can't release a hold (seasons can have show times too).
+    if (patch.schedule || patch.seasons) conductor.scheduleEdited([g.id], { tick: false });
     if (briChanged) conductor.brightnessChanged(g.id);
     if (patch.controllerIds || patch.presetMap) conductor.reapply(g.id);
     else if (stepsChanged) conductor.stepsEdited(g.id, playing);
@@ -592,6 +596,29 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       return g;
     },
   );
+
+  /** One show preset on every controller of the group, side by side (after each one's numbering). */
+  app.get<{ Params: { id: string; presetId: string } }>('/api/groups/:id/compare/:presetId', async (req): Promise<CompareResult> => {
+    const g = findGroup(req.params.id);
+    const pid = v.presetId(Number(req.params.presetId));
+    const sources = await Promise.all(
+      g.controllerIds.map(async (cid): Promise<CompareSource> => {
+        const c = conn(cid);
+        const name = devices.nameOf(cid);
+        const presetId = mapPreset(g.presetMap, cid, pid);
+        const base = { name, presetId, preset: null, effects: [] as string[], palettes: [] as string[] };
+        if (!validPreset(presetId)) return { ...base, error: 'Its numbering points outside 1-250' };
+        // An offline controller isn't asked (that would wait for a timeout); its last copy is used if there is one.
+        // Names for effect and palette numbers are read alongside; without them the numbers are shown.
+        if (c.online) await Promise.all([c.rawPresets ? null : c.refreshPresets(), c.ensureCatalog()].map((p) => p?.catch(() => {})));
+        if (!c.rawPresets) return { ...base, error: c.online ? "Couldn't read its presets" : 'Offline' };
+        const raw = Object.hasOwn(c.rawPresets, String(presetId)) ? c.rawPresets[String(presetId)] : undefined;
+        const preset = raw && typeof raw === 'object' && !Array.isArray(raw) && Object.keys(raw).length > 0 ? (raw as Record<string, unknown>) : null;
+        return { ...base, preset, effects: c.effects, palettes: c.palettes, ...(c.online ? {} : { note: 'Offline: its last known presets' }) };
+      }),
+    );
+    return comparePreset(sources);
+  });
 
   /** Effect & palette lists from the first online member (for the quick-look controls). */
   app.get<{ Params: { id: string } }>('/api/groups/:id/catalog', async (req): Promise<Catalog> => {

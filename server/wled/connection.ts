@@ -71,7 +71,7 @@ export class DeviceConnection extends EventEmitter {
   /** When the socket last dropped; the offline grace counts from here too. */
   private wsDownAt = 0;
   private presetsModified: number | null = null;
-  private fetchingPresets = false;
+  private fetchingPresets: Promise<PresetSummary[]> | null = null;
   private stopped = false;
 
   constructor(
@@ -132,18 +132,21 @@ export class DeviceConnection extends EventEmitter {
     setTimeout(() => void this.poll(), timing.readback);
   }
 
-  async refreshPresets(): Promise<PresetSummary[]> {
-    if (this.fetchingPresets) return this.presets;
-    this.fetchingPresets = true;
-    try {
-      const raw = await getJson<RawPresets>(this.host, '/presets.json', 5000);
-      this.rawPresets = raw;
-      this.presets = summarizePresets(raw);
-      this.emit('change');
-    } finally {
-      this.fetchingPresets = false;
-    }
-    return this.presets;
+  /** Re-read presets.json. A read already under way is shared, not started twice. */
+  refreshPresets(): Promise<PresetSummary[]> {
+    this.fetchingPresets ??= (async () => {
+      try {
+        const raw = await getJson<RawPresets>(this.host, '/presets.json', 5000);
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('presets.json is not a JSON object');
+        this.rawPresets = raw;
+        this.presets = summarizePresets(raw);
+        this.emit('change');
+        return this.presets;
+      } finally {
+        this.fetchingPresets = null;
+      }
+    })();
+    return this.fetchingPresets;
   }
 
   async getFxData(): Promise<string[]> {

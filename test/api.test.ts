@@ -279,6 +279,41 @@ test('copy a preset: look only, backed up first, playlists refused', async () =>
   }
 });
 
+test('compare a show preset across controllers, after each one\'s numbering', async () => {
+  const tree = await fakeWled({ 'presets.json': { '0': {}, '4': { n: 'Candy cane', seg: [{ fx: 12, pal: 3 }] } } });
+  const garage = await fakeWled({ 'presets.json': { '0': {}, '14': { n: 'Candy cane', seg: [{ fx: 13, pal: 3 }] }, '4': {} } });
+  try {
+    const { app, store, devices } = await server();
+    store.update((d) => {
+      d.controllers.push({ id: 'tree', name: 'Tree', host: tree.host, addedAt: '' });
+      d.controllers.push({ id: 'garage', name: 'Garage', host: garage.host, addedAt: '' });
+    });
+    devices.sync();
+    const g = (await app.inject({ method: 'POST', url: '/api/groups', headers: HOST, payload: { name: 'Yard' } })).json();
+    await app.inject({ method: 'PATCH', url: `/api/groups/${g.id}`, headers: HOST, payload: { controllerIds: ['tree', 'garage'], presetMap: { garage: { offset: 10 } } } });
+    // These fakes don't answer the status call, so they count as offline: not asked, and no copy yet.
+    const offline = (await app.inject({ url: `/api/groups/${g.id}/compare/4`, headers: HOST })).json();
+    assert.deepEqual(offline.columns.map((c: { status: string; note?: string }) => [c.status, c.note]), [['unknown', 'Offline'], ['unknown', 'Offline']]);
+    // With a copy of their presets from earlier, that copy is compared.
+    await devices.get('tree')!.refreshPresets();
+    await devices.get('garage')!.refreshPresets();
+    const r = await app.inject({ url: `/api/groups/${g.id}/compare/4`, headers: HOST });
+    assert.equal(r.statusCode, 200, r.body);
+    const body = r.json();
+    assert.deepEqual(body.columns.map((c: { name: string; presetId: number; status: string }) => [c.name, c.presetId, c.status]), [['Tree', 4, 'ok'], ['Garage', 14, 'ok']]);
+    const fx = body.rows.find((x: { label: string }) => x.label === 'Effect');
+    assert.deepEqual([fx.values, fx.differs], [['#12', '#13'], true]);
+    // Without the numbering, Garage's preset 4 is an empty slot: missing.
+    await app.inject({ method: 'PATCH', url: `/api/groups/${g.id}`, headers: HOST, payload: { presetMap: {} } });
+    const plain = (await app.inject({ url: `/api/groups/${g.id}/compare/4`, headers: HOST })).json();
+    assert.equal(plain.columns[1].status, 'missing');
+    assert.equal((await app.inject({ url: `/api/groups/${g.id}/compare/999`, headers: HOST })).statusCode, 400);
+  } finally {
+    await tree.close();
+    await garage.close();
+  }
+});
+
 test('restore settings uploads cfg.json and restarts the controller', async () => {
   const garage = await fakeWled({ 'presets.json': { '0': {} }, 'cfg.json': { id: { name: 'Garage' }, nw: { ins: [{ ssid: 'home' }] } } });
   try {
