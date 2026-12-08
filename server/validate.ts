@@ -148,7 +148,7 @@ export function presetMap(v: unknown): Record<string, PresetMapping> {
   if (!isObj(v)) throw new BadRequest('presetMap must be an object');
   const out: Record<string, PresetMapping> = {};
   for (const [id, m] of Object.entries(v)) {
-    if (!/^[a-z0-9-]{1,64}$/i.test(id) || !isObj(m)) throw new BadRequest('presetMap entries must be controller id → { offset, overrides }');
+    if (!/^[a-z0-9-]{1,64}$/i.test(id) || id in Object.prototype || !isObj(m)) throw new BadRequest('presetMap entries must be controller id → { offset, overrides }');
     const offset = m.offset === undefined ? 0 : int(m.offset, 'Preset number offset', -249, 249);
     const overrides: Record<string, number> = {};
     if (m.overrides !== undefined) {

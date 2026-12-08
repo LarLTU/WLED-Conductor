@@ -511,3 +511,60 @@ test('the resume timer does not restart a stopped show, and is off by default', 
   await advance(20 * 60_000);
   assert.equal(rt().phase, 'hold');
 });
+
+// ------------------------------------------------------------- review fixes
+
+test('Pause after Stop keeps it stopped; a manual change after Stop ends "lights off" and starts the timer', async () => {
+  const a = devices.add('a');
+  addGroup({ resumeAfterMin: 15, schedule: { ...DEFAULT_SCHEDULE, mode: 'always' } });
+  conductor.start();
+  await advance(500);
+  conductor.stopNow('g1');
+  conductor.hold('g1', 'Paused from MQTT');
+  assert.equal(rt().hold?.reason, 'Stopped by user');
+  assert.equal(rt().hold?.resumesAt, null);
+  await advance(20 * 60_000);
+  assert.equal(rt().phase, 'hold', 'not restarted by a timer');
+
+  conductor.manual('g1', { type: 'preset', presetId: 2 });
+  await advance(200);
+  assert.equal(rt().hold?.reason, 'Manual control');
+  assert.ok(rt().hold?.resumesAt);
+  // A controller that reconnects is not switched off on top of the manual change.
+  devices.setOnline('a', false);
+  devices.setOnline('a', true);
+  const sent = a.sent.length;
+  await advance(2000);
+  assert.ok(!a.sent.slice(sent).some((b) => b.on === false || b.ps === 8), 'no off command');
+});
+
+test('a show started by hand with no end follows today\'s season', async () => {
+  mock.timers.reset();
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: new Date(2026, 11, 5, 23, 59, 0).getTime() });
+  devices.add('a');
+  addGroup({ seasons: [xmas({ dateFrom: '12-06', dateTo: '12-31' })], schedule: { ...DEFAULT_SCHEDULE, mode: 'manual' } });
+  conductor.start();
+  conductor.startNow('g1');
+  await advance(500);
+  assert.equal(rt().seasonId, null);
+  await advance(120_000); // past midnight: December 6th
+  assert.equal(rt().seasonId, 'xmas');
+});
+
+test('a numbering offset that leaves 1-250 is not sent; the off preset falls back to "off"', async () => {
+  const a = devices.add('a');
+  addGroup({ presetMap: { a: { offset: 248, overrides: {} } } }); // preset 1 → 249 (missing), 3 → 251 (out of range)
+  conductor.start();
+  await advance(500);
+  conductor.skip('g1', { index: 2 });
+  await advance(15_000);
+  assert.ok(!a.sent.some((b) => b.ps === 251), 'never sent 251');
+  assert.match(rt().notes.a ?? '', /out of range/);
+  conductor.stopNow('g1'); // hold with lights off, using the off preset 8 → 256
+  await advance(500);
+  devices.setOnline('a', false);
+  devices.setOnline('a', true);
+  await advance(1000);
+  assert.ok(!a.sent.some((b) => b.ps === 256));
+  assert.ok(a.sent.some((b) => b.on === false));
+});

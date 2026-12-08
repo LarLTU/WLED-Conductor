@@ -184,3 +184,57 @@ test('a broker that refuses the login shows an error', async () => {
   assert.equal(bridge.connected, false);
   assert.ok(log.entries.filter((e) => e.msg.startsWith('MQTT:')).length <= 1, 'warned once');
 });
+
+test('two quick setting changes leave one connection, and a command runs once', async () => {
+  startBridge();
+  await wait(() => bridge.connected, 'connect');
+  store.update((d) => (d.settings.mqtt = { ...d.settings.mqtt, prefix: 'p1' }));
+  store.update((d) => (d.settings.mqtt = { ...d.settings.mqtt, prefix: 'p2' }));
+  await wait(() => bridge.connected, 'reconnect');
+  await new Promise((r) => setTimeout(r, 300));
+  const bridgeClients = Object.keys((broker as unknown as { clients: Record<string, unknown> }).clients).filter((id) => id.startsWith('wled-conductor-'));
+  assert.equal(bridgeClients.length, 1);
+  await watcher.publishAsync('p2/g1/set', 'next');
+  await wait(() => shows.calls.length >= 1, 'command');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(shows.calls, ['skip g1 1']);
+});
+
+test('turning discovery off removes the Home Assistant devices but keeps the state topic', async () => {
+  startBridge();
+  await wait(() => got.has('wled-conductor/g1/state') && got.has('homeassistant/switch/wledc_g1/show/config'), 'discovery');
+  store.update((d) => (d.settings.mqtt = { ...d.settings.mqtt, homeAssistant: false }));
+  await wait(() => got.get('homeassistant/switch/wledc_g1/show/config') === '', 'removal');
+  await new Promise((r) => setTimeout(r, 150));
+  assert.notEqual(got.get('wled-conductor/g1/state'), '');
+  // A group deleted while discovery is off still loses its state.
+  store.update((d) => (d.groups = []));
+  await wait(() => got.get('wled-conductor/g1/state') === '', 'state cleared');
+});
+
+test('a broker that stops answering does not hold up switching MQTT off', async () => {
+  class StuckClient extends EventEmitter {
+    forced = false;
+    publish(_t: string, _p: string, _o: unknown, _cb?: () => void) {} // never acknowledged
+    subscribe() {}
+    end(force: boolean, _o: unknown, cb: () => void) {
+      if (force) {
+        this.forced = true;
+        cb();
+      }
+    }
+  }
+  const stuck = new StuckClient();
+  store.data.groups.push(group());
+  shows.rt.g1 = runtime();
+  store.data.settings.mqtt = { ...DEFAULT_MQTT, url: 'mqtt://127.0.0.1:1' };
+  bridge = new MqttBridge(store, shows, devices, log, () => stuck as unknown as mqtt.MqttClient);
+  bridge.start();
+  await new Promise((r) => setImmediate(r)); // connect() attaches its handlers asynchronously
+  stuck.emit('connect');
+  assert.equal(bridge.connected, true);
+  const t = Date.now();
+  await bridge.stop();
+  assert.ok(Date.now() - t < 3500, 'gave up waiting');
+  assert.ok(stuck.forced, 'dropped the connection');
+});

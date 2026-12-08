@@ -64,3 +64,18 @@ test('seasons survive an export and import', () => {
   const none = parseSetup(JSON.stringify({ ...file, groups: [{ id: 'g1', name: 'Front' }] }));
   assert.deepEqual(none.groups[0].seasons, []);
 });
+
+test('import: a controller in two groups stays in the first; ids like "constructor" are refused', () => {
+  const file = {
+    controllers: [{ id: 'c1', name: 'Tree', host: '10.0.0.2' }],
+    groups: [
+      { id: 'g1', name: 'A', controllerIds: ['c1'] },
+      { id: 'g2', name: 'B', controllerIds: ['c1'] },
+    ],
+  };
+  const out = parseSetup(JSON.stringify(file));
+  assert.deepEqual(out.groups[0].controllerIds, ['c1']);
+  assert.deepEqual(out.groups[1].controllerIds, []);
+  assert.throws(() => parseSetup(JSON.stringify({ ...file, groups: [{ id: 'constructor', name: 'X' }] })), /no valid id/);
+  assert.throws(() => parseSetup(JSON.stringify({ ...file, controllers: [{ id: 'toString', name: 'X', host: '10.0.0.3' }] })), /no valid id/);
+});

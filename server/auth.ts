@@ -48,21 +48,25 @@ export class Auth {
     this.token = createHmac('sha256', Buffer.from(key, 'hex')).update(`session:${this.password}`).digest('hex');
   }
 
-  /** Whether a request carries a valid session cookie or the password. */
-  check(headers: Record<string, string | string[] | undefined>): boolean {
+  /**
+   * Whether a request carries a valid session cookie or the password. A
+   * password sent in the Authorization header counts toward the same limit on
+   * wrong guesses as the sign-in form; throws TooManyAttempts when it is used up.
+   */
+  check(headers: Record<string, string | string[] | undefined>, ip: string): boolean {
     if (!this.password || !this.token) return true;
     const cookie = readCookie(headers.cookie, SESSION_COOKIE);
     if (cookie && same(cookie, this.token)) return true;
     const auth = typeof headers.authorization === 'string' ? headers.authorization : '';
     const bearer = /^Bearer\s+(.+)$/i.exec(auth)?.[1];
-    if (bearer && same(bearer, this.password)) return true;
     const basic = /^Basic\s+(.+)$/i.exec(auth)?.[1];
+    let sent: string | undefined = bearer;
     if (basic) {
       const decoded = Buffer.from(basic, 'base64').toString('utf8');
-      const pw = decoded.slice(decoded.indexOf(':') + 1);
-      if (same(pw, this.password)) return true;
+      sent = decoded.slice(decoded.indexOf(':') + 1);
     }
-    return false;
+    if (sent === undefined) return false;
+    return this.guess(sent, ip);
   }
 
   /**
@@ -71,17 +75,22 @@ export class Auth {
    */
   login(password: unknown, ip: string): string | null {
     if (!this.password || !this.token) return null;
+    return this.guess(password, ip) ? this.token : null;
+  }
+
+  /** Compare a password, counting wrong ones per address. */
+  private guess(password: unknown, ip: string): boolean {
     const now = Date.now();
     const f = this.failures.get(ip);
     if (f && now - f.first < FAILURE_WINDOW_MS && f.count >= MAX_FAILURES) throw new TooManyAttempts();
-    if (typeof password === 'string' && same(password, this.password)) {
+    if (typeof password === 'string' && same(password, this.password!)) {
       this.failures.delete(ip);
-      return this.token;
+      return true;
     }
     if (!f || now - f.first >= FAILURE_WINDOW_MS) this.failures.set(ip, { count: 1, first: now });
     else f.count++;
     if (this.failures.size > 1000) this.failures.clear();
-    return null;
+    return false;
   }
 }
 
@@ -96,7 +105,13 @@ export function readCookie(header: string | string[] | undefined, name: string):
   const all = Array.isArray(header) ? header.join('; ') : (header ?? '');
   for (const part of all.split(';')) {
     const i = part.indexOf('=');
-    if (i > 0 && part.slice(0, i).trim() === name) return decodeURIComponent(part.slice(i + 1).trim());
+    if (i > 0 && part.slice(0, i).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(i + 1).trim());
+      } catch {
+        return null; // malformed %-escape: no valid session
+      }
+    }
   }
   return null;
 }
@@ -104,7 +119,10 @@ export function readCookie(header: string | string[] | undefined, name: string):
 /** The host name from a Host header ("Example.com:8080" → "example.com", "[::1]:80" → "::1"). */
 export function hostName(host: string): string {
   const h = host.trim().toLowerCase();
-  if (h.startsWith('[')) return h.slice(1, h.indexOf(']'));
+  if (h.startsWith('[')) {
+    const end = h.indexOf(']');
+    return end > 1 ? h.slice(1, end) : '';
+  }
   return h.replace(/:\d+$/, '').replace(/\.$/, '');
 }
 
@@ -117,7 +135,8 @@ export function hostAllowed(host: string | undefined, allowed: Set<string>): boo
   if (allowed.has('*')) return true;
   if (!host) return true; // HTTP/1.0 without Host: not from a browser
   const h = hostName(host);
-  if (!h || isIP(h) || h === 'localhost' || !h.includes('.')) return true;
+  if (!h) return false; // malformed, e.g. "[]"
+  if (isIP(h) || h === 'localhost' || !h.includes('.')) return true;
   if (LOCAL_SUFFIXES.some((s) => h.endsWith(s))) return true;
   return allowed.has(h);
 }

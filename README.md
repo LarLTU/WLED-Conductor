@@ -35,7 +35,7 @@ It runs on anything that runs Node.js 20+ or Docker: a Raspberry Pi, a mini PC, 
 - **Backups**: the conductor keeps copies of each controller's `presets.json` and `cfg.json`. It takes one when you add a controller, before every restore, once a day, and about a minute after presets are saved on the controller (at most once an hour). Unchanged files aren't stored again, and up to 30 of each are kept. You can download any copy, restore presets from it or from a file, or restore a controller's settings (`cfg.json`), which restarts it.
 - **Alerts** to your phone through [ntfy](https://ntfy.sh), a Discord webhook, or any JSON webhook (Home Assistant and others): when a controller is offline or out of step for a few minutes during a show, when a schedule can't run, and when something goes wrong in the conductor. Optionally a short report when each show ends.
 - **Home Assistant / MQTT**: each group appears in Home Assistant as a device with a Show switch, Pause / Resume / Next buttons and status sensors (MQTT discovery), so the show can follow presence, a wall switch or an automation. See [Home Assistant / MQTT](#home-assistant--mqtt).
-- **Setup file**: download your whole setup (controllers, groups, shows, schedules, settings) from Settings and import it on another machine. The setup it replaces is kept in `DATA_DIR`.
+- **Setup file**: download your whole setup (controllers, groups, shows, schedules, settings) from Settings and import it on another machine. The setup it replaces is kept in `DATA_DIR`. The file includes the alert address and the MQTT password, so keep it private.
 - **Optional password** (`PASSWORD`), and a host allow-list that blocks DNS-rebinding attacks.
 - **Recent shows** on the Activity tab: when each show ran, and per controller how long it was offline, how long it was out of step (e.g. a missing preset) and how often it had to be put back on the show.
 - **Activity log** of scene changes, re-syncs and connection events. It is kept across restarts (`DATA_DIR/activity.jsonl`), and the same lines go to stdout for `docker logs`.
@@ -121,7 +121,7 @@ Data goes to `/var/lib/wled-conductor`. The service runs as an unprivileged dyna
 | `TZ` | system | Default time zone for fixed-time schedules and the times shown in the app. Settings → Time zone overrides it |
 | `LOG_LEVEL` | `warn` | Web server log level |
 | `ALLOWED_ORIGINS` | *(empty)* | Comma-separated extra origins allowed to use the API, e.g. `https://lights.example.com`. Only needed behind a reverse proxy that rewrites the `Host` header |
-| `PASSWORD` | *(empty)* | Require this password to use the UI and API. Scripts can send it as `Authorization: Bearer <password>` or with Basic auth (any user name) |
+| `PASSWORD` | *(empty)* | Require this password to use the UI and API. Scripts can send it as `Authorization: Bearer <password>` or with Basic auth (any user name). After 10 wrong passwords from one address, that address is refused for 10 minutes (behind a reverse proxy every request comes from the proxy's address, so this applies to everyone) |
 | `ALLOWED_HOSTS` | *(empty)* | Comma-separated domain names this server may be reached by, e.g. `lights.example.com`. IP addresses, `localhost`, single-word names (`unraid`) and local names (`.local`, `.lan`, `.home.arpa`…) always work. Needed when a reverse proxy passes a public domain in the `Host` header; `*` turns the check off |
 
 Everything else is set in the UI and stored in `DATA_DIR`:
@@ -154,7 +154,7 @@ Anything else that speaks MQTT can use the topics directly (the prefix is `wled-
 | Topic | |
 |---|---|
 | `wled-conductor/status` | `online` / `offline` (retained; `offline` is also the last will) |
-| `wled-conductor/<group id>/state` | JSON: `phase`, `showing`, `paused`, `step`, `steps`, `season`, `preset`, `preset_name`, `show_ends`, `next_show`, `online`, `controllers` (retained, sent on change) |
+| `wled-conductor/<group id>/state` | JSON: `phase`, `showing`, `paused`, `enabled`, `step`, `steps`, `season`, `preset`, `preset_name`, `show_ends`, `next_show`, `online`, `controllers` (retained, sent on change) |
 | `wled-conductor/<group id>/set` | `start`, `stop`, `pause`, `resume`, `next`, `prev` (also `ON` / `OFF`, or JSON `{"action": "pause"}`) |
 
 The group id is shown in the help text on the Settings page. Deleting a group removes its device from Home Assistant.

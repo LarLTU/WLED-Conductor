@@ -137,7 +137,8 @@ export class Store extends EventEmitter {
   }
 
   runtimeFor(groupId: string): PersistedRuntime {
-    return (this.data.runtime[groupId] ??= { hold: null, forced: null, anchor: null });
+    if (!Object.hasOwn(this.data.runtime, groupId)) this.data.runtime[groupId] = { hold: null, forced: null, anchor: null };
+    return this.data.runtime[groupId];
   }
 
   private scheduleSave() {

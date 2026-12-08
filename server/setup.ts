@@ -24,6 +24,8 @@ export function exportSetup(store: Store, version: string): SetupFile {
 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
 const ID_RE = /^[a-z0-9-]{1,64}$/i;
+/** Ids are used as object keys, so names like "constructor" are refused. */
+const validId = (x: unknown): x is string => typeof x === 'string' && ID_RE.test(x) && !(x in Object.prototype);
 
 /**
  * Check an exported setup (or a conductor.json from DATA_DIR) and return clean
@@ -42,7 +44,7 @@ export function parseSetup(text: string): Pick<SetupFile, 'controllers' | 'group
   if (raw.controllers.length > 200 || raw.groups.length > 100) throw new BadRequest('That setup file is too large');
 
   const controllers: Controller[] = raw.controllers.map((c, i) => {
-    if (!isObj(c) || typeof c.id !== 'string' || !ID_RE.test(c.id)) throw new BadRequest(`Controller ${i + 1} has no valid id`);
+    if (!isObj(c) || !validId(c.id)) throw new BadRequest(`Controller ${i + 1} has no valid id`);
     const host = typeof c.host === 'string' ? normalizeHost(c.host) : null;
     if (!host) throw new BadRequest(`Controller ${i + 1} has no valid address`);
     return {
@@ -57,7 +59,7 @@ export function parseSetup(text: string): Pick<SetupFile, 'controllers' | 'group
   if (ids.size !== controllers.length) throw new BadRequest('Two controllers in the file have the same id');
 
   const groups: Group[] = raw.groups.map((g, i) => {
-    if (!isObj(g) || typeof g.id !== 'string' || !ID_RE.test(g.id)) throw new BadRequest(`Group ${i + 1} has no valid id`);
+    if (!isObj(g) || !validId(g.id)) throw new BadRequest(`Group ${i + 1} has no valid id`);
     const base: Group = {
       id: g.id,
       name: v.name(g.name, `Group ${i + 1} name`),
@@ -84,6 +86,12 @@ export function parseSetup(text: string): Pick<SetupFile, 'controllers' | 'group
     }
   });
   if (new Set(groups.map((g) => g.id)).size !== groups.length) throw new BadRequest('Two groups in the file have the same id');
+  // A controller follows one show: if the file puts it in two groups, the first keeps it.
+  const taken = new Set<string>();
+  for (const g of groups) {
+    g.controllerIds = g.controllerIds.filter((id) => !taken.has(id));
+    for (const id of g.controllerIds) taken.add(id);
+  }
 
   const empty: Settings = { latitude: null, longitude: null, timezone: null, alerts: { ...DEFAULT_ALERTS }, mqtt: { ...DEFAULT_MQTT } };
   const settings: Settings = { ...empty, ...(isObj(raw.settings) ? v.settingsPatch(raw.settings, empty) : {}) };

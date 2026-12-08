@@ -167,6 +167,19 @@ test('time out of step is counted, but not while offline or while a command sett
   h.stop();
 });
 
+test('no record while the show plays nothing (empty everyday steps, season with steps not in effect)', async () => {
+  addGroup({ steps: [], seasons: [{ id: 'h', name: 'Halloween', dateFrom: '10-01', dateTo: '10-31', steps: [{ id: 'x', presetId: 1, duration: 60 }] }] });
+  const h = new ShowHistory(store, engine, devices);
+  h.start();
+  engine.set('g1', { phase: 'show', seasonId: null });
+  await tickFor(5000);
+  assert.equal(store.data.history.length, 0);
+  engine.set('g1', { seasonId: 'h' });
+  await tickFor(1000);
+  assert.equal(store.data.history.length, 1);
+  h.stop();
+});
+
 test('a paused show ends with the reason, and the next one gets a new record', async () => {
   addGroup();
   const h = new ShowHistory(store, engine, devices);

@@ -10,12 +10,15 @@
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import mqtt, { type IClientOptions, type MqttClient } from 'mqtt';
+import { mapPreset } from '../shared/presets.js';
 import { stepsOf } from '../shared/seasons.js';
 import type { Group, GroupRuntime, MqttSettings } from '../shared/types.js';
 import type { EventLog } from './log.js';
 import type { Store } from './store.js';
 
 const HA_PREFIX = 'homeassistant';
+/** A broker that stops answering mustn't hold up a reconnect or shutdown for longer than this. */
+const DISCONNECT_TIMEOUT_MS = 2000;
 const COMMANDS = ['start', 'stop', 'pause', 'resume', 'next', 'prev'] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -23,7 +26,7 @@ export interface ShowControl extends EventEmitter {
   runtime(): Record<string, GroupRuntime>;
   startNow(groupId: string): void;
   stopNow(groupId: string): void;
-  hold(groupId: string, reason: string): void;
+  hold(groupId: string, reason: string, opts?: { manual?: boolean }): void;
   resume(groupId: string): void;
   skip(groupId: string, opts: { delta?: number }): void;
 }
@@ -57,6 +60,9 @@ export class MqttBridge extends EventEmitter {
   /** Group id → "name" of the discovery config last published. */
   private discovered = new Map<string, string>();
   private warned = new Set<string>();
+  /** Bumped on every connect/stop, so an older connect() that resumes late gives up. */
+  private generation = 0;
+  private stopped = false;
 
   constructor(
     private store: Store,
@@ -69,12 +75,15 @@ export class MqttBridge extends EventEmitter {
   }
 
   start() {
+    this.stopped = false;
     this.store.on('change', this.sync);
     this.shows.on('tick', this.publishStates);
     this.sync();
   }
 
   async stop() {
+    this.stopped = true;
+    this.generation++;
     this.store.off('change', this.sync);
     this.shows.off('tick', this.publishStates);
     await this.disconnect();
@@ -96,7 +105,10 @@ export class MqttBridge extends EventEmitter {
   };
 
   private async connect() {
+    const gen = ++this.generation;
     await this.disconnect();
+    // Settings changed again (or we were stopped) while the old link closed: that call wins.
+    if (gen !== this.generation || this.stopped) return;
     const cfg = this.cfg;
     this.error = null;
     if (!cfg.url) {
@@ -141,7 +153,9 @@ export class MqttBridge extends EventEmitter {
       this.warned.add(err.message);
       this.emit('change');
     });
-    client.on('message', (topic, payload) => this.onMessage(topic, payload.toString('utf8')));
+    client.on('message', (topic, payload) => {
+      if (this.client === client) this.onMessage(topic, payload.toString('utf8'));
+    });
   }
 
   private async disconnect() {
@@ -150,11 +164,21 @@ export class MqttBridge extends EventEmitter {
     this.client = null;
     const wasConnected = this.connected;
     this.connected = false;
-    if (wasConnected) {
-      // A clean disconnect doesn't send the last will, so say "offline" ourselves.
-      await new Promise<void>((r) => client.publish(`${this.prefix}/status`, 'offline', { retain: true, qos: 1 }, () => r()));
-    }
-    await new Promise<void>((r) => client.end(false, {}, () => r()));
+    const graceful = (async () => {
+      if (wasConnected) {
+        // A clean disconnect doesn't send the last will, so say "offline" ourselves.
+        await new Promise<void>((r) => client.publish(`${this.prefix}/status`, 'offline', { retain: true, qos: 1 }, () => r()));
+      }
+      await new Promise<void>((r) => client.end(false, {}, () => r()));
+    })();
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = await Promise.race([
+      graceful.then(() => false),
+      new Promise<boolean>((r) => (timer = setTimeout(() => r(true), DISCONNECT_TIMEOUT_MS))),
+    ]);
+    clearTimeout(timer);
+    // The broker stopped answering: drop the connection without waiting.
+    if (timedOut) await new Promise<void>((r) => client.end(true, {}, () => r()));
   }
 
   private onMessage(topic: string, text: string) {
@@ -222,7 +246,9 @@ export class MqttBridge extends EventEmitter {
       const presetName =
         r.presetId == null
           ? null
-          : (g.controllerIds.map((id) => this.devices.get(id)?.presets.find((p) => p.id === r.presetId)?.name).find(Boolean) ?? `Preset ${r.presetId}`);
+          : (g.controllerIds
+              .map((id) => this.devices.get(id)?.presets.find((p) => p.id === mapPreset(g.presetMap, id, r.presetId!))?.name)
+              .find(Boolean) ?? `Preset ${r.presetId}`);
       const state = {
         phase: r.phase,
         showing: r.phase === 'show',
@@ -272,8 +298,20 @@ export class MqttBridge extends EventEmitter {
       if (want.has(id)) continue;
       // An empty retained config removes the entity from Home Assistant.
       for (const e of ENTITIES) client.publish(`${HA_PREFIX}/${e.component}/wledc_${id}/${e.key}/config`, '', { retain: true, qos: 1 });
-      client.publish(`${this.prefix}/${id}/state`, '', { retain: true, qos: 0 });
       this.discovered.delete(id);
+    }
+    this.clearDeletedStates();
+  }
+
+  /** A deleted group's retained state is cleared (turning discovery off keeps the others for other tools). */
+  private clearDeletedStates() {
+    const client = this.client;
+    if (!client || !this.connected) return;
+    const topics = new Set(this.store.data.groups.map((g) => `${this.prefix}/${g.id}/state`));
+    for (const topic of [...this.lastState.keys()]) {
+      if (topics.has(topic)) continue;
+      client.publish(topic, '', { retain: true, qos: 0 });
+      this.lastState.delete(topic);
     }
   }
 }

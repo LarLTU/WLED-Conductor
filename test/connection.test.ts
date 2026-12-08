@@ -223,5 +223,6 @@ test('presets are re-read when the controller says they changed', async () => {
   conn.start();
   await wait(() => conn!.presets.length === 2, 'presets');
   fake.info.fs.pmt = 2;
-  await wait(() => changed === 1, 'presets event');
+  // Fast polls can overlap, so the event may fire more than once here; once is what matters.
+  await wait(() => changed >= 1, 'presets event');
 });

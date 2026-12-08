@@ -130,10 +130,10 @@ test('sessions survive a restart and end when the password changes', async () =>
   const t1 = a1.login('pw1', 'x')!;
   const a2 = new Auth('pw1', dir);
   await a2.init();
-  assert.ok(a2.check({ cookie: `wledc_session=${t1}` }));
+  assert.ok(a2.check({ cookie: `wledc_session=${t1}` }, "x"));
   const a3 = new Auth('pw2', dir);
   await a3.init();
-  assert.ok(!a3.check({ cookie: `wledc_session=${t1}` }));
+  assert.ok(!a3.check({ cookie: `wledc_session=${t1}` }, "x"));
 });
 
 test('setup export and import round-trip, keeping a copy of the old setup', async () => {
@@ -374,4 +374,46 @@ test('editing steps through the API: a moved step keeps playing, a removed one h
   } finally {
     await tree.close();
   }
+});
+
+/** Send a raw HTTP request line, so nothing normalizes the path first. */
+async function raw(app: FastifyInstance, target: string, extra = '', method = 'GET'): Promise<number> {
+  const { createConnection } = await import('node:net');
+  if (!app.server.listening) await app.listen({ port: 0, host: '127.0.0.1' });
+  const port = (app.server.address() as { port: number }).port;
+  return new Promise((resolve, reject) => {
+    const s = createConnection(port, '127.0.0.1', () => {
+      s.write(`${method} ${target} HTTP/1.1\r\nHost: 192.168.1.20:8080\r\n${extra}Content-Length: ${method === 'POST' ? 15 : 0}\r\nConnection: close\r\n\r\n${method === 'POST' ? '{"name":"Evil"}' : ''}`);
+    });
+    let buf = '';
+    s.on('data', (d) => (buf += d));
+    s.on('end', () => resolve(Number(/^HTTP\/1\.1 (\d+)/.exec(buf)?.[1])));
+    s.on('error', reject);
+  });
+}
+
+test('the password and the same-origin guard cannot be dodged with an encoded or absolute path', async () => {
+  const { app } = await server({ password: 'hunter2' });
+  assert.equal(await raw(app, '/%61pi/snapshot'), 401);
+  assert.equal(await raw(app, '/%61pi/export'), 401);
+  assert.equal(await raw(app, 'http://192.168.1.20:8080/api/snapshot'), 401);
+  assert.equal(await raw(app, '/api/snapshot', 'Authorization: Bearer hunter2\r\n'), 200);
+  // Same-origin: a POST from another site is refused however the path is written.
+  const evil = 'Origin: http://evil.example\r\nContent-Type: application/json\r\nAuthorization: Bearer hunter2\r\n';
+  assert.equal(await raw(app, '/api/groups', evil, 'POST'), 403);
+  assert.equal(await raw(app, '/%61pi/groups', evil, 'POST'), 403);
+  assert.equal(await raw(app, '/%61pi/live', 'Origin: http://evil.example\r\nAuthorization: Bearer hunter2\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n'), 403);
+});
+
+test('wrong passwords in the Authorization header are limited too; a broken cookie is just "signed out"', async () => {
+  const { app } = await server({ password: 'hunter2' });
+  for (let i = 0; i < 10; i++) {
+    const r = await app.inject({ url: '/api/snapshot', headers: { ...HOST, authorization: `Bearer guess${i}` } });
+    assert.equal(r.statusCode, 401);
+  }
+  const limited = await app.inject({ url: '/api/snapshot', headers: { ...HOST, authorization: 'Bearer hunter2' } });
+  assert.equal(limited.statusCode, 429);
+  const bad = await app.inject({ url: '/api/session', headers: { ...HOST, cookie: 'wledc_session=%ZZ' } });
+  assert.equal(bad.statusCode, 200);
+  assert.equal(bad.json().signedIn, false);
 });

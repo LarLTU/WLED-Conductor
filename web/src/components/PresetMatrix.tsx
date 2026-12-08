@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { Icon } from '../icons';
-import { mapPreset } from '../../../shared/presets';
+import { mapPreset, validPreset } from '../../../shared/presets';
 import type { Group, PresetMapping, Snapshot } from '../../../shared/types';
 import { patch, post } from '../api';
 import { controllerName, type PresetRow } from '../model';
@@ -44,7 +44,7 @@ export function PresetMatrix({ group, snap, presets }: { group: Group; snap: Sna
                       const name = p.byController[cid];
                       return (
                         <td key={cid} class={name ? '' : 'missing'}>
-                          {name ?? (cid in group.presetMap ? `missing (#${mapPreset(group.presetMap, cid, p.id)})` : 'missing')}
+                          {name ?? (Object.hasOwn(group.presetMap, cid) ? `missing (#${mapPreset(group.presetMap, cid, p.id)})` : 'missing')}
                           {!name && (
                             <CopyButton
                               row={p}
@@ -91,9 +91,16 @@ function NumberingButton({ group, snap }: { group: Group; snap: Snapshot }) {
   const [open, setOpen] = useState(false);
   const [map, setMap] = useState<Record<string, PresetMapping>>(group.presetMap);
   const { busy, run } = useAction();
-  const used = [...new Set([...group.steps.map((s) => s.presetId), ...(group.offAction.type === 'preset' ? [group.offAction.presetId] : [])])].sort((a, b) => a - b);
-  const entry = (cid: string): PresetMapping => map[cid] ?? { offset: 0, overrides: {} };
-  const setEntry = (cid: string, m: PresetMapping) => setMap((cur) => ({ ...cur, [cid]: m }));
+  const used = [
+    ...new Set([
+      ...[...group.steps, ...group.seasons.flatMap((x) => x.steps)].map((s) => s.presetId),
+      ...(group.offAction.type === 'preset' ? [group.offAction.presetId] : []),
+    ]),
+  ].sort((a, b) => a - b);
+  const empty: PresetMapping = { offset: 0, overrides: {} };
+  const entry = (cid: string): PresetMapping => map[cid] ?? empty;
+  // Built from the latest state, so two changes in one render both count.
+  const setEntry = (cid: string, fn: (m: PresetMapping) => PresetMapping) => setMap((cur) => ({ ...cur, [cid]: fn(cur[cid] ?? empty) }));
 
   if (!open) {
     return (
@@ -123,7 +130,7 @@ function NumberingButton({ group, snap }: { group: Group; snap: Snapshot }) {
               <div class="row tight">
                 <b>{controllerName(snap, cid)}</b>
                 <span class="muted">uses preset number N +</span>
-                <IntInput min={-249} max={249} value={m.offset} onChange={(n) => setEntry(cid, { ...m, offset: n })} />
+                <IntInput min={-249} max={249} value={m.offset} onChange={(n) => setEntry(cid, (cur) => ({ ...cur, offset: n }))} />
               </div>
               {used.length > 0 && (
                 <div class="row tight" style={{ flexWrap: 'wrap' }}>
@@ -134,10 +141,12 @@ function NumberingButton({ group, snap }: { group: Group; snap: Snapshot }) {
                         value={m.overrides[String(n)] ?? ''}
                         onChange={(e) => {
                           const v = (e.target as HTMLSelectElement).value;
-                          const overrides = { ...m.overrides };
-                          if (v) overrides[String(n)] = Number(v);
-                          else delete overrides[String(n)];
-                          setEntry(cid, { ...m, overrides });
+                          setEntry(cid, (cur) => {
+                            const overrides = { ...cur.overrides };
+                            if (v) overrides[String(n)] = Number(v);
+                            else delete overrides[String(n)];
+                            return { ...cur, overrides };
+                          });
                         }}
                       >
                         <option value="">same (#{n + m.offset})</option>
@@ -190,6 +199,7 @@ function CopyButton(props: {
   if (!from) return null;
   const toPreset = mapPreset(group.presetMap, to, row.id);
   const fromPreset = mapPreset(group.presetMap, from, row.id);
+  if (!validPreset(toPreset) || !validPreset(fromPreset)) return null; // the numbering points outside 1-250
   const toName = controllerName(snap, to);
   const fromName = controllerName(snap, from);
   return (

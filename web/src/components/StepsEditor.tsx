@@ -26,7 +26,12 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
   const { busy, run } = useAction();
 
   useEffect(() => {
-    if (view && !season && seen.current === view) setView(null); // the season was deleted
+    if (view && !season && seen.current === view) {
+      // The season was deleted (here or elsewhere): its unsaved draft must not land on the everyday steps.
+      setView(null);
+      setDraft(group.steps);
+      setDirty(false);
+    }
   }, [view, season]);
   useEffect(() => {
     if (!dirty) setDraft(source);
@@ -77,7 +82,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
             {draft.length} step{draft.length === 1 ? '' : 's'} · loops every {fmtDur(total)}
           </div>
         </div>
-        <button class="btn sm" onClick={() => setImporting(true)} disabled={group.controllerIds.length === 0}>
+        <button class="btn sm" onClick={() => setImporting(true)} disabled={group.controllerIds.length === 0 || (view !== null && !season)}>
           Import WLED playlist…
         </button>
       </div>
@@ -98,7 +103,15 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
             Edit season
           </button>
         )}
-        <button class="btn ghost sm" onClick={() => setEditingSeason('new')} disabled={group.seasons.length >= 20}>
+        <button
+          class="btn ghost sm"
+          onClick={() => {
+            // Adding a season switches to it, so unsaved steps would be lost.
+            if (dirty && !confirm('Discard the unsaved changes to these steps?')) return;
+            setEditingSeason('new');
+          }}
+          disabled={group.seasons.length >= 20}
+        >
           + Season
         </button>
       </div>

@@ -1,6 +1,6 @@
 import { Icon } from '../icons';
 import { useEffect, useState } from 'preact/hooks';
-import type { AlertSettings, MqttSettings, Snapshot } from '../../../shared/types';
+import type { AlertSettings, MqttSettings, Settings, Snapshot } from '../../../shared/types';
 import { get, patch, post } from '../api';
 import { appZoneOf, fmtWhen, IntInput, Switch, toast, useAction, zoneMismatch } from '../ui';
 
@@ -196,7 +196,14 @@ function MqttCard({ snap }: { snap: Snapshot }) {
           MQTT off.
         </div>
         <div>
-          <button class="btn primary" disabled={busy || !dirty} onClick={() => run(() => patch('/api/settings', { mqtt: m }), m.url ? 'MQTT saved' : 'MQTT turned off')}>
+          <button class="btn primary" disabled={busy || !dirty} onClick={() =>
+              run(async () => {
+                // Reset from what was saved: a new password comes back as "********" again.
+                const s = await patch<Settings>('/api/settings', { mqtt: m });
+                setM(s.mqtt);
+              }, m.url ? 'MQTT saved' : 'MQTT turned off')
+            }
+          >
             Save
           </button>
         </div>

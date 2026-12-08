@@ -8,7 +8,7 @@
 
 import { EventEmitter } from 'node:events';
 import { buildStatePayload } from '../shared/look.js';
-import { mapPreset } from '../shared/presets.js';
+import { mapPreset, validPreset } from '../shared/presets.js';
 import { seasonAt } from '../shared/seasons.js';
 import type { Group, GroupPhase, GroupRuntime, LookPatch, Season, ShowStep } from '../shared/types.js';
 import type { Devices } from './devices.js';
@@ -257,6 +257,8 @@ export class Conductor extends EventEmitter {
       st.pos = pos;
       if (!pos) {
         st.step = null;
+        st.inSync = {};
+        st.notes = {};
         if (st.lastKey !== 'no-steps') {
           st.lastKey = 'no-steps';
           this.log.warn(`${g.name}: show is on but has no steps`);
@@ -334,13 +336,15 @@ export class Conductor extends EventEmitter {
    * fixed start ("always") follow today's date.
    */
   private seasonFor(g: Group, window: Window | null, now: Date): Season | null {
-    const ref = window && window.start.getTime() > 0 ? window.start : now;
+    // An open-ended show ("always", or started by hand outside the schedule) follows today's date.
+    const ref = window && window.end !== null && window.start.getTime() > 0 ? window.start : now;
     return seasonAt(g, ref, appZone(this.store.data.settings));
   }
 
   private presetLabel(g: Group, presetId: number): string {
     for (const id of g.controllerIds) {
-      const p = this.devices.get(id)?.presets.find((x) => x.id === presetId);
+      const ps = mapPreset(g.presetMap, id, presetId);
+      const p = this.devices.get(id)?.presets.find((x) => x.id === ps);
       if (p) return ` (${p.name})`;
     }
     return '';
@@ -380,6 +384,15 @@ export class Conductor extends EventEmitter {
     const briIds: string[] = [];
     for (const id of ids) {
       const ps = mapPreset(g.presetMap, id, step.presetId);
+      if (!validPreset(ps)) {
+        // The numbering offset pushed it outside WLED's 1-250; nothing sensible to send.
+        const key = `range:${ps}:${id}`;
+        if (!st.warned.has(key)) {
+          st.warned.add(key);
+          this.log.warn(`${g.name}: ${this.devices.nameOf(id)}'s numbering turns preset ${step.presetId} into ${ps}, which WLED doesn't have (1-250)`);
+        }
+        continue;
+      }
       const off = this.presetTurnsOff(id, ps);
       // udpn.nn: don't let controllers rebroadcast this over WLED UDP sync; we tell each one directly.
       const body = off ? { ps, udpn: { nn: true } } : { on: true, ps, udpn: { nn: true } };
@@ -424,6 +437,11 @@ export class Conductor extends EventEmitter {
       if (conn.stateAt < sent && now - sent < 20000) continue;
 
       const ps = mapPreset(g.presetMap, id, step.presetId);
+      if (!validPreset(ps)) {
+        st.inSync[id] = false;
+        st.notes[id] = `Preset ${ps} is out of range (check the numbering)`;
+        continue;
+      }
       if (this.presetMissing(id, ps)) {
         // Re-sending can't fix a preset that doesn't exist; it was logged once in applyStep.
         st.inSync[id] = false;
@@ -462,7 +480,9 @@ export class Conductor extends EventEmitter {
   }
 
   private offBody(g: Group, id: string): Record<string, unknown> {
-    return g.offAction.type === 'preset' ? { ps: mapPreset(g.presetMap, id, g.offAction.presetId), udpn: { nn: true } } : { on: false, udpn: { nn: true } };
+    const ps = g.offAction.type === 'preset' ? mapPreset(g.presetMap, id, g.offAction.presetId) : null;
+    // An off preset the numbering pushed out of range: just turn the lights off.
+    return ps !== null && validPreset(ps) ? { ps, udpn: { nn: true } } : { on: false, udpn: { nn: true } };
   }
 
   /** One-off "lights off" to the members that are online now. */
@@ -479,9 +499,16 @@ export class Conductor extends EventEmitter {
     return g;
   }
 
-  hold(groupId: string, reason: string) {
+  /**
+   * Put the group on hold. A pause (manual = false) on a stopped show changes
+   * nothing: it stays stopped, with the lights kept off and no resume timer.
+   * A manual change (manual = true) ends that, so the conductor doesn't switch
+   * off what you just set, and restarts the resume timer.
+   */
+  hold(groupId: string, reason: string, opts: { manual?: boolean } = {}) {
     const g = this.group(groupId);
     const rt = this.store.runtimeFor(groupId);
+    if (rt.hold?.lightsOff && !opts.manual) return;
     if (!rt.hold) this.log.info(`${g.name}: on hold (${reason})`);
     // Keep the original start time if already on hold, so the release rule still applies.
     // "touched" restarts the resume timer on every pause or manual change.
@@ -566,15 +593,15 @@ export class Conductor extends EventEmitter {
   manual(groupId: string, action: { type: 'preset'; presetId: number } | { type: 'power'; on: boolean } | { type: 'look'; patch: LookPatch }) {
     const g = this.group(groupId);
     const st = this.es(groupId);
-    if (st.phase === 'show' || st.phase === 'off') this.hold(groupId, 'Manual control');
-    else {
-      // Already paused: restart the resume timer.
-      const rt = this.store.runtimeFor(groupId);
-      if (rt.hold) this.store.update(() => (rt.hold!.touched = new Date().toISOString()));
-    }
+    // Also when already on hold: that restarts the resume timer, and after Stop it
+    // ends "keep the lights off" so the conductor doesn't switch off what you just set.
+    if (st.phase === 'show' || st.phase === 'off' || st.phase === 'hold') this.hold(groupId, 'Manual control', { manual: true });
     const ids = this.onlineMembers(g);
     if (action.type === 'preset') {
-      for (const id of ids) void this.sendTo(id, { on: true, ps: mapPreset(g.presetMap, id, action.presetId), udpn: { nn: true } }, st);
+      for (const id of ids) {
+        const ps = mapPreset(g.presetMap, id, action.presetId);
+        if (validPreset(ps)) void this.sendTo(id, { on: true, ps, udpn: { nn: true } }, st);
+      }
       this.log.info(`${g.name}: preset ${action.presetId} applied by hand`);
     } else if (action.type === 'power') {
       for (const id of ids) void this.sendTo(id, { on: action.on, udpn: { nn: true } }, st);
@@ -631,12 +658,12 @@ export class Conductor extends EventEmitter {
    * The schedule or location changed. Restart any hold's clock so that the edit
    * itself doesn't count as "a new show started" and release it.
    */
-  scheduleEdited(groupIds: string[]) {
+  scheduleEdited(groupIds: string[], opts: { tick?: boolean } = {}) {
     for (const id of groupIds) {
       const rt = this.store.runtimeFor(id);
       if (rt.hold) this.store.update(() => (rt.hold!.since = new Date().toISOString()));
     }
-    this.tick();
+    if (opts.tick !== false) this.tick();
   }
 
   /** Called when group settings change in a way that should re-apply the current step. */
@@ -657,7 +684,7 @@ export class Conductor extends EventEmitter {
         nextStart: st.next?.start.toISOString() ?? null,
         nextStop: st.next?.end?.toISOString() ?? null,
         // Off: the season the next show will play.
-        seasonId: st.phase === 'show' ? st.seasonId : (this.seasonFor(g, st.next, new Date())?.id ?? null),
+        seasonId: st.phase === 'show' ? st.seasonId : (this.seasonFor(g, st.window ?? st.next, new Date())?.id ?? null),
         stepIndex: st.pos?.index ?? null,
         stepEndsAt: st.pos?.stepEnd.toISOString() ?? null,
         presetId: st.step?.presetId ?? null,

@@ -1,7 +1,7 @@
 // REST API + live WebSocket feed for the web UI.
 
 import { randomUUID } from 'node:crypto';
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
 import { sanitizePatch } from '../shared/look.js';
 import { DEFAULT_SCHEDULE, type Catalog, type Controller, type Group, type LiveMessage, type Snapshot } from '../shared/types.js';
@@ -41,6 +41,27 @@ export interface Ctx {
 
 /** API paths that work without signing in. */
 const PUBLIC_PATHS = new Set(['/api/health', '/api/session', '/api/login', '/api/logout']);
+
+/**
+ * The path the router matched. The router decodes the URL, so checks on the raw
+ * text could be dodged with "/%61pi/…" or an absolute-form request line
+ * ("GET http://host/api/…"). Unmatched requests fall back to the decoded path.
+ */
+function routePath(req: FastifyRequest): string {
+  const matched = req.routeOptions?.url;
+  if (matched) return matched;
+  let p = req.url;
+  try {
+    p = new URL(p, 'http://localhost').pathname;
+  } catch {
+    p = p.split('?')[0];
+  }
+  try {
+    return decodeURIComponent(p);
+  } catch {
+    return p;
+  }
+}
 
 class NotFound extends Error {
   statusCode = 404;
@@ -111,8 +132,8 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
         .type('text/plain')
         .send(`This server isn't set up to be reached as ${h}. If that is your address for it, add ${h} to the ALLOWED_HOSTS setting and restart.`);
     }
-    const p = req.url.split('?')[0];
-    if (auth?.enabled && p.startsWith('/api/') && !PUBLIC_PATHS.has(p) && !auth.check(req.headers)) {
+    const p = routePath(req);
+    if (auth?.enabled && p.startsWith('/api/') && !PUBLIC_PATHS.has(p) && !auth.check(req.headers, req.ip)) {
       return reply.code(401).send({ error: 'Sign in first', signIn: true });
     }
   });
@@ -135,8 +156,9 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     return hosts.includes(o.host.toLowerCase());
   };
   app.addHook('onRequest', async (req, reply) => {
-    if (!req.url.startsWith('/api/')) return;
-    const guarded = (req.method !== 'GET' && req.method !== 'HEAD') || req.url.startsWith('/api/live');
+    const p = routePath(req);
+    if (!p.startsWith('/api/')) return;
+    const guarded = (req.method !== 'GET' && req.method !== 'HEAD') || p === '/api/live';
     if (guarded && !sameOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
       return reply.code(403).send({ error: 'Request from another site refused. If you use a reverse proxy, set ALLOWED_ORIGINS.' });
     }
@@ -175,7 +197,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     return { ok: true, version: ctx.version };
   });
 
-  app.get('/api/session', async (req) => ({ passwordRequired: !!auth?.enabled, signedIn: !auth?.enabled || auth.check(req.headers) }));
+  app.get('/api/session', async (req) => ({ passwordRequired: !!auth?.enabled, signedIn: !auth?.enabled || auth.check(req.headers, req.ip) }));
 
   app.post<{ Body: { password?: unknown } }>('/api/login', async (req, reply) => {
     if (!auth?.enabled) return { ok: true };
@@ -293,7 +315,8 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     if (Object.keys(body).length === 0) throw new BadRequest('Nothing to change');
     const g = groupOf(req.params.id);
     const rt = g ? conductor.runtime()[g.id] : null;
-    if (g && rt && (rt.phase === 'show' || rt.phase === 'off')) conductor.hold(g.id, `Manual control of ${devices.nameOf(req.params.id)}`);
+    // Also when already on hold: restarts the resume timer and ends a Stop's "keep the lights off".
+    if (g && rt && (rt.phase === 'show' || rt.phase === 'off' || rt.phase === 'hold')) conductor.hold(g.id, `Manual control of ${devices.nameOf(req.params.id)}`, { manual: true });
     await conn(req.params.id).send({ ...body, udpn: { nn: true } });
     return { ok: true };
   });
@@ -398,13 +421,17 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       const source = await getJson<RawPresets>(from.host, '/presets.json', 5000).catch((e: Error) => {
         throw new BadRequest(`Couldn't read ${from.name}'s presets: ${e.message}`);
       });
-      const preset = source[String(fromId)];
-      if (!preset || typeof preset !== 'object') throw new BadRequest(`${from.name} has no preset ${fromId}`);
+      if (!source || typeof source !== 'object' || Array.isArray(source)) throw new BadRequest(`${from.name} sent presets that couldn't be read`);
+      const preset = Object.hasOwn(source, String(fromId)) ? source[String(fromId)] : undefined;
+      if (!preset || typeof preset !== 'object' || Array.isArray(preset) || Object.keys(preset).length === 0) {
+        throw new BadRequest(`${from.name} has no preset ${fromId}`);
+      }
       if ('playlist' in preset) throw new BadRequest(`Preset ${fromId} on ${from.name} is a playlist; copy the presets it plays instead`);
       // Read the target fresh, so recent edits on it aren't lost.
       const target = await getJson<RawPresets>(to.host, '/presets.json', 5000).catch((e: Error) => {
         throw new BadRequest(`Couldn't read ${to.name}'s presets: ${e.message}`);
       });
+      if (!target || typeof target !== 'object' || Array.isArray(target)) throw new BadRequest(`${to.name} sent presets that couldn't be read`);
       await backups.take(to.id, to.host).catch((e: Error) => {
         throw new BadRequest(`Couldn't back up ${to.name}'s presets first, so nothing was changed: ${e.message}`);
       });
@@ -520,10 +547,11 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       }
     });
     if (enabledChanged) log.info(`${g.name}: conductor ${g.enabled ? 'enabled' : 'paused (hands off)'}`);
+    // Before anything ticks, so the schedule edit itself can't release a hold.
+    if (patch.schedule) conductor.scheduleEdited([g.id], { tick: false });
     if (briChanged) conductor.brightnessChanged(g.id);
     if (patch.controllerIds || patch.presetMap) conductor.reapply(g.id);
     else if (stepsChanged) conductor.stepsEdited(g.id, playing);
-    else if (patch.schedule) conductor.scheduleEdited([g.id]);
     else conductor.tick();
     return g;
   });
