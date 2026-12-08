@@ -46,7 +46,7 @@ jobs:
       # Builds, then runs the browser tests: the built UI against fake controllers in headless Chromium.
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm run test:e2e
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report
