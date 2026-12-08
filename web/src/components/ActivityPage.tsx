@@ -1,4 +1,5 @@
 import type { Snapshot } from '../../../shared/types';
+import { fmtStamp } from '../ui';
 
 export function ActivityPage({ snap }: { snap: Snapshot }) {
   const entries = [...snap.log].reverse();
@@ -14,7 +15,7 @@ export function ActivityPage({ snap }: { snap: Snapshot }) {
         {entries.length === 0 && <div class="log-row muted">Nothing yet.</div>}
         {entries.map((e, i) => (
           <div key={`${e.at}-${i}`} class={`log-row ${e.level}`}>
-            <span class="t">{new Date(e.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })}</span>
+            <span class="t">{fmtStamp(e.at)}</span>
             <span class="m">
               {e.msg}
               {e.count && e.count > 1 ? <span class="badge" style={{ marginLeft: 8 }}>×{e.count}</span> : null}

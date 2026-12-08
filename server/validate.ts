@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import type { Group, OffAction, Schedule, Settings, ShowStep } from '../shared/types.js';
+import { canonicalZone } from '../shared/tz.js';
 import { parseHHMM } from './schedule.js';
 
 export class BadRequest extends Error {
@@ -97,5 +98,13 @@ export function settingsPatch(v: unknown): Partial<Settings> {
   };
   if (v.latitude !== undefined) out.latitude = coord(v.latitude, 'Latitude', 90);
   if (v.longitude !== undefined) out.longitude = coord(v.longitude, 'Longitude', 180);
+  if (v.timezone !== undefined) {
+    if (v.timezone === null || v.timezone === '') out.timezone = null;
+    else {
+      const tz = typeof v.timezone === 'string' ? canonicalZone(v.timezone.trim()) : null;
+      if (!tz) throw new BadRequest(`Unknown time zone ${JSON.stringify(v.timezone)}. Use a name like America/New_York.`);
+      out.timezone = tz;
+    }
+  }
   return out;
 }

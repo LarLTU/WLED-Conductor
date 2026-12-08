@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { Group, GroupRuntime, OffAction, Schedule, Snapshot } from '../../../shared/types';
 import { patch } from '../api';
 import type { PresetRow } from '../model';
-import { fmtClock, IntInput, offsetLabel, useAction } from '../ui';
+import { appZoneOf, fmtClock, IntInput, offsetLabel, useAction, zoneMismatch } from '../ui';
 
 const MODES: { id: Schedule['mode']; label: string }[] = [
   { id: 'sun', label: 'Sunset → sunrise' },
@@ -34,6 +34,8 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
 
   const sun = snap.sun;
   const noLocation = snap.settings.latitude == null || snap.settings.longitude == null;
+  const zone = appZoneOf(snap);
+  const mismatch = sched.mode === 'times' ? zoneMismatch(zone) : null;
   const offPresets = [...presets.values()].filter((p) => p.playlistOn.length === 0);
 
   return (
@@ -122,8 +124,13 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
               <input type="time" value={sched.stopTime} onInput={(e) => set('stopTime', (e.target as HTMLInputElement).value)} />
             </label>
             <div class="muted small" style={{ alignSelf: 'flex-end', paddingBottom: 9 }}>
-              Every day, in the server's time zone ({snap.server.timezone}).
+              Every day, {zone} time.
             </div>
+          </div>
+        )}
+        {mismatch && (
+          <div class="notice warn">
+            {mismatch.text} <a href="#settings">Change the time zone in Settings</a>.
           </div>
         )}
         {sched.mode === 'always' && <div class="muted small">The show loops around the clock.</div>}

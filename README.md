@@ -97,7 +97,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now wled-conductor
 journalctl -u wled-conductor -f   # logs
 ```
 
-Data goes to `/var/lib/wled-conductor`. The service runs as an unprivileged dynamic user. On a Pi without a clock battery, also run `sudo systemctl enable systemd-time-wait-sync` so the conductor only starts once the clock is right. Fixed-time schedules use the machine's time zone (`timedatectl set-timezone America/New_York`).
+Data goes to `/var/lib/wled-conductor`. The service runs as an unprivileged dynamic user. On a Pi without a clock battery, also run `sudo systemctl enable systemd-time-wait-sync` so the conductor only starts once the clock is right. Fixed-time schedules use the machine's time zone (`timedatectl set-timezone America/New_York`) unless you pick one in Settings → Time zone.
 
 ## Configuration
 
@@ -107,7 +107,7 @@ Data goes to `/var/lib/wled-conductor`. The service runs as an unprivileged dyna
 | `HOST` | `0.0.0.0` | Listen address |
 | `DATA_DIR` | `./data` (`/data` in Docker) | Where `conductor.json` and backups are stored |
 | `DISCOVERY` | `true` | Set to `false` to turn off mDNS discovery |
-| `TZ` | system | Time zone for fixed-time schedules and log timestamps |
+| `TZ` | system | Default time zone for fixed-time schedules and the times shown in the app. Settings → Time zone overrides it |
 | `LOG_LEVEL` | `warn` | Web server log level |
 | `ALLOWED_ORIGINS` | *(empty)* | Comma-separated extra origins allowed to use the API, e.g. `https://lights.example.com`. Only needed behind a reverse proxy that rewrites the `Host` header |
 

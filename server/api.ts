@@ -5,12 +5,13 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { WebSocket } from 'ws';
 import { sanitizePatch } from '../shared/look.js';
 import type { Catalog, Controller, Group, LiveMessage, Snapshot } from '../shared/types.js';
+import { localZone } from '../shared/tz.js';
 import type { Backups } from './backups.js';
 import type { Conductor } from './conductor.js';
 import type { Devices } from './devices.js';
 import { Discovery, localPrefixes } from './discovery.js';
 import type { EventLog } from './log.js';
-import { computeWindow } from './schedule.js';
+import { appZone, computeWindow } from './schedule.js';
 import type { Store } from './store.js';
 import * as v from './validate.js';
 import { BadRequest } from './validate.js';
@@ -44,7 +45,7 @@ export function buildSnapshot(ctx: Ctx): Snapshot {
     sun: sunInfo(store),
     log: log.entries.slice(-150),
     discovery: { enabled: discovery.enabled, scanning: discovery.scanning, subnets: localPrefixes() },
-    server: { version: ctx.version, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, notice: ctx.store.loadProblem },
+    server: { version: ctx.version, timezone: localZone(), notice: ctx.store.loadProblem },
   };
 }
 
@@ -444,7 +445,10 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
   // ---------------------------------------------------------------- settings & discovery
   app.patch<{ Body: unknown }>('/api/settings', async (req) => {
     const patch = v.settingsPatch(req.body);
+    const zoneBefore = appZone(store.data.settings);
     store.update((d) => Object.assign(d.settings, patch));
+    const zone = appZone(store.data.settings);
+    if (zone !== zoneBefore) log.info(`Time zone set to ${zone}${store.data.settings.timezone ? '' : " (the server's)"}`);
     conductor.scheduleEdited(store.data.groups.map((g) => g.id));
     return store.data.settings;
   });

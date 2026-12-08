@@ -2,6 +2,8 @@
 
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import type { Snapshot } from '../../shared/types';
+import { localZone, wallClock, zoneOffsetMs } from '../../shared/tz';
 import { Icon } from './icons';
 
 // ---------------------------------------------------------------- toasts
@@ -201,22 +203,60 @@ export function Collapse(props: { title: ComponentChildren; right?: ComponentChi
 
 // ---------------------------------------------------------------- formatting
 
+// Clock times are shown in the app's time zone (the one the show runs on), so
+// "17:00" in a schedule matches "5:00 PM" on screen wherever the browser is.
+let displayZone: string | undefined;
+
+export function setDisplayZone(tz: string) {
+  displayZone = tz;
+}
+
+/** The time zone the show runs on: the one chosen in Settings, else the server's. */
+export const appZoneOf = (snap: Snapshot) => snap.settings.timezone || snap.server.timezone;
+
+/** A warning when the browser's clock differs from the app's right now, else null. */
+export function zoneMismatch(appZone: string): { browser: string; text: string } | null {
+  const browser = localZone();
+  const now = Date.now();
+  let diff: number;
+  try {
+    diff = zoneOffsetMs(now, appZone) - zoneOffsetMs(now, browser);
+  } catch {
+    return null;
+  }
+  if (diff === 0) return null;
+  const min = Math.round(Math.abs(diff) / 60_000);
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  const amount = [h ? `${h} hour${h === 1 ? '' : 's'}` : '', m ? `${m} minutes` : ''].filter(Boolean).join(' ');
+  return { browser, text: `Your browser is on ${browser} time, but the show runs on ${appZone} time, ${amount} ${diff > 0 ? 'ahead' : 'behind'}.` };
+}
+
 export function fmtClock(iso: string | null | undefined): string {
   if (!iso) return '';
-  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: displayZone });
 }
 
 /** "4:31 PM", "tomorrow 7:04 AM" or "Sat 4:31 PM". */
 export function fmtWhen(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return '';
   const d = new Date(iso);
-  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const diff = Math.round((day(d) - day(new Date(now))) / 86_400_000);
+  const tz = displayZone ?? localZone();
+  const day = (ms: number) => {
+    const w = wallClock(ms, tz);
+    return Date.UTC(w.y, w.mo, w.d);
+  };
+  const diff = Math.round((day(d.getTime()) - day(now)) / 86_400_000);
   const t = fmtClock(iso);
   if (diff === 0) return `today ${t}`;
   if (diff === 1) return `tomorrow ${t}`;
   if (diff === -1) return `yesterday ${t}`;
-  return `${d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })} ${t}`;
+  return `${d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', timeZone: tz })} ${t}`;
+}
+
+/** "Dec 7, 5:02:13 PM" for the activity log. */
+export function fmtStamp(iso: string): string {
+  return new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: displayZone });
 }
 
 /** 90 -> "1:30", 3700 -> "1:01:40". */

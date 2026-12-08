@@ -28,7 +28,7 @@ const EMPTY: Data = {
   version: 1,
   controllers: [],
   groups: [],
-  settings: { latitude: null, longitude: null },
+  settings: { latitude: null, longitude: null, timezone: null },
   runtime: {},
 };
 

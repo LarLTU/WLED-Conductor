@@ -13,6 +13,8 @@ export class EventLog extends EventEmitter {
   entries: LogEntry[] = [];
   private size = 0;
   private writing: Promise<void> = Promise.resolve();
+  /** Time zone for the timestamps printed to stdout; undefined = the server's. */
+  timeZone: () => string | undefined = () => undefined;
 
   /** @param file JSONL file to persist to; omit to keep the log in memory only. */
   constructor(private file?: string) {
@@ -48,7 +50,7 @@ export class EventLog extends EventEmitter {
   add(level: LogEntry['level'], msg: string) {
     const entry: LogEntry = { at: new Date().toISOString(), level, msg };
     this.push(entry);
-    const line = `${new Date().toLocaleString()}  ${level === 'info' ? '' : level.toUpperCase() + ': '}${msg}`;
+    const line = `${new Date().toLocaleString([], { timeZone: this.timeZone() })}  ${level === 'info' ? '' : level.toUpperCase() + ': '}${msg}`;
     (level === 'error' ? console.error : console.log)(line);
     this.persist(entry);
     this.emit('change');

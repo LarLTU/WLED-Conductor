@@ -2,15 +2,6 @@
 
 Planned features and follow-ups, roughly in priority order. Effort: S = small, M = medium, L = large.
 
-## Next up
-
-- [ ] **Time zone setting** (S–M)
-  - A time zone picker in Settings, defaulting to "Use the server's time zone" so existing setups don't change.
-  - The new zone applies at once, with no restart.
-  - Fixed-time schedules convert with the chosen zone in the schedule code, not through the process `TZ`, so daylight saving stays correct. Add DST tests for a non-server zone.
-  - Show a warning in Settings and on the schedule card when the browser's zone differs from the app's, e.g. "Your browser is on America/New_York but shows run on UTC. Set times will be off by 5 hours."
-  - Sun schedules don't depend on the time zone and need no change.
-
 ## Features
 
 - [ ] **Failure alerts** (M)

@@ -4,7 +4,7 @@ import { ActivityPage } from './components/ActivityPage';
 import { ControllersPage } from './components/ControllersPage';
 import { SettingsPage } from './components/SettingsPage';
 import { ShowsPage } from './components/ShowsPage';
-import { Toasts } from './ui';
+import { appZoneOf, setDisplayZone, Toasts } from './ui';
 
 const TABS = [
   { id: 'shows', label: 'Shows' },
@@ -33,6 +33,7 @@ export function App() {
     setTab(fromHash());
   };
 
+  if (snap) setDisplayZone(appZoneOf(snap));
   const offline = snap ? snap.controllers.filter((c) => !snap.statuses[c.id]?.online).length : 0;
 
   return (

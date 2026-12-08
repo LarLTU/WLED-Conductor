@@ -2,6 +2,7 @@
 // All sun math is done in UTC so daylight-saving changes don't matter.
 
 import type { Schedule, Settings } from '../shared/types.js';
+import { canonicalZone, localZone, wallClock, zonedTime } from '../shared/tz.js';
 
 const DAY_MS = 86_400_000;
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -83,16 +84,24 @@ export function parseHHMM(s: string): [number, number] | null {
   return [h, mi];
 }
 
-/** Candidate windows for fixed local times (uses the server's time zone). */
-function timeWindows(now: Date, startTime: string, stopTime: string): Window[] | null {
+/** The time zone the app runs on: the one chosen in Settings, else the server's. */
+export function appZone(settings: Settings): string {
+  // A saved zone this Node build doesn't know (shouldn't happen) falls back to the server's.
+  return (settings.timezone && canonicalZone(settings.timezone)) || localZone();
+}
+
+/** Candidate windows for fixed clock times in time zone `tz`. */
+function timeWindows(now: Date, startTime: string, stopTime: string, tz: string): Window[] | null {
   const s = parseHHMM(startTime);
   const e = parseHHMM(stopTime);
   if (!s || !e) return null;
+  const today = wallClock(now.getTime(), tz);
+  const at = (dayOffset: number, [h, mi]: [number, number]) => zonedTime(today.y, today.mo, today.d + dayOffset, h, mi, tz);
   const out: Window[] = [];
   for (let k = -1; k <= 1; k++) {
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() + k, s[0], s[1]);
-    let end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + k, e[0], e[1]);
-    if (end <= start) end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + k + 1, e[0], e[1]);
+    const start = at(k, s);
+    let end = at(k, e);
+    if (end <= start) end = at(k + 1, e);
     out.push({ start, end });
   }
   return out;
@@ -114,7 +123,7 @@ export function computeWindow(schedule: Schedule, settings: Settings, now: Date)
       break;
     }
     case 'times': {
-      const w = timeWindows(now, schedule.startTime, schedule.stopTime);
+      const w = timeWindows(now, schedule.startTime, schedule.stopTime, appZone(settings));
       if (!w) return { current: null, next: null, problem: 'Start and stop times must look like 17:30.' };
       windows = w;
       break;

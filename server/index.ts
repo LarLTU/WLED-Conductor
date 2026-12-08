@@ -12,6 +12,7 @@ import { Conductor } from './conductor.js';
 import { Devices } from './devices.js';
 import { Discovery } from './discovery.js';
 import { EventLog } from './log.js';
+import { appZone } from './schedule.js';
 import { Store } from './store.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,6 +38,7 @@ async function main() {
   const store = new Store(DATA_DIR);
   await store.load();
   const log = new EventLog(path.join(DATA_DIR, 'activity.jsonl'));
+  log.timeZone = () => appZone(store.data.settings);
   await log.load();
   if (store.loadProblem) log.error(store.loadProblem);
   store.on('save-error', (msg: string) => log.error(msg));
@@ -75,7 +77,7 @@ async function main() {
   conductor.start();
 
   await app.listen({ port: PORT, host: HOST });
-  log.info(`WLED Conductor ${version} listening on http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} (data in ${DATA_DIR}, time zone ${Intl.DateTimeFormat().resolvedOptions().timeZone})`);
+  log.info(`WLED Conductor ${version} listening on http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT} (data in ${DATA_DIR}, time zone ${appZone(store.data.settings)})`);
 
   const shutdown = async (sig: string) => {
     console.log(`${sig} received, shutting down`);

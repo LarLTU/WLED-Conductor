@@ -75,6 +75,8 @@ export interface Group {
 export interface Settings {
   latitude: number | null;
   longitude: number | null;
+  /** IANA time zone for set-time schedules and clock display; null = the server's zone. */
+  timezone: string | null;
 }
 
 export interface ControllerInfo {

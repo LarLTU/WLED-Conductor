@@ -2,7 +2,71 @@ import { Icon } from '../icons';
 import { useEffect, useState } from 'preact/hooks';
 import type { Snapshot } from '../../../shared/types';
 import { get, patch } from '../api';
-import { fmtWhen, toast, useAction } from '../ui';
+import { appZoneOf, fmtWhen, toast, useAction, zoneMismatch } from '../ui';
+
+/** Every IANA zone the browser knows, plus UTC and the saved zone if missing. */
+function zoneList(saved: string | null): string[] {
+  let zones: string[] = [];
+  try {
+    zones = Intl.supportedValuesOf('timeZone');
+  } catch {
+    // very old browser: only the saved zone and UTC
+  }
+  const set = new Set(zones);
+  set.add('UTC');
+  if (saved) set.add(saved);
+  return [...set].sort();
+}
+
+function TimeZoneCard({ snap }: { snap: Snapshot }) {
+  const { busy, run } = useAction();
+  const saved = snap.settings.timezone;
+  const zone = appZoneOf(snap);
+  const mismatch = zoneMismatch(zone);
+  const save = (tz: string | null) => run(() => patch('/api/settings', { timezone: tz }), `Time zone set to ${tz ?? snap.server.timezone}`);
+
+  return (
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Time zone</h2>
+          <div class="muted small">Used for “Set times” schedules and for every time shown in this app. Sunset and sunrise don't depend on it.</div>
+        </div>
+      </div>
+      <div class="stack">
+        <label class="field">
+          Time zone
+          <select value={saved ?? ''} disabled={busy} onChange={(e) => save((e.target as HTMLSelectElement).value || null)}>
+            <option value="">Server's time zone ({snap.server.timezone})</option>
+            {zoneList(saved).map((z) => (
+              <option key={z} value={z}>
+                {z.replace(/_/g, ' ')}
+              </option>
+            ))}
+          </select>
+        </label>
+        {mismatch ? (
+          <div class="notice warn">
+            <span style={{ flex: 1 }}>
+              {mismatch.text} Set times and the times shown here use {zone}.
+            </span>
+            {mismatch.browser !== saved && (
+              <button class="btn sm" disabled={busy} onClick={() => save(mismatch.browser)}>
+                Use {mismatch.browser}
+              </button>
+            )}
+          </div>
+        ) : null}
+        {!saved && (
+          <div class="muted small">
+            The server's time zone comes from <span class="mono">TZ</span> in Docker (for example <span class="mono">TZ=America/New_York</span>) or the
+            machine's own setting.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function SettingsPage({ snap }: { snap: Snapshot }) {
   const [lat, setLat] = useState(snap.settings.latitude?.toString() ?? '');
@@ -89,13 +153,11 @@ export function SettingsPage({ snap }: { snap: Snapshot }) {
         </div>
       </div>
 
+      <TimeZoneCard snap={snap} />
+
       <div class="card">
         <h2 style={{ marginBottom: 10 }}>Running the conductor</h2>
         <div class="stack small muted">
-          <div>
-            Server time zone: <b class="mono">{snap.server.timezone}</b>. Set times and the clock in the activity log use it. In Docker, set it with{' '}
-            <span class="mono">TZ=America/New_York</span>.
-          </div>
           <div>
             For the smoothest shows, set each controller's <b>boot preset</b> to your “Off” preset (Config → LED Preferences) and remove any WLED timers that
             start the playlist. The conductor turns the show on and off. A controller that reboots mid-show is put back on the right scene within a

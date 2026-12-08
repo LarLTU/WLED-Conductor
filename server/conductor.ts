@@ -11,7 +11,7 @@ import { buildStatePayload } from '../shared/look.js';
 import type { Group, GroupPhase, GroupRuntime, LookPatch, ShowStep } from '../shared/types.js';
 import type { Devices } from './devices.js';
 import type { EventLog } from './log.js';
-import { computeWindow, stepAt, stepOffsetMs, type StepPosition, type Window } from './schedule.js';
+import { appZone, computeWindow, stepAt, stepOffsetMs, type StepPosition, type Window } from './schedule.js';
 import type { Store } from './store.js';
 import { BadRequest } from './validate.js';
 
@@ -230,7 +230,7 @@ export class Conductor extends EventEmitter {
       // same start time, so the current scene isn't re-sent.
       const key = `${windowKey}|${pos.stepStart.getTime()}|${step.presetId}`;
       if (st.lastKey !== key) {
-        if (!wasShowing) this.log.info(`${g.name}: show ON${window.end ? ` until ${fmtTime(window.end)}` : ''}`);
+        if (!wasShowing) this.log.info(`${g.name}: show ON${window.end ? ` until ${fmtTime(window.end, appZone(this.store.data.settings))}` : ''}`);
         st.lastKey = key;
         st.lastResync.clear();
         this.log.info(`${g.name}: step ${pos.index + 1}/${g.steps.length} → preset ${step.presetId}${this.presetLabel(g, step.presetId)}`);
@@ -602,4 +602,4 @@ export class Conductor extends EventEmitter {
   }
 }
 
-const fmtTime = (d: Date) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const fmtTime = (d: Date, timeZone: string) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone });
