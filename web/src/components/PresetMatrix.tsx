@@ -93,7 +93,7 @@ function NumberingButton({ group, snap }: { group: Group; snap: Snapshot }) {
   const { busy, run } = useAction();
   const used = [...new Set([...group.steps.map((s) => s.presetId), ...(group.offAction.type === 'preset' ? [group.offAction.presetId] : [])])].sort((a, b) => a - b);
   const entry = (cid: string): PresetMapping => map[cid] ?? { offset: 0, overrides: {} };
-  const setEntry = (cid: string, m: PresetMapping) => setMap({ ...map, [cid]: m });
+  const setEntry = (cid: string, m: PresetMapping) => setMap((cur) => ({ ...cur, [cid]: m }));
 
   if (!open) {
     return (

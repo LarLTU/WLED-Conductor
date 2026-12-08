@@ -211,6 +211,7 @@ function GroupSettings({ group }: { group: Group }) {
       <label class="field" style={{ marginBottom: 16 }}>
         Resume a paused show
         <select
+          style={{ maxWidth: 320 }}
           value={group.resumeAfterMin ?? ''}
           disabled={busy}
           onChange={(e) => {

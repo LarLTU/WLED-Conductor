@@ -105,7 +105,7 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
       <div class="stack">
         <div class="segmented" role="radiogroup" aria-label="Send alerts to">
           {FORMATS.map((f) => (
-            <button key={f.id} role="radio" aria-checked={a.format === f.id} class={a.format === f.id ? 'on' : ''} onClick={() => setA({ ...a, format: f.id })}>
+            <button key={f.id} role="radio" aria-checked={a.format === f.id} class={a.format === f.id ? 'on' : ''} onClick={() => setA((cur) => ({ ...cur, format: f.id }))}>
               {f.label}
             </button>
           ))}
@@ -121,11 +121,11 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
         <label class="field">
           Alert when a controller has been offline or out of step for
           <div class="row tight">
-            <IntInput min={1} max={120} value={a.afterMinutes} onChange={(n) => setA({ ...a, afterMinutes: n })} />
+            <IntInput min={1} max={120} value={a.afterMinutes} onChange={(n) => setA((cur) => ({ ...cur, afterMinutes: n }))} />
             <span class="muted">minutes during a show</span>
           </div>
         </label>
-        <Switch checked={a.summary} onChange={(v) => setA({ ...a, summary: v })} label="Also send a short report when each show ends" />
+        <Switch checked={a.summary} onChange={(v) => setA((cur) => ({ ...cur, summary: v }))} label="Also send a short report when each show ends" />
         <div class="row tight">
           <button class="btn primary" disabled={busy || !dirty} onClick={() => run(() => patch('/api/settings', { alerts: next }), next.url ? 'Alerts saved' : 'Alerts turned off')}>
             Save
@@ -164,13 +164,13 @@ function MqttCard({ snap }: { snap: Snapshot }) {
             type="text"
             placeholder="mqtt://192.168.1.10:1883"
             value={m.url ?? ''}
-            onInput={(e) => setM({ ...m, url: (e.target as HTMLInputElement).value.trim() || null })}
+            onInput={(e) => setM((cur) => ({ ...cur, url: (e.target as HTMLInputElement).value.trim() || null }))}
           />
         </label>
         <div class="row">
           <label class="field">
             User name
-            <input type="text" autoComplete="off" value={m.username} onInput={(e) => setM({ ...m, username: (e.target as HTMLInputElement).value })} />
+            <input type="text" autoComplete="off" value={m.username} onInput={(e) => setM((cur) => ({ ...cur, username: (e.target as HTMLInputElement).value }))} />
           </label>
           <label class="field">
             Password
@@ -179,15 +179,15 @@ function MqttCard({ snap }: { snap: Snapshot }) {
               autoComplete="new-password"
               value={m.password}
               onFocus={(e) => m.password === '********' && (e.target as HTMLInputElement).select()}
-              onInput={(e) => setM({ ...m, password: (e.target as HTMLInputElement).value })}
+              onInput={(e) => setM((cur) => ({ ...cur, password: (e.target as HTMLInputElement).value }))}
             />
           </label>
           <label class="field">
             Topic prefix
-            <input type="text" value={m.prefix} onInput={(e) => setM({ ...m, prefix: (e.target as HTMLInputElement).value.trim() })} />
+            <input type="text" value={m.prefix} onInput={(e) => setM((cur) => ({ ...cur, prefix: (e.target as HTMLInputElement).value.trim() }))} />
           </label>
         </div>
-        <Switch checked={m.homeAssistant} onChange={(v) => setM({ ...m, homeAssistant: v })} label="Add each group to Home Assistant automatically (MQTT discovery)" />
+        <Switch checked={m.homeAssistant} onChange={(v) => setM((cur) => ({ ...cur, homeAssistant: v }))} label="Add each group to Home Assistant automatically (MQTT discovery)" />
         {status.error && saved.url && !status.connected && <div class="notice bad">{status.error}</div>}
         <div class="muted small">
           Each group gets a Show switch, Pause, Resume and Next buttons, and status sensors. Other tools can send <span class="mono">start</span>,{' '}

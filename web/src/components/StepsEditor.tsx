@@ -107,7 +107,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
           A season with no steps is skipped, so the everyday steps keep playing on its dates. Add steps to give {season.name} its own show.
         </div>
       )}
-      {!season && group.seasons.length > 0 && (
+      {view === null && group.seasons.length > 0 && (
         <div class="muted small" style={{ marginBottom: 10 }}>
           These play on dates outside every season.
         </div>
