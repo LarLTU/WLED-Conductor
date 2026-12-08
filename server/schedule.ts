@@ -120,10 +120,44 @@ export function computeWindow(schedule: Schedule, settings: Settings, now: Date)
       break;
     }
   }
-  windows.sort((a, b) => a.start.getTime() - b.start.getTime());
-  const current = windows.find((w) => w.start <= now && (w.end === null || now < w.end)) ?? null;
-  const next = windows.find((w) => w.start > now) ?? null;
+  const merged = mergeWindows(windows);
+  const current = merged.find((w) => w.start <= now && (w.end === null || now < w.end)) ?? null;
+  const next = merged.find((w) => w.start > now) ?? null;
+  if (!current && !next && schedule.mode === 'sun') {
+    // Blame the offsets only if they are set and the same schedule without them
+    // would have a show now or later.
+    const noOffsets = schedule.startOffsetMin === 0 && schedule.stopOffsetMin === 0;
+    const polar = noOffsets || !sunWindows(now, settings.latitude!, settings.longitude!, 0, 0).some((w) => w.end === null || w.end > now);
+    return {
+      current,
+      next,
+      problem: polar
+        ? "The sun doesn't set or doesn't rise at your location right now, so there is no sunset → sunrise show. Use Set times instead."
+        : 'With these offsets the show would stop before it starts. Check the start and stop offsets.',
+    };
+  }
   return { current, next };
+}
+
+/**
+ * Sort windows and join any that overlap (possible with large offsets). Only a
+ * few days of candidates are computed, so the true start of a run of joined
+ * windows is unknown; it is pinned to the epoch (like "always") so the show's
+ * position doesn't jump every day. Windows that merely touch stay separate.
+ */
+function mergeWindows(windows: Window[]): Window[] {
+  const sorted = [...windows].sort((a, b) => a.start.getTime() - b.start.getTime());
+  const out: Window[] = [];
+  for (const w of sorted) {
+    const last = out[out.length - 1];
+    if (last && (last.end === null || w.start < last.end)) {
+      last.start = new Date(0);
+      if (last.end !== null && (w.end === null || w.end > last.end)) last.end = w.end;
+      continue;
+    }
+    out.push({ ...w });
+  }
+  return out;
 }
 
 export interface StepPosition {

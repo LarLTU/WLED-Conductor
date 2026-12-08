@@ -36,7 +36,8 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
     sub = rt?.nextStart && rt.nextStop ? `Runs until ${fmtWhen(rt.nextStop, now)}` : '';
   } else if (phase === 'hold') {
     title = rt?.hold?.reason ?? 'On hold';
-    sub = `Since ${fmtClock(rt?.hold?.since)}. The conductor isn't touching the lights, and resumes on its own when the next show starts.`;
+    const autoResume = group.schedule.mode === 'sun' || group.schedule.mode === 'times';
+    sub = `Since ${fmtClock(rt?.hold?.since)}. The conductor isn't touching the lights${autoResume ? ', and resumes on its own when the next show starts' : ' until you press Resume'}.`;
   } else if (phase === 'disabled') {
     title = 'Hands off';
     sub = 'The conductor is leaving these controllers alone. Turn it on when the show is set up.';
@@ -128,11 +129,11 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
           else if (!st.state) label = 'Connecting…';
           else {
             const ps = st.state.ps > 0 ? `${st.state.ps} · ${st.presets.find((p) => p.id === st.state!.ps)?.name ?? ''}` : st.state.fxName ?? 'Custom';
-            label = st.state.on ? ps : 'Off';
+            label = rt?.notes?.[cid] ?? (st.state.on ? ps : 'Off');
             dot = phase === 'show' ? (inSync ? 'ok' : 'warn pulse') : 'ok';
           }
           return (
-            <div class="member" key={cid} title={phase === 'show' && st?.online && !inSync ? 'Syncing…' : undefined}>
+            <div class="member" key={cid} title={phase === 'show' && st?.online && !inSync ? (rt?.notes?.[cid] ?? 'Syncing…') : undefined}>
               <span class={`dot ${dot}`} />
               <div style={{ minWidth: 0 }}>
                 <div class="name">{c?.name ?? 'Unknown'}</div>

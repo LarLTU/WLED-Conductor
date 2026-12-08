@@ -143,6 +143,8 @@ export interface GroupRuntime {
   presetId: number | null;
   /** Per controller: is it showing what the conductor expects right now? */
   inSync: Record<string, boolean>;
+  /** Per controller: why it can't be synced (e.g. "Preset 4 is missing"). */
+  notes: Record<string, string>;
   hold: { since: string; reason: string } | null;
   playingManually: boolean;
   /** Why the schedule can't run (e.g. no location set). */
@@ -153,6 +155,8 @@ export interface LogEntry {
   at: string;
   level: 'info' | 'warn' | 'error';
   msg: string;
+  /** Number of identical consecutive messages folded into this entry (at = the latest). */
+  count?: number;
 }
 
 export interface BackupEntry {
@@ -174,7 +178,7 @@ export interface Snapshot {
   sun: { sunset: string; sunrise: string } | null;
   log: LogEntry[];
   discovery: { enabled: boolean; scanning: boolean; subnets: string[] };
-  server: { version: string; timezone: string };
+  server: { version: string; timezone: string; /** Set when the saved setup had to be recovered at startup. */ notice: string | null };
 }
 
 /** Effect and palette lists, read from one of a group's controllers. */

@@ -8,14 +8,21 @@ import { Collapse, Slider, toastError, useAction } from '../ui';
 export function ManualControls({ group, rt, presets }: { group: Group; rt: GroupRuntime | undefined; presets: Map<number, PresetRow> }) {
   const { busy, run } = useAction();
   const options = [...presets.values()];
-  const [preset, setPreset] = useState<number>(options[0]?.id ?? 1);
+  const [picked, setPreset] = useState<number | null>(null);
+  // Presets load after the first render; fall back to the first one that exists.
+  const preset = picked !== null && options.some((p) => p.id === picked) ? picked : (options[0]?.id ?? 1);
   const act = (body: Record<string, unknown>) => run(() => post(`/api/groups/${group.id}/actions`, body));
   const live = rt?.phase === 'show';
 
   return (
     <Collapse title="Test & manual control" right={rt?.phase === 'hold' ? <span class="badge hold">on hold</span> : null}>
       <div class="stack">
-        {live && <div class="notice">Using these puts the show on hold so it won't undo your changes. Press Resume when you're done, or it resumes by itself at the next show.</div>}
+        {live && (
+          <div class="notice">
+            Using these puts the show on hold so it won't undo your changes. Press Resume when you're done
+            {group.schedule.mode === 'sun' || group.schedule.mode === 'times' ? ', or it resumes by itself at the next show' : ''}.
+          </div>
+        )}
         <div class="row">
           <button class="btn" disabled={busy} onClick={() => act({ action: 'power', on: true })}>
             Power on

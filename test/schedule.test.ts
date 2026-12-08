@@ -80,3 +80,31 @@ test('stepAt walks through the show and loops', () => {
   assert.equal(stepAt([], t0, t0), null);
   assert.equal(stepOffsetMs(durs, 3), 210_000);
 });
+
+test('polar night explains why there is no sunset → sunrise show', () => {
+  const r = computeWindow(sun(), { latitude: 78.2, longitude: 15.6 }, new Date('2026-12-07T12:00:00Z')); // Svalbard
+  assert.equal(r.current, null);
+  assert.equal(r.next, null);
+  assert.match(r.problem ?? '', /doesn't set or doesn't rise/);
+});
+
+test('overlapping nights merge into one window whose start stays put from day to day', () => {
+  // Sunset to sunrise +12 h overlaps the next night in December.
+  const s = sun({ startOffsetMin: 0, stopOffsetMin: 720 });
+  const before = computeWindow(s, HOME, new Date('2026-12-06T23:30:00Z'));
+  const after = computeWindow(s, HOME, new Date('2026-12-07T00:30:00Z')); // across midnight UTC
+  assert.ok(before.current && after.current);
+  assert.equal(before.current.start.getTime(), after.current.start.getTime());
+});
+
+test('fixed times with the same start and stop give one window per day', () => {
+  const r = computeWindow({ mode: 'times', startOffsetMin: 0, stopOffsetMin: 0, startTime: '17:00', stopTime: '17:00' }, HOME, new Date(2026, 11, 7, 18, 0));
+  assert.ok(r.current);
+  assert.equal(r.current.start.getTime(), new Date(2026, 11, 7, 17, 0).getTime());
+});
+
+test('polar transition day is explained as polar, not as bad offsets', () => {
+  const r = computeWindow(sun({ startOffsetMin: 0, stopOffsetMin: 0 }), { latitude: 69.65, longitude: 18.96 }, new Date('2026-11-27T12:00:00Z')); // Tromsø
+  assert.equal(r.next, null);
+  assert.match(r.problem ?? '', /doesn't set or doesn't rise/);
+});

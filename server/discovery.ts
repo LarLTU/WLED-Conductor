@@ -28,7 +28,13 @@ export class Discovery extends EventEmitter {
   start() {
     if (!this.enabled) return;
     try {
-      this.bonjour = new Bonjour();
+      // Without an error callback, bonjour-service throws socket errors (e.g. port 5353
+      // unavailable) as uncaught exceptions.
+      this.bonjour = new Bonjour({}, (err: Error) => {
+        console.error('mDNS discovery stopped:', err.message);
+        this.enabled = false;
+        this.emit('change');
+      });
       this.browser = this.bonjour.find({ type: 'wled' }, (svc) => {
         const ip = svc.addresses?.find((a) => /^\d+\.\d+\.\d+\.\d+$/.test(a)) ?? svc.referer?.address;
         if (!ip) return;

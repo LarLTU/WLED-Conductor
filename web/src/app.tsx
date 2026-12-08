@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { useLive } from './api';
+import { post, useLive } from './api';
 import { ActivityPage } from './components/ActivityPage';
 import { ControllersPage } from './components/ControllersPage';
 import { SettingsPage } from './components/SettingsPage';
@@ -66,6 +66,14 @@ export function App() {
         </div>
       ) : (
         <main>
+          {snap.server.notice && (
+            <div class="notice bad" style={{ marginBottom: 16 }}>
+              <span style={{ flex: 1 }}>{snap.server.notice}</span>
+              <button class="btn sm" onClick={() => void post('/api/notice/dismiss', {}).catch(() => {})}>
+                Dismiss
+              </button>
+            </div>
+          )}
           {tab === 'shows' && <ShowsPage snap={snap} goto={goto} />}
           {tab === 'controllers' && <ControllersPage snap={snap} />}
           {tab === 'activity' && <ActivityPage snap={snap} />}

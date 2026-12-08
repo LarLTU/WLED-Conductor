@@ -13,11 +13,14 @@ import type { Devices } from './devices.js';
 import type { EventLog } from './log.js';
 import { computeWindow, stepAt, stepOffsetMs, type StepPosition, type Window } from './schedule.js';
 import type { Store } from './store.js';
+import { BadRequest } from './validate.js';
 
 /** Don't judge a controller until this long after we last sent it something. */
 const SETTLE_MS = 3000;
 /** Delay before applying the master brightness, so it lands after the preset loads. */
 const BRIGHTNESS_DELAY_MS = 600;
+/** Wait this long before retrying an off command that couldn't be delivered. */
+const OFF_RETRY_MS = 5000;
 
 interface EngineState {
   lastKey: string | null;
@@ -32,6 +35,12 @@ interface EngineState {
   inSync: Record<string, boolean>;
   /** Whether the show was running on the previous tick (for ON/OFF log lines). */
   showing: boolean;
+  /** Off phase: controllers that have been sent the off command since they last came online. */
+  offSent: Set<string>;
+  /** Off commands that failed and are waiting to be retried. */
+  offFailed: Set<string>;
+  /** Per controller notes shown in the UI (e.g. "preset 4 missing"). */
+  notes: Record<string, string>;
   problem?: string;
 }
 
@@ -39,6 +48,9 @@ export class Conductor extends EventEmitter {
   private engine = new Map<string, EngineState>();
   private timer: NodeJS.Timeout | null = null;
   private quickTick: NodeJS.Timeout | null = null;
+  private boundaryTimer: NodeJS.Timeout | null = null;
+  /** When the engine last ran (for the health check). */
+  lastTickAt = 0;
 
   constructor(
     private store: Store,
@@ -59,13 +71,31 @@ export class Conductor extends EventEmitter {
       }, 100);
     };
     this.devices.on('state', soon);
-    this.devices.on('online', soon);
+    this.devices.on('online', (id: string) => {
+      // A controller that just came back is fixed right away, not after the re-sync interval.
+      for (const st of this.engine.values()) st.lastResync.delete(id);
+      soon();
+    });
+    this.devices.on('offline', (id: string) => {
+      // It may come back in its boot state, so it needs the off command again.
+      for (const st of this.engine.values()) st.offSent.delete(id);
+    });
+    this.devices.on('rebooted', (id: string) => {
+      // Rebooted without being gone long enough to count as offline: it is in its
+      // boot state now, so treat it like a controller that just came back.
+      for (const st of this.engine.values()) {
+        st.offSent.delete(id);
+        st.lastResync.delete(id);
+      }
+      soon();
+    });
     this.tick();
   }
 
   stop() {
     if (this.timer) clearInterval(this.timer);
     if (this.quickTick) clearTimeout(this.quickTick);
+    if (this.boundaryTimer) clearTimeout(this.boundaryTimer);
   }
 
   private es(groupId: string): EngineState {
@@ -83,6 +113,9 @@ export class Conductor extends EventEmitter {
         warned: new Set(),
         inSync: {},
         showing: false,
+        offSent: new Set(),
+        offFailed: new Set(),
+        notes: {},
       };
       this.engine.set(groupId, s);
     }
@@ -100,7 +133,28 @@ export class Conductor extends EventEmitter {
         this.log.error(`${g.name}: ${(err as Error).message}`);
       }
     }
+    this.lastTickAt = Date.now();
+    this.scheduleBoundary(now);
     this.emit('change');
+  }
+
+  /** Tick exactly at the next step change or show start/end when it is less than a second away. */
+  private scheduleBoundary(now: Date) {
+    let soonest = Infinity;
+    for (const st of this.engine.values()) {
+      for (const d of [st.pos?.stepEnd, st.window?.end, st.next?.start]) {
+        const ms = d ? d.getTime() - now.getTime() : Infinity;
+        if (ms > 0 && ms < soonest) soonest = ms;
+      }
+    }
+    if (this.boundaryTimer) clearTimeout(this.boundaryTimer);
+    this.boundaryTimer = null;
+    if (soonest <= 1000) {
+      this.boundaryTimer = setTimeout(() => {
+        this.boundaryTimer = null;
+        this.tick();
+      }, soonest + 5);
+    }
   }
 
   private tickGroup(g: Group, now: Date) {
@@ -109,6 +163,18 @@ export class Conductor extends EventEmitter {
     const sched = computeWindow(g.schedule, this.store.data.settings, now);
     st.problem = sched.problem;
     st.next = sched.next;
+
+    // A hold is released automatically when a scheduled show starts after it was
+    // placed, so a forgotten "pause" never costs a night. The scheduled show then
+    // plays from its own start, even if the hold was placed on a manually started show.
+    if (rt.hold && g.enabled && sched.current && sched.current.start.getTime() > Date.parse(rt.hold.since)) {
+      this.store.update(() => {
+        rt.hold = null;
+        rt.forced = null;
+        rt.anchor = null;
+      });
+      this.log.info(`${g.name}: hold released, show starting`);
+    }
 
     // "Start show now" runs until stopped, or until the scheduled show it ran into ends.
     let window = sched.current;
@@ -122,13 +188,6 @@ export class Conductor extends EventEmitter {
     }
     st.window = window;
     const windowKey = window ? window.start.toISOString() : null;
-
-    // A hold is released automatically when the next show starts, so a forgotten
-    // "pause" never costs a night.
-    if (rt.hold && window && g.enabled && rt.hold.windowKey !== windowKey) {
-      this.store.update(() => (rt.hold = null));
-      this.log.info(`${g.name}: hold released, show starting`);
-    }
     if (rt.anchor && rt.anchor.windowKey !== windowKey) this.store.update(() => (rt.anchor = null));
 
     const members = g.controllerIds;
@@ -146,6 +205,7 @@ export class Conductor extends EventEmitter {
       st.pos = null;
       st.step = null;
       st.inSync = {};
+      st.notes = {};
     }
 
     if (phase === 'show' && window) {
@@ -166,7 +226,9 @@ export class Conductor extends EventEmitter {
       }
       const step = g.steps[pos.index];
       st.step = step;
-      const key = `${windowKey}|${pos.cycle}|${pos.index}|${step.presetId}`;
+      // Identifies this step instance. Re-anchoring after a steps edit keeps the
+      // same start time, so the current scene isn't re-sent.
+      const key = `${windowKey}|${pos.stepStart.getTime()}|${step.presetId}`;
       if (st.lastKey !== key) {
         if (!wasShowing) this.log.info(`${g.name}: show ON${window.end ? ` until ${fmtTime(window.end)}` : ''}`);
         st.lastKey = key;
@@ -182,13 +244,46 @@ export class Conductor extends EventEmitter {
     if (phase === 'off') {
       if (st.lastKey !== 'off') {
         st.lastKey = 'off';
+        st.offSent.clear();
         this.log.info(`${g.name}: ${wasShowing ? 'show OFF' : 'outside show hours, turning off'}`);
-        this.sendOff(g);
       }
+      this.sendOffPending(g, st);
+      return;
+    }
+
+    // "Stopped by user" during show hours: keep the lights off, including on
+    // controllers that come back later, but otherwise hands off.
+    if (phase === 'hold' && rt.hold?.lightsOff) {
+      if (st.lastKey !== 'hold-off') {
+        st.lastKey = 'hold-off';
+        st.offSent.clear();
+      }
+      this.sendOffPending(g, st);
       return;
     }
 
     st.lastKey = phase; // disabled / empty / hold: hands off
+  }
+
+  /**
+   * Send the off command to every online member that hasn't had it since it
+   * last came online, including ones that were offline when the show ended or
+   * that reboot during the day.
+   */
+  private sendOffPending(g: Group, st: EngineState) {
+    for (const id of this.onlineMembers(g)) {
+      if (st.offSent.has(id)) continue;
+      st.offSent.add(id);
+      st.offFailed.delete(id);
+      void this.sendTo(id, this.offBody(g), st).then((ok) => {
+        if (ok) return;
+        // Not delivered (e.g. it's rebooting): try again in a few seconds.
+        st.offFailed.add(id);
+        setTimeout(() => {
+          if (st.offFailed.delete(id)) st.offSent.delete(id);
+        }, OFF_RETRY_MS).unref?.();
+      });
+    }
   }
 
   private presetLabel(g: Group, presetId: number): string {
@@ -203,39 +298,62 @@ export class Conductor extends EventEmitter {
     return g.controllerIds.filter((id) => this.devices.get(id)?.online);
   }
 
-  private async sendTo(id: string, body: Record<string, unknown>, st?: EngineState) {
+  /** Send a command; resolves false if it could not be delivered. */
+  private async sendTo(id: string, body: Record<string, unknown>, st?: EngineState): Promise<boolean> {
     const conn = this.devices.get(id);
-    if (!conn) return;
+    if (!conn) return false;
     st?.lastSent.set(id, Date.now());
     try {
       await conn.send(body);
+      return true;
     } catch (err) {
       this.log.warn(`${this.devices.nameOf(id)}: could not send (${(err as Error).message})`);
+      return false;
     }
+  }
+
+  /** Whether a preset turns the lights off on this controller (its saved state has "on": false). */
+  private presetTurnsOff(id: string, presetId: number): boolean {
+    return this.devices.get(id)?.rawPresets?.[String(presetId)]?.on === false;
+  }
+
+  /** Whether the controller's presets are loaded and don't include this one. */
+  private presetMissing(id: string, presetId: number): boolean {
+    const conn = this.devices.get(id);
+    return !!conn?.rawPresets && !conn.presets.some((p) => p.id === presetId);
   }
 
   private applyStep(g: Group, step: ShowStep, ids: string[]) {
     const st = this.es(g.id);
-    // udpn.nn: don't let controllers rebroadcast this over WLED UDP sync; we tell each one directly.
-    const body = { on: true, ps: step.presetId, udpn: { nn: true } };
-    for (const id of ids) void this.sendTo(id, body, st);
-    if (g.brightness != null) this.applyBrightnessLater(g, ids);
+    const briIds: string[] = [];
     for (const id of ids) {
-      const conn = this.devices.get(id);
+      const off = this.presetTurnsOff(id, step.presetId);
+      // udpn.nn: don't let controllers rebroadcast this over WLED UDP sync; we tell each one directly.
+      const body = off ? { ps: step.presetId, udpn: { nn: true } } : { on: true, ps: step.presetId, udpn: { nn: true } };
+      void this.sendTo(id, body, st);
+      if (!off) briIds.push(id);
       const key = `missing:${step.presetId}:${id}`;
-      if (conn?.rawPresets && !conn.presets.some((p) => p.id === step.presetId) && !st.warned.has(key)) {
+      if (this.presetMissing(id, step.presetId) && !st.warned.has(key)) {
         st.warned.add(key);
         this.log.warn(`${g.name}: preset ${step.presetId} does not exist on ${this.devices.nameOf(id)}`);
       }
     }
+    if (g.brightness != null && briIds.length) this.applyBrightnessLater(g, briIds, st.lastKey);
   }
 
-  private applyBrightnessLater(g: Group, ids: string[]) {
+  /**
+   * Master brightness goes out shortly after the preset, so it lands after the
+   * preset has loaded. It is dropped if the show stopped or moved on meanwhile:
+   * WLED treats a bare brightness as "turn on".
+   */
+  private applyBrightnessLater(g: Group, ids: string[], key: string | null) {
     const bri = g.brightness;
     setTimeout(() => {
+      const st = this.engine.get(g.id);
       const current = this.store.data.groups.find((x) => x.id === g.id);
-      if (!current || current.brightness !== bri || bri == null) return;
-      for (const id of ids) void this.sendTo(id, { bri, udpn: { nn: true } }, this.es(g.id));
+      if (!st || !current || st.phase !== 'show' || st.lastKey !== key) return;
+      if (bri == null || current.brightness !== bri) return;
+      for (const id of ids) void this.sendTo(id, { bri, udpn: { nn: true } }, st);
     }, BRIGHTNESS_DELAY_MS);
   }
 
@@ -252,10 +370,17 @@ export class Conductor extends EventEmitter {
       // Wait for fresh state after a command (HTTP-polled controllers report every 5 s).
       if (conn.stateAt < sent && now - sent < 20000) continue;
 
-      const raw = conn.rawPresets?.[String(step.presetId)];
+      if (this.presetMissing(id, step.presetId)) {
+        // Re-sending can't fix a preset that doesn't exist; it was logged once in applyStep.
+        st.inSync[id] = false;
+        st.notes[id] = `Preset ${step.presetId} is missing`;
+        continue;
+      }
+      delete st.notes[id];
       const isPlaylist = conn.presets.find((p) => p.id === step.presetId)?.playlist ?? false;
-      const expectOn = !(raw && raw.on === false);
-      const presetOk = isPlaylist || conn.state.ps === step.presetId;
+      const expectOn = !this.presetTurnsOff(id, step.presetId);
+      // While a playlist runs, ps is its current entry and pl is the playlist itself.
+      const presetOk = isPlaylist ? conn.state.pl === step.presetId : conn.state.ps === step.presetId;
       const onOk = conn.state.on === expectOn;
       const briOk = g.brightness == null || !expectOn || conn.state.bri === g.brightness;
       const ok = presetOk && onOk;
@@ -277,11 +402,14 @@ export class Conductor extends EventEmitter {
     }
   }
 
+  private offBody(g: Group): Record<string, unknown> {
+    return g.offAction.type === 'preset' ? { ps: g.offAction.presetId, udpn: { nn: true } } : { on: false, udpn: { nn: true } };
+  }
+
+  /** One-off "lights off" to the members that are online now. */
   private sendOff(g: Group) {
     const st = this.es(g.id);
-    const body =
-      g.offAction.type === 'preset' ? { ps: g.offAction.presetId, udpn: { nn: true } } : { on: false, udpn: { nn: true } };
-    for (const id of this.onlineMembers(g)) void this.sendTo(id, body, st);
+    for (const id of this.onlineMembers(g)) void this.sendTo(id, this.offBody(g), st);
   }
 
   // ------------------------------------------------------------ manual actions
@@ -295,10 +423,9 @@ export class Conductor extends EventEmitter {
   hold(groupId: string, reason: string) {
     const g = this.group(groupId);
     const rt = this.store.runtimeFor(groupId);
-    const st = this.es(groupId);
-    const windowKey = st.window ? st.window.start.toISOString() : null;
     if (!rt.hold) this.log.info(`${g.name}: on hold (${reason})`);
-    this.store.update(() => (rt.hold = { since: new Date().toISOString(), reason, windowKey }));
+    // Keep the original start time if already on hold, so the release rule still applies.
+    this.store.update(() => (rt.hold = { since: rt.hold?.since ?? new Date().toISOString(), reason }));
     this.tick();
   }
 
@@ -333,31 +460,35 @@ export class Conductor extends EventEmitter {
     const g = this.group(groupId);
     const rt = this.store.runtimeFor(groupId);
     const st = this.es(groupId);
-    const wasForced = !!rt.forced;
     this.store.update(() => {
       rt.forced = null;
       rt.anchor = null;
     });
     const sched = computeWindow(g.schedule, this.store.data.settings, new Date());
-    if (sched.current) {
-      // Inside scheduled hours: hold until the next show so it doesn't restart.
-      this.store.update(() => (rt.hold = { since: new Date().toISOString(), reason: 'Stopped by user', windowKey: sched.current!.start.toISOString() }));
-      this.log.info(`${g.name}: stopped by user until the next show`);
-      this.sendOff(g);
-      st.lastKey = 'hold';
-    } else {
-      this.log.info(`${g.name}: stopped by user`);
-      // A manually started show turns off on the next tick (phase goes show -> off).
-      if (!wasForced) this.sendOff(g);
+    if (sched.current && g.enabled) {
+      // Inside scheduled hours: hold (with the lights kept off) so it doesn't restart.
+      this.store.update(() => (rt.hold = { since: new Date().toISOString(), reason: 'Stopped by user', lightsOff: true }));
+      const scheduled = g.schedule.mode === 'sun' || g.schedule.mode === 'times';
+      this.log.info(`${g.name}: stopped by user ${scheduled ? 'until the next show' : '(press Start to play again)'}`);
+      st.lastKey = null;
+      this.tick();
+      return;
     }
+    this.store.update(() => (rt.hold = null));
+    this.log.info(`${g.name}: stopped by user`);
+    // Re-enter the off phase so every member gets the off command, including
+    // ones that come online later.
+    st.lastKey = null;
     this.tick();
+    // Paused or empty groups don't run the off phase; turn off what's there now.
+    if (st.phase !== 'off') this.sendOff(g);
   }
 
   /** Jump `delta` steps forward/back, or to an absolute index. */
   skip(groupId: string, opts: { delta?: number; index?: number }) {
     const g = this.group(groupId);
     const st = this.es(groupId);
-    if (st.phase !== 'show' || !st.pos || !st.window || g.steps.length === 0) throw new Error('The show is not running');
+    if (st.phase !== 'show' || !st.pos || !st.window || g.steps.length === 0) throw new BadRequest('The show is not running');
     const n = g.steps.length;
     const target = opts.index !== undefined ? opts.index : st.pos.index + (opts.delta ?? 1);
     const idx = ((target % n) + n) % n;
@@ -393,9 +524,51 @@ export class Conductor extends EventEmitter {
   brightnessChanged(groupId: string) {
     const g = this.group(groupId);
     const st = this.es(groupId);
-    if (st.phase === 'show' && g.brightness != null) {
-      for (const id of this.onlineMembers(g)) void this.sendTo(id, { bri: g.brightness, udpn: { nn: true } }, st);
+    if (st.phase === 'show' && g.brightness != null && st.step) {
+      for (const id of this.onlineMembers(g)) {
+        // A bare brightness turns the lights on, so skip controllers whose current preset is "off".
+        if (this.presetTurnsOff(id, st.step.presetId)) continue;
+        void this.sendTo(id, { bri: g.brightness, udpn: { nn: true } }, st);
+      }
     }
+  }
+
+  /** The step that is playing now, so an edit to the steps can keep it playing. */
+  currentStepRef(groupId: string): { stepId: string; stepStartMs: number } | null {
+    const st = this.es(groupId);
+    if (st.phase !== 'show' || !st.pos || !st.step) return null;
+    return { stepId: st.step.id, stepStartMs: st.pos.stepStart.getTime() };
+  }
+
+  /**
+   * The steps were edited. If the step that was playing still exists, keep it
+   * playing from where it was (it is only re-sent if its preset changed);
+   * otherwise re-apply whatever step the show is on now.
+   */
+  stepsEdited(groupId: string, ref: { stepId: string; stepStartMs: number } | null) {
+    const g = this.group(groupId);
+    const st = this.es(groupId);
+    const i = ref ? g.steps.findIndex((s) => s.id === ref.stepId) : -1;
+    if (ref && i >= 0 && st.window) {
+      const at = ref.stepStartMs - stepOffsetMs(g.steps.map((s) => s.duration), i);
+      const rt = this.store.runtimeFor(groupId);
+      this.store.update(() => (rt.anchor = { at: new Date(at).toISOString(), windowKey: st.window!.start.toISOString() }));
+    } else if (st.phase === 'show') {
+      st.lastKey = null; // the playing step is gone: apply whatever is current now
+    }
+    this.tick();
+  }
+
+  /**
+   * The schedule or location changed. Restart any hold's clock so that the edit
+   * itself doesn't count as "a new show started" and release it.
+   */
+  scheduleEdited(groupIds: string[]) {
+    for (const id of groupIds) {
+      const rt = this.store.runtimeFor(id);
+      if (rt.hold) this.store.update(() => (rt.hold!.since = new Date().toISOString()));
+    }
+    this.tick();
   }
 
   /** Called when group settings change in a way that should re-apply the current step. */
@@ -419,6 +592,7 @@ export class Conductor extends EventEmitter {
         stepEndsAt: st.pos?.stepEnd.toISOString() ?? null,
         presetId: st.step?.presetId ?? null,
         inSync: { ...st.inSync },
+        notes: { ...st.notes },
         hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason } : null,
         playingManually: !!rt.forced,
         problem: st.problem ?? null,

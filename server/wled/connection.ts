@@ -12,6 +12,8 @@ import type { ControllerInfo, ControllerLiveState, ControllerStatus, PresetSumma
 import { getJson, postState, summarizePresets, type RawPresets } from './client.js';
 
 const POLL_MS = 5000;
+/** After an HTTP command, read the state back this much later (WLED loads presets asynchronously). */
+const HTTP_READBACK_MS = 1000;
 const HTTP_ONLINE_GRACE_MS = 12000;
 const WS_IDLE_TIMEOUT_MS = 35000;
 const WS_PING_MS = 15000;
@@ -59,7 +61,8 @@ export class DeviceConnection extends EventEmitter {
   private pollTimer: NodeJS.Timeout | null = null;
   private pingTimer: NodeJS.Timeout | null = null;
   private lastWsMessage = 0;
-  private lastHttpOk = 0;
+  /** When the socket last dropped; the offline grace counts from here too. */
+  private wsDownAt = 0;
   private presetsModified: number | null = null;
   private fetchingPresets = false;
   private stopped = false;
@@ -116,8 +119,10 @@ export class DeviceConnection extends EventEmitter {
       await new Promise<void>((resolve, reject) => this.ws!.send(JSON.stringify(body), (err) => (err ? reject(err) : resolve())));
       return;
     }
-    const res = await postState(this.host, { ...body, v: true });
-    if (res && typeof res === 'object') this.applyState(res as RawState);
+    await postState(this.host, body);
+    // The reply to a POST still shows the previous preset, because WLED applies
+    // presets on its next loop. Read the state back shortly instead.
+    setTimeout(() => void this.poll(), HTTP_READBACK_MS);
   }
 
   async refreshPresets(): Promise<PresetSummary[]> {
@@ -190,6 +195,7 @@ export class DeviceConnection extends EventEmitter {
     const onDown = (why?: string) => {
       if (this.ws !== ws) return;
       this.ws = null;
+      this.wsDownAt = Date.now();
       if (this.pingTimer) clearInterval(this.pingTimer);
       this.pingTimer = null;
       if (this.transport === 'ws') this.transport = null;
@@ -219,14 +225,23 @@ export class DeviceConnection extends EventEmitter {
     }
     try {
       const res = await getJson<{ state?: RawState; info?: RawInfo }>(this.host, '/json/si', 3000);
-      this.lastHttpOk = Date.now();
+      const wasOnline = this.online;
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) this.transport = 'http';
       if (res.info) this.applyInfo(res.info);
       if (res.state) this.applyState(res.state);
       this.setOnline(true);
+      // Back after being offline (e.g. a reboot): try the live socket again soon
+      // instead of waiting out the backoff.
+      if (!wasOnline && !this.ws && !this.stopped) {
+        if (this.wsRetryTimer) clearTimeout(this.wsRetryTimer);
+        this.wsRetryDelay = 2000;
+        this.wsRetryTimer = setTimeout(() => this.connectWs(), 1000);
+      }
     } catch (err) {
       this.error = (err as Error).message.replace(`${this.host}: `, '');
-      if (Date.now() - this.lastHttpOk > HTTP_ONLINE_GRACE_MS && !(this.ws && this.ws.readyState === WebSocket.OPEN)) {
+      // Allow a short grace from the last sign of life (socket or HTTP) before calling it offline.
+      const lastSign = Math.max(this.lastSeen ?? 0, this.wsDownAt);
+      if (Date.now() - lastSign > HTTP_ONLINE_GRACE_MS && !(this.ws && this.ws.readyState === WebSocket.OPEN)) {
         this.setOnline(false);
       }
     }
@@ -253,6 +268,12 @@ export class DeviceConnection extends EventEmitter {
   }
 
   private applyInfo(raw: RawInfo) {
+    // Uptime going backwards means it rebooted, even if it was never gone long
+    // enough to be called offline. It is in its boot state now.
+    const prevUptime = this.info?.uptime;
+    if (this.online && typeof raw.uptime === 'number' && typeof prevUptime === 'number' && raw.uptime < prevUptime) {
+      this.emit('rebooted');
+    }
     this.info = {
       name: raw.name ?? this.info?.name ?? '',
       ver: raw.ver ?? '',

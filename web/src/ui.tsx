@@ -124,6 +124,43 @@ export function Slider(props: {
   );
 }
 
+/**
+ * Whole-number input that never rewrites what you're typing. A half-typed value
+ * like "-" or "" stays on screen; the parent only hears about valid numbers,
+ * and the field snaps back to the last valid value when it loses focus.
+ */
+export function IntInput(props: { value: number; onChange: (v: number) => void; min?: number; max?: number; label?: string }) {
+  const [text, setText] = useState(String(props.value));
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!focused.current) setText(String(props.value));
+  }, [props.value]);
+  return (
+    <input
+      type="number"
+      step={1}
+      min={props.min}
+      max={props.max}
+      aria-label={props.label}
+      value={text}
+      onFocus={() => (focused.current = true)}
+      onBlur={() => {
+        focused.current = false;
+        setText(String(props.value));
+      }}
+      onInput={(e) => {
+        const t = (e.target as HTMLInputElement).value;
+        setText(t);
+        if (!/^-?\d+$/.test(t.trim())) return;
+        let n = Number(t.trim());
+        if (props.min !== undefined) n = Math.max(props.min, n);
+        if (props.max !== undefined) n = Math.min(props.max, n);
+        props.onChange(n);
+      }}
+    />
+  );
+}
+
 export function Dialog(props: { title: ComponentChildren; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && props.onClose();

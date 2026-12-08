@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { Group, GroupRuntime, OffAction, Schedule, Snapshot } from '../../../shared/types';
 import { patch } from '../api';
 import type { PresetRow } from '../model';
-import { fmtClock, offsetLabel, useAction } from '../ui';
+import { fmtClock, IntInput, offsetLabel, useAction } from '../ui';
 
 const MODES: { id: Schedule['mode']; label: string }[] = [
   { id: 'sun', label: 'Sunset → sunrise' },
@@ -30,10 +30,6 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
   const set = <K extends keyof Schedule>(k: K, v: Schedule[K]) => {
     setSched((s) => ({ ...s, [k]: v }));
     setDirty(true);
-  };
-  const num = (e: Event) => {
-    const n = Math.round(Number((e.target as HTMLInputElement).value));
-    return Number.isFinite(n) ? n : 0;
   };
 
   const sun = snap.sun;
@@ -96,11 +92,11 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
             <div class="row">
               <label class="field">
                 Start (minutes from sunset)
-                <input type="number" step={1} value={sched.startOffsetMin} onInput={(e) => set('startOffsetMin', num(e))} />
+                <IntInput min={-720} max={720} value={sched.startOffsetMin} onChange={(n) => set('startOffsetMin', n)} />
               </label>
               <label class="field">
                 Stop (minutes from sunrise)
-                <input type="number" step={1} value={sched.stopOffsetMin} onInput={(e) => set('stopOffsetMin', num(e))} />
+                <IntInput min={-720} max={720} value={sched.stopOffsetMin} onChange={(n) => set('stopOffsetMin', n)} />
               </label>
             </div>
             {sun && (
@@ -181,13 +177,12 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
         <label class="field">
           Re-sync a controller at most every
           <div class="row tight">
-            <input
-              type="number"
+            <IntInput
               min={2}
               max={600}
               value={interval}
-              onInput={(e) => {
-                setInterval_(num(e));
+              onChange={(n) => {
+                setInterval_(n);
                 setDirty(true);
               }}
             />

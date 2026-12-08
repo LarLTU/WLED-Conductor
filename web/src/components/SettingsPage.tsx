@@ -15,8 +15,14 @@ export function SettingsPage({ snap }: { snap: Snapshot }) {
     setLon(snap.settings.longitude?.toString() ?? '');
   }, [snap.settings.latitude, snap.settings.longitude]);
 
-  const parse = (s: string) => (s.trim() === '' ? null : Number(s));
-  const dirty = parse(lat) !== snap.settings.latitude || parse(lon) !== snap.settings.longitude;
+  // Accept a comma as the decimal separator (54,68), as many keyboards type it.
+  const parse = (s: string) => (s.trim() === '' ? null : Number(s.trim().replace(',', '.')));
+  const latN = parse(lat);
+  const lonN = parse(lon);
+  const latBad = latN !== null && !(Number.isFinite(latN) && Math.abs(latN) <= 90);
+  const lonBad = lonN !== null && !(Number.isFinite(lonN) && Math.abs(lonN) <= 180);
+  const error = latBad ? 'Latitude must be a number from -90 to 90.' : lonBad ? 'Longitude must be a number from -180 to 180.' : (latN === null) !== (lonN === null) ? 'Enter both latitude and longitude.' : '';
+  const dirty = latN !== snap.settings.latitude || lonN !== snap.settings.longitude;
 
   return (
     <div class="stack" style={{ gap: 18, maxWidth: 760 }}>
@@ -40,12 +46,13 @@ export function SettingsPage({ snap }: { snap: Snapshot }) {
             <button
               class="btn primary"
               style={{ alignSelf: 'flex-end' }}
-              disabled={busy || !dirty}
-              onClick={() => run(() => patch('/api/settings', { latitude: parse(lat), longitude: parse(lon) }), 'Location saved')}
+              disabled={busy || !dirty || !!error}
+              onClick={() => run(() => patch('/api/settings', { latitude: latN, longitude: lonN }), latN === null ? 'Location cleared' : 'Location saved')}
             >
               Save
             </button>
           </div>
+          {error && dirty && <div class="notice bad">{error}</div>}
           {snap.controllers.length > 0 && (
             <div class="row tight">
               <span class="muted small">Or copy it from a controller's Time & Macros settings:</span>

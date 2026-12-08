@@ -7,7 +7,7 @@ export function ActivityPage({ snap }: { snap: Snapshot }) {
       <div class="card-head" style={{ padding: '16px 16px 0' }}>
         <div>
           <h2>Activity</h2>
-          <div class="muted small">Scene changes, re-syncs and connection events. The same lines go to the server's log (docker logs).</div>
+          <div class="muted small">Scene changes, re-syncs and connection events. Kept across restarts. The same lines go to the server's log (docker logs).</div>
         </div>
       </div>
       <div class="log">
@@ -16,8 +16,8 @@ export function ActivityPage({ snap }: { snap: Snapshot }) {
           <div key={`${e.at}-${i}`} class={`log-row ${e.level}`}>
             <span class="t">{new Date(e.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })}</span>
             <span class="m">
-              
               {e.msg}
+              {e.count && e.count > 1 ? <span class="badge" style={{ marginLeft: 8 }}>×{e.count}</span> : null}
             </span>
           </div>
         ))}

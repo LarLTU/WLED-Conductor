@@ -20,6 +20,7 @@ const PORT = Number(process.env.PORT ?? 8080);
 const HOST = process.env.HOST ?? '0.0.0.0';
 const DATA_DIR = path.resolve(process.env.DATA_DIR ?? 'data');
 const DISCOVERY = !/^(0|false|no|off)$/i.test(process.env.DISCOVERY ?? 'true');
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').filter((s) => s.trim());
 
 function findUp(rel: string): string | null {
   for (const base of [here, path.resolve(here, '..'), path.resolve(here, '../..'), path.resolve(here, '../../..'), process.cwd()]) {
@@ -33,9 +34,21 @@ const pkgPath = findUp('package.json');
 const version = pkgPath ? (JSON.parse(readFileSync(pkgPath, 'utf8')).version as string) : '0.0.0';
 
 async function main() {
-  const log = new EventLog();
   const store = new Store(DATA_DIR);
   await store.load();
+  const log = new EventLog(path.join(DATA_DIR, 'activity.jsonl'));
+  await log.load();
+  if (store.loadProblem) log.error(store.loadProblem);
+  store.on('save-error', (msg: string) => log.error(msg));
+
+  // Keep the show running through an unexpected rejected promise, but record it.
+  process.on('unhandledRejection', (err) => log.error(`Unexpected error: ${err instanceof Error ? (err.stack ?? err.message) : String(err)}`));
+  process.on('uncaughtException', (err) => {
+    log.error(`Crashed: ${err.stack ?? err.message}`);
+    // Save what we can, then exit so Docker/systemd restarts a clean process.
+    setTimeout(() => process.exit(1), 3000).unref();
+    void Promise.allSettled([store.flush(), log.flush()]).finally(() => process.exit(1));
+  });
 
   const devices = new Devices(store, log);
   const conductor = new Conductor(store, devices, log);
@@ -44,7 +57,7 @@ async function main() {
 
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'warn' } });
   await app.register(fastifyWebsocket);
-  await registerApi(app, { store, devices, conductor, discovery, backups, log, version });
+  await registerApi(app, { store, devices, conductor, discovery, backups, log, version, allowedOrigins: ALLOWED_ORIGINS });
 
   const webDir = [path.resolve(here, '../../web'), path.resolve(process.cwd(), 'dist/web')].find((p) => existsSync(path.join(p, 'index.html')));
   if (webDir) {
@@ -70,6 +83,7 @@ async function main() {
     devices.stopAll();
     discovery.stop();
     await store.flush().catch(() => {});
+    await log.flush();
     await app.close().catch(() => {});
     process.exit(0);
   };

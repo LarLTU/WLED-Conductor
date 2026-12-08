@@ -24,6 +24,8 @@ export interface Ctx {
   backups: Backups;
   log: EventLog;
   version: string;
+  /** Extra origins (e.g. "https://lights.example.com") allowed to use the API, for reverse proxies that rewrite Host. */
+  allowedOrigins?: string[];
 }
 
 class NotFound extends Error {
@@ -42,7 +44,7 @@ export function buildSnapshot(ctx: Ctx): Snapshot {
     sun: sunInfo(store),
     log: log.entries.slice(-150),
     discovery: { enabled: discovery.enabled, scanning: discovery.scanning, subnets: localPrefixes() },
-    server: { version: ctx.version, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    server: { version: ctx.version, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, notice: ctx.store.loadProblem },
   };
 }
 
@@ -55,6 +57,31 @@ function sunInfo(store: Store): Snapshot['sun'] {
 
 export async function registerApi(app: FastifyInstance, ctx: Ctx) {
   const { store, devices, conductor, discovery, backups, log } = ctx;
+
+  // ---------------------------------------------------------------- same-origin guard
+  // The UI has no login, so at least make sure other web pages open in a browser
+  // on the LAN can't drive the lights or read the live feed. Browsers send Origin
+  // on cross-site requests and WebSocket upgrades; curl and scripts don't, and are allowed.
+  const allowed = new Set((ctx.allowedOrigins ?? []).map((o) => o.trim().replace(/\/+$/, '').toLowerCase()).filter(Boolean));
+  const sameOrigin = (origin: string | undefined, host: string | undefined, fwdHost: string | string[] | undefined) => {
+    if (!origin) return true;
+    if (allowed.has(origin.toLowerCase())) return true;
+    let o: URL;
+    try {
+      o = new URL(origin);
+    } catch {
+      return false;
+    }
+    const hosts = [host, ...(Array.isArray(fwdHost) ? fwdHost : fwdHost ? [fwdHost] : [])].filter(Boolean).map((h) => h!.toLowerCase());
+    return hosts.includes(o.host.toLowerCase());
+  };
+  app.addHook('onRequest', async (req, reply) => {
+    if (!req.url.startsWith('/api/')) return;
+    const guarded = (req.method !== 'GET' && req.method !== 'HEAD') || req.url.startsWith('/api/live');
+    if (guarded && !sameOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
+      return reply.code(403).send({ error: 'Request from another site refused. If you use a reverse proxy, set ALLOWED_ORIGINS.' });
+    }
+  });
 
   // ---------------------------------------------------------------- live feed
   const sockets = new Set<WebSocket>();
@@ -82,7 +109,18 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
   });
 
   app.get('/api/snapshot', async () => buildSnapshot(ctx));
-  app.get('/api/health', async () => ({ ok: true, version: ctx.version }));
+  app.get('/api/health', async (_req, reply) => {
+    // Unhealthy if the show engine has stopped ticking (it runs every second).
+    const age = Date.now() - conductor.lastTickAt;
+    if (age > 15_000) return reply.code(503).send({ ok: false, error: `show engine has not run for ${Math.round(age / 1000)} s`, version: ctx.version });
+    return { ok: true, version: ctx.version };
+  });
+
+  app.post('/api/notice/dismiss', async () => {
+    store.loadProblem = null;
+    store.emit('change');
+    return { ok: true };
+  });
 
   app.setErrorHandler((err: Error & { statusCode?: number }, _req, reply) => {
     const code = err.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
@@ -292,6 +330,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       for (const id of patch.controllerIds) findController(id);
     }
     const stepsChanged = patch.steps !== undefined;
+    const playing = stepsChanged ? conductor.currentStepRef(g.id) : null;
     const briChanged = patch.brightness !== undefined && patch.brightness !== g.brightness;
     const enabledChanged = patch.enabled !== undefined && patch.enabled !== g.enabled;
     store.update((d) => {
@@ -308,7 +347,9 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     });
     if (enabledChanged) log.info(`${g.name}: conductor ${g.enabled ? 'enabled' : 'paused (hands off)'}`);
     if (briChanged) conductor.brightnessChanged(g.id);
-    if (stepsChanged || patch.controllerIds) conductor.reapply(g.id);
+    if (patch.controllerIds) conductor.reapply(g.id);
+    else if (stepsChanged) conductor.stepsEdited(g.id, playing);
+    else if (patch.schedule) conductor.scheduleEdited([g.id]);
     else conductor.tick();
     return g;
   });
@@ -404,7 +445,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
   app.patch<{ Body: unknown }>('/api/settings', async (req) => {
     const patch = v.settingsPatch(req.body);
     store.update((d) => Object.assign(d.settings, patch));
-    conductor.tick();
+    conductor.scheduleEdited(store.data.groups.map((g) => g.id));
     return store.data.settings;
   });
 

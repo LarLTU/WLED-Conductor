@@ -2,7 +2,10 @@
 # (Raspberry Pi, mini PC, ...). See README.md "Run without Docker".
 [Unit]
 Description=WLED Conductor
-After=network-online.target
+# Wait for the network and, where available, for the clock to be synced: a Pi
+# without a real-time clock boots with the wrong time, which would put the
+# show at the wrong hour. (Enable systemd-time-wait-sync.service for a strict wait.)
+After=network-online.target time-sync.target
 Wants=network-online.target
 
 [Service]

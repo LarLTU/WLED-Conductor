@@ -1,0 +1,340 @@
+// Show-engine tests with fake controllers and a mocked clock.
+
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, mock, test } from 'node:test';
+import type { Group, ShowStep } from '../shared/types.js';
+import { Conductor } from '../server/conductor.js';
+import type { Devices } from '../server/devices.js';
+import { EventLog } from '../server/log.js';
+import { Store } from '../server/store.js';
+
+type Body = Record<string, unknown>;
+
+const PRESETS: Record<string, Body> = {
+  '0': {},
+  '1': { n: 'Red', on: true },
+  '2': { n: 'Green', on: true },
+  '3': { n: 'Blue', on: true },
+  '6': { n: 'Show', on: true, playlist: { ps: [1, 2], dur: [100, 100] } },
+  '8': { n: 'Off', on: false },
+};
+
+/** Behaves like a WLED controller for the parts the conductor uses. */
+class FakeConn {
+  online = true;
+  stateAt = 0;
+  segIds = [0];
+  rawPresets: Record<string, Body> | null = PRESETS;
+  presets = Object.entries(PRESETS)
+    .filter(([k]) => k !== '0')
+    .map(([k, v]) => ({ id: Number(k), name: String(v.n), playlist: !!v.playlist }));
+  state = { on: false, bri: 128, ps: -1, pl: -1, segCount: 1, look: {} as never };
+  sent: Body[] = [];
+  constructor(private devices: FakeDevices) {}
+
+  async send(body: Body) {
+    if (!this.online) throw new Error('offline');
+    this.sent.push(body);
+    const s = this.state;
+    if (typeof body.on === 'boolean') s.on = body.on;
+    if (typeof body.bri === 'number') {
+      s.bri = body.bri;
+      if (body.bri > 0 && body.on === undefined) s.on = true; // WLED: a bare brightness turns the lights on
+    }
+    if (typeof body.ps === 'number') {
+      const p = PRESETS[String(body.ps)];
+      if (p) {
+        const pl = p.playlist as { ps: number[] } | undefined;
+        s.pl = pl ? body.ps : -1;
+        s.ps = pl ? pl.ps[0] : body.ps;
+        if (p.on === false) s.on = false;
+      }
+    }
+    this.stateAt = Date.now();
+    this.devices.emit('state');
+  }
+
+  /** Someone changes it in the WLED app. */
+  tamper(change: Partial<FakeConn['state']>) {
+    Object.assign(this.state, change);
+    this.stateAt = Date.now();
+  }
+}
+
+class FakeDevices extends EventEmitter {
+  conns = new Map<string, FakeConn>();
+  add(id: string, online = true) {
+    const c = new FakeConn(this);
+    c.online = online;
+    this.conns.set(id, c);
+    return c;
+  }
+  get(id: string) {
+    return this.conns.get(id);
+  }
+  nameOf(id: string) {
+    return id;
+  }
+  setOnline(id: string, online: boolean) {
+    this.conns.get(id)!.online = online;
+    this.emit(online ? 'online' : 'offline', id);
+  }
+}
+
+// 12:00 local time on a December day.
+const NOON = new Date(2026, 11, 7, 12, 0, 0).getTime();
+
+let store: Store;
+let dataDir: string;
+let devices: FakeDevices;
+let conductor: Conductor;
+
+const steps = (...list: [number, number][]): ShowStep[] => list.map(([presetId, duration], i) => ({ id: `s${i}`, presetId, duration }));
+
+function addGroup(over: Partial<Group>): Group {
+  const g: Group = {
+    id: 'g1',
+    name: 'Test',
+    controllerIds: [...devices.conns.keys()],
+    steps: steps([1, 60], [2, 60], [3, 60]),
+    schedule: { mode: 'times', startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 },
+    offAction: { type: 'preset', presetId: 8 },
+    brightness: null,
+    checkInterval: 10,
+    enabled: true,
+    createdAt: new Date().toISOString(),
+    ...over,
+  };
+  store.data.groups.push(g);
+  return g;
+}
+
+/** Advance the mocked clock in small slices, letting promises settle in between. */
+async function advance(ms: number) {
+  for (let t = 0; t < ms; t += 50) {
+    mock.timers.tick(Math.min(50, ms - t));
+    await new Promise((r) => setImmediate(r));
+  }
+}
+
+const rt = () => conductor.runtime().g1;
+
+beforeEach(() => {
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: NOON });
+  dataDir = mkdtempSync(path.join(tmpdir(), 'wledc-'));
+  store = new Store(dataDir);
+  devices = new FakeDevices();
+  conductor = new Conductor(store, devices as unknown as Devices, new EventLog());
+});
+
+afterEach(async () => {
+  conductor.stop();
+  mock.timers.reset();
+  await store.flush().catch(() => {});
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+test('off command reaches controllers that were offline when the show ended, and ones that reboot later', async () => {
+  const a = devices.add('a');
+  const b = devices.add('b', false);
+  addGroup({ schedule: { mode: 'times', startTime: '20:00', stopTime: '21:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  conductor.start();
+  await advance(100);
+  assert.deepEqual(a.sent, [{ ps: 8, udpn: { nn: true } }]);
+  assert.equal(b.sent.length, 0);
+
+  devices.setOnline('b', true);
+  await advance(300);
+  assert.deepEqual(b.sent, [{ ps: 8, udpn: { nn: true } }]);
+
+  // Not repeated while it stays online...
+  await advance(5000);
+  assert.equal(a.sent.length, 1);
+  assert.equal(b.sent.length, 1);
+
+  // ...but sent again after it reboots.
+  devices.setOnline('b', false);
+  devices.setOnline('b', true);
+  await advance(300);
+  assert.equal(b.sent.length, 2);
+});
+
+test('master brightness is not sent after the show is stopped', async () => {
+  const a = devices.add('a');
+  addGroup({ brightness: 100, schedule: { mode: 'manual', startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  conductor.start();
+  await advance(100);
+  conductor.startNow('g1');
+  await advance(200);
+  conductor.stopNow('g1');
+  await advance(2000);
+  assert.equal(rt().phase, 'off');
+  assert.equal(a.state.on, false, 'lights stay off');
+  const offAt = a.sent.findIndex((b) => b.ps === 8);
+  assert.ok(offAt >= 0, 'off was sent');
+  assert.ok(!a.sent.slice(offAt).some((b) => b.bri !== undefined), 'no brightness after the off');
+});
+
+test('a preset that turns the lights off is not combined with on:true or brightness', async () => {
+  const a = devices.add('a');
+  addGroup({ brightness: 100, steps: steps([8, 60]) });
+  conductor.start();
+  await advance(30_000);
+  assert.ok(a.sent.every((b) => b.on === undefined && b.bri === undefined), JSON.stringify(a.sent));
+  assert.equal(a.sent.length, 1, 'no re-sync loop');
+});
+
+test('a hold placed during "Start show now" is released when the scheduled show starts', async () => {
+  devices.add('a');
+  addGroup({ schedule: { mode: 'times', startTime: '12:01', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  conductor.start();
+  await advance(100);
+  conductor.startNow('g1');
+  conductor.manual('g1', { type: 'preset', presetId: 3 });
+  assert.equal(rt().phase, 'hold');
+  await advance(70_000);
+  assert.equal(rt().phase, 'show');
+  assert.equal(rt().hold, null);
+  assert.equal(rt().playingManually, false, 'the scheduled show takes over');
+});
+
+test('a hold placed during a scheduled show survives schedule edits and is released the next night', async () => {
+  devices.add('a');
+  const g = addGroup({});
+  conductor.start();
+  await advance(100);
+  conductor.hold('g1', 'Paused by user');
+  store.update(() => (g.schedule = { ...g.schedule, startTime: '11:30' }));
+  await advance(2000);
+  assert.equal(rt().phase, 'hold');
+  // Next day, just after the show starts
+  mock.timers.setTime(new Date(2026, 11, 8, 11, 30, 5).getTime());
+  await advance(1100);
+  assert.equal(rt().phase, 'show');
+});
+
+test('playlist steps are verified and re-synced', async () => {
+  const a = devices.add('a');
+  addGroup({ steps: steps([6, 600]) });
+  conductor.start();
+  await advance(5000);
+  assert.equal(rt().inSync.a, true);
+  const before = a.sent.length;
+  a.tamper({ ps: 2, pl: -1 });
+  await advance(12_000);
+  assert.ok(a.sent.length > before, 'playlist re-sent');
+  assert.equal(a.state.pl, 6);
+});
+
+test('"Lights off" turns off a manually started show that is on hold', async () => {
+  const a = devices.add('a');
+  addGroup({ schedule: { mode: 'manual', startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  conductor.start();
+  await advance(100);
+  conductor.startNow('g1');
+  conductor.manual('g1', { type: 'preset', presetId: 3 });
+  await advance(100);
+  conductor.stopNow('g1');
+  await advance(500);
+  assert.equal(rt().phase, 'off');
+  assert.equal(a.state.ps, 8);
+  assert.equal(a.state.on, false);
+});
+
+test('a preset missing on one controller is not re-sent over and over', async () => {
+  const a = devices.add('a');
+  addGroup({ steps: steps([5, 600]) });
+  conductor.start();
+  await advance(60_000);
+  assert.equal(a.sent.length, 1);
+  assert.equal(rt().inSync.a, false);
+  assert.match(rt().notes.a, /missing/);
+});
+
+test('a controller that comes back mid-show is re-synced right away', async () => {
+  const a = devices.add('a');
+  addGroup({});
+  conductor.start();
+  await advance(5000);
+  a.tamper({ on: false });
+  await advance(1000); // re-synced (first time, so no interval to wait for)
+  assert.equal(a.state.on, true);
+  // Reboots 1 s later: within the 10 s re-sync interval, but it must be fixed anyway.
+  devices.setOnline('a', false);
+  a.tamper({ on: false, ps: 8 });
+  await advance(500);
+  devices.setOnline('a', true);
+  await advance(3500); // settle time only
+  assert.equal(a.state.on, true);
+  assert.equal(a.state.ps, 1);
+});
+
+test('editing step durations keeps the current step playing without re-sending it', async () => {
+  const a = devices.add('a');
+  const g = addGroup({ schedule: { mode: 'manual', startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  conductor.start();
+  conductor.startNow('g1');
+  await advance(70_000); // on step 2
+  assert.equal(rt().stepIndex, 1);
+  const sent = a.sent.length;
+  const ref = conductor.currentStepRef('g1');
+  store.update(() => (g.steps = [{ ...g.steps[0], duration: 300 }, g.steps[1], g.steps[2]]));
+  conductor.stepsEdited('g1', ref);
+  await advance(2000);
+  assert.equal(rt().stepIndex, 1);
+  assert.equal(a.sent.length, sent);
+});
+
+test('skip when the show is not running is a 400, not a server error', () => {
+  devices.add('a');
+  addGroup({ enabled: false });
+  conductor.start();
+  assert.throws(() => conductor.skip('g1', { delta: 1 }), (e: Error & { statusCode?: number }) => e.statusCode === 400);
+});
+
+test('a schedule edit that moves the start past the hold does not release it', async () => {
+  devices.add('a');
+  const g = addGroup({});
+  conductor.start();
+  await advance(100);
+  conductor.hold('g1', 'Paused by user');
+  await advance(10 * 60_000); // 12:10
+  store.update(() => (g.schedule = { ...g.schedule, startTime: '12:05' }));
+  conductor.scheduleEdited(['g1']);
+  await advance(2000);
+  assert.equal(rt().phase, 'hold');
+});
+
+test('Stop during show hours keeps late-arriving controllers off', async () => {
+  const a = devices.add('a');
+  const b = devices.add('b', false);
+  addGroup({});
+  conductor.start();
+  await advance(5000);
+  conductor.stopNow('g1');
+  await advance(500);
+  assert.equal(rt().phase, 'hold');
+  assert.equal(a.state.ps, 8);
+  b.tamper({ on: true, ps: 3 }); // boots into something
+  devices.setOnline('b', true);
+  await advance(500);
+  assert.equal(b.state.ps, 8);
+  assert.equal(b.state.on, false);
+});
+
+test('a controller that reboots quickly during the day gets the off command again', async () => {
+  const a = devices.add('a');
+  addGroup({ schedule: { mode: 'times', startTime: '20:00', stopTime: '21:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  conductor.start();
+  await advance(500);
+  assert.equal(a.sent.length, 1);
+  a.tamper({ on: true, ps: -1 }); // boot state; never counted as offline
+  devices.emit('rebooted', 'a');
+  await advance(500);
+  assert.equal(a.sent.length, 2);
+  assert.equal(a.state.on, false);
+});

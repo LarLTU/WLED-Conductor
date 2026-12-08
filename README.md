@@ -23,12 +23,12 @@ It runs on anything that runs Node.js 20+ or Docker: a Raspberry Pi, a mini PC, 
   - Positions are computed from the show's start time, so restarting the conductor resumes on the right step instead of starting over.
 - **Automatic re-sync**: a controller that drifts (rebooted, turned off, changed by hand) is put back on the current step. Each controller is re-synced at most once every *N* seconds (default 10).
 - **Transport controls**: Prev, Next, jump to a step, Restart, Pause, Stop, and Start show now.
-- **Pause for testing**: any manual change puts the group **on hold**, so the conductor won't undo it while you test. Hold ends when you press Resume, or by itself when the next show starts, so a forgotten pause never costs a night.
+- **Pause for testing**: any manual change puts the group **on hold**, so the conductor won't undo it while you test. Hold ends when you press Resume, or by itself when the next scheduled show starts, so a forgotten pause never costs a night. (With the *Always* or *Manual* schedules there is no next show, so press Resume.)
 - **Master brightness** for the whole group, applied on top of every preset.
 - **Preset matrix** listing which preset numbers exist on which controller. Steps flag presets that are missing on a controller.
 - **Quick look**: push one effect, palette and colors to every segment of every controller in a group, for checking wiring.
 - **Backups**: the conductor keeps copies of each controller's `presets.json` and `cfg.json`. It takes one when you add a controller and another before every restore, and keeps up to 30 of each. You can download any copy or restore presets from it or from a file.
-- **Activity log** of scene changes, re-syncs and connection events. The same lines go to stdout for `docker logs`.
+- **Activity log** of scene changes, re-syncs and connection events. It is kept across restarts (`DATA_DIR/activity.jsonl`), and the same lines go to stdout for `docker logs`.
 
 ## How syncing works
 
@@ -42,7 +42,8 @@ It runs on anything that runs Node.js 20+ or Docker: a Raspberry Pi, a mini PC, 
 
 - Commands go out to all controllers in parallel over each controller's open WebSocket, so they land within a few milliseconds of each other.
 - Every command includes `"udpn":{"nn":true}`. This stops a controller from rebroadcasting the change over WLED's UDP sync, which would copy one controller's segments onto another.
-- A controller counts as in sync when it is on and its `ps` (current preset) matches the step. For steps whose preset turns the lights off, it counts as in sync when it is off.
+- A controller counts as in sync when it is on and its `ps` (current preset) matches the step. For a playlist step it is the running playlist (`pl`) that has to match. For steps whose preset turns the lights off, it counts as in sync when it is off.
+- When the show ends, every controller gets the off command, including ones that were offline at that moment or that restart during the day (the conductor notices a restart from WLED's uptime counter).
 
 ## Quick start (Docker Compose)
 
@@ -71,6 +72,7 @@ A ready-made multi-arch image (amd64 and arm64) is published to `ghcr.io/larltu/
 | Add Path | Container Path `/data` → Host Path `/mnt/user/appdata/wled-conductor` |
 | Add Variable | Key `TZ` → `America/New_York` |
 | Add Variable (optional) | Key `PORT` → `8080` (change if 8080 is taken) |
+| Extra Parameters (Advanced View) | `--restart unless-stopped` (so a crashed container comes back by itself) |
 
 Click **Apply**, then open the WebUI from the container's icon.
 
@@ -95,7 +97,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now wled-conductor
 journalctl -u wled-conductor -f   # logs
 ```
 
-Data goes to `/var/lib/wled-conductor`. The service runs as an unprivileged dynamic user. Fixed-time schedules use the machine's time zone (`timedatectl set-timezone America/New_York`).
+Data goes to `/var/lib/wled-conductor`. The service runs as an unprivileged dynamic user. On a Pi without a clock battery, also run `sudo systemctl enable systemd-time-wait-sync` so the conductor only starts once the clock is right. Fixed-time schedules use the machine's time zone (`timedatectl set-timezone America/New_York`).
 
 ## Configuration
 
@@ -107,8 +109,15 @@ Data goes to `/var/lib/wled-conductor`. The service runs as an unprivileged dyna
 | `DISCOVERY` | `true` | Set to `false` to turn off mDNS discovery |
 | `TZ` | system | Time zone for fixed-time schedules and log timestamps |
 | `LOG_LEVEL` | `warn` | Web server log level |
+| `ALLOWED_ORIGINS` | *(empty)* | Comma-separated extra origins allowed to use the API, e.g. `https://lights.example.com`. Only needed behind a reverse proxy that rewrites the `Host` header |
 
-Everything else is set in the UI and stored in `DATA_DIR/conductor.json`.
+Everything else is set in the UI and stored in `DATA_DIR`:
+
+- `conductor.json`: controllers, groups, schedules and settings. A copy is kept as `conductor.json.bak` and restored automatically if the main file is ever unreadable (e.g. after a power cut); the UI tells you when that happens.
+- `activity.jsonl`: the activity log (rotated at about 1 MB).
+- `backups/`: copies of each controller's `presets.json` and `cfg.json`.
+
+`GET /api/health` returns 503 if the show engine stops running, so Docker shows the container as *unhealthy*. Docker doesn't restart unhealthy containers by itself; on Unraid that is just a status you can see, or a trigger for a tool such as autoheal.
 
 ## Tips
 
@@ -117,7 +126,7 @@ Everything else is set in the UI and stored in `DATA_DIR/conductor.json`.
 - **Steps should be regular presets**, not playlists. The conductor is the playlist now.
 - **Pause before testing.** Changes made in the WLED app during a show are undone within the re-sync interval. Press **Pause**, or use the manual controls, which pause automatically.
 - WLED allows only a few WebSocket clients at a time. The conductor uses one per controller. If a controller shows *polling* instead of *live*, close some WLED browser tabs.
-- The UI has no login. Keep it on your LAN, or put it behind a reverse proxy with authentication if you expose it.
+- The UI has no login. Keep it on your LAN, or put it behind a reverse proxy with authentication if you expose it. The API refuses requests and live-feed connections that come from other websites (checked with the browser's `Origin` header), so a web page open on your network can't control the lights.
 
 ## Development
 
