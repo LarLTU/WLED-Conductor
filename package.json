@@ -27,6 +27,7 @@
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "dev:mock": "node scripts/dev.mjs --mock",
     "dev:server": "tsx watch server/index.ts",
     "dev:web": "vite",
     "build": "npm run build:server && npm run build:web",
