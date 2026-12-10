@@ -1,4 +1,31 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#ea580c"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="26" font-weight="600" fill="#ffffff">WC</text>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1f2636"/>
+      <stop offset="1" stop-color="#0d1017"/>
+    </linearGradient>
+    <linearGradient id="baton" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ea580c"/>
+      <stop offset="1" stop-color="#fdba74"/>
+    </linearGradient>
+    <filter id="glow" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="2.2"/></filter>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <rect x=".5" y=".5" width="63" height="63" rx="13.5" fill="none" stroke="#fff" stroke-opacity=".09"/>
+  <path d="M22.9 10.6 A40 40 0 0 1 56 50" fill="none" stroke="#4a556e" stroke-width="1.4"/>
+  <g filter="url(#glow)">
+    <circle cx="22.9" cy="10.6" r="5" fill="#ef4444"/>
+    <circle cx="36" cy="15.4" r="5" fill="#f59e0b"/>
+    <circle cx="46.6" cy="24.3" r="5" fill="#22c55e"/>
+    <circle cx="53.6" cy="36.3" r="5" fill="#3b82f6"/>
+    <circle cx="56" cy="50" r="5" fill="#a855f7"/>
+  </g>
+  <circle cx="22.9" cy="10.6" r="3.9" fill="#fca5a5"/>
+  <circle cx="36" cy="15.4" r="3.9" fill="#fde68a"/>
+  <circle cx="46.6" cy="24.3" r="3.9" fill="#86efac"/>
+  <circle cx="53.6" cy="36.3" r="3.9" fill="#93c5fd"/>
+  <circle cx="56" cy="50" r="3.9" fill="#d8b4fe"/>
+  <path d="M19.8 49.8 L16.2 46.2 L38.35 26.35 Q39.6 25.6 39.65 27.65 Z" fill="url(#baton)"/>
+  <circle cx="15" cy="51" r="6" fill="#f97316"/>
+  <circle cx="13.4" cy="49.4" r="1.8" fill="#fff" fill-opacity=".35"/>
 </svg>
