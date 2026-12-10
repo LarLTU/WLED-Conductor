@@ -1,5 +1,6 @@
-// Failure alerts: post to ntfy, Discord or any JSON webhook (Home Assistant and
-// others) when something goes wrong during a show, and again when it's fixed.
+// Failure alerts: post to ntfy, Discord, Telegram or any JSON webhook (Home
+// Assistant and others) when something goes wrong during a show, and again when
+// it's fixed.
 //
 //   - a controller offline for N minutes during a show
 //   - a controller online but not showing the show for N minutes
@@ -13,6 +14,7 @@ import type { EngineSource } from './history.js';
 import { showReport } from './history.js';
 import type { EventLog } from './log.js';
 import { appZone } from './schedule.js';
+import { TELEGRAM_API, TELEGRAM_TOKEN } from '../shared/telegram.js';
 import type { Store } from './store.js';
 
 export interface AlertMessage {
@@ -20,6 +22,8 @@ export interface AlertMessage {
   message: string;
   /** problem = something needs attention, ok = it's fixed, info = test or report */
   level: 'problem' | 'ok' | 'info';
+  /** Make a sound even though it isn't a problem (the test alert), where the service can choose. */
+  sound?: boolean;
 }
 
 export type AlertSender = (cfg: AlertSettings, m: AlertMessage) => Promise<void>;
@@ -215,7 +219,7 @@ export class Alerts {
 
   /** Send now with the saved settings; resolves when delivered, rejects with the reason. */
   async test(): Promise<void> {
-    await this.sender(this.cfg, { title: 'Test alert from WLED Conductor', message: 'Alerts are working.', level: 'info' });
+    await this.sender(this.cfg, { title: 'Test alert from WLED Conductor', message: 'Alerts are working.', level: 'info', sound: true });
   }
 
   private send(m: AlertMessage, delivered?: () => void) {
@@ -241,9 +245,45 @@ export class Alerts {
 /** Header values must be ASCII; ntfy accepts RFC 2047 encoding for anything else. */
 const headerSafe = (s: string) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s).toString('base64')}?=`);
 
+/** Telegram's HTML needs only these escaped. */
+const escapeHtml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** At most n UTF-16 units (how Telegram counts), without splitting an emoji's surrogate pair. */
+function clip(s: string, n: number): string {
+  if (s.length <= n) return s;
+  let cut = n - 1;
+  if (/[\ud800-\udbff]/.test(s[cut - 1] ?? '')) cut--;
+  return `${s.slice(0, cut)}…`;
+}
+
+/** fetch, with "couldn't reach Telegram" and the cause in place of a bare "fetch failed". */
+async function reachTelegram(url: string | URL, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    const e = err as Error & { cause?: unknown };
+    // On a dual-stack host the cause is an AggregateError with an empty message; its errors say why.
+    const cause = e.cause instanceof AggregateError ? (e.cause.errors as unknown[]).find((x) => x instanceof Error && x.message) : e.cause;
+    const why = e.name === 'TimeoutError' ? 'no answer within 10 seconds' : (cause instanceof Error && cause.message) || e.message;
+    throw new Error(`Couldn't reach Telegram (api.telegram.org): ${why}`);
+  }
+}
+
+/** Telegram's own reason for refusing a request ("Bad Request: chat not found"), if it gave one. */
+async function telegramError(res: Response): Promise<string> {
+  try {
+    const j = JSON.parse((await res.text()).slice(0, 2000)) as { description?: unknown };
+    if (typeof j.description === 'string' && j.description) return j.description.slice(0, 300);
+  } catch {
+    // not Telegram's JSON
+  }
+  return `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`;
+}
+
 export async function postAlert(cfg: AlertSettings, m: AlertMessage): Promise<void> {
   if (!cfg.url) throw new Error('No alert address is set');
-  const url = new URL(cfg.url);
+  // Telegram's address is the bot's API base; messages go to its sendMessage method.
+  const url = new URL(cfg.format === 'telegram' ? `${cfg.url}/sendMessage` : cfg.url);
   let headers: Record<string, string>;
   let body: string;
   switch (cfg.format) {
@@ -260,6 +300,21 @@ export async function postAlert(cfg: AlertSettings, m: AlertMessage): Promise<vo
       headers = { 'Content-Type': 'application/json' };
       body = JSON.stringify({ username: 'WLED Conductor', content: `**${m.title}**\n${m.message}`.slice(0, 2000) });
       break;
+    case 'telegram': {
+      // 4096 characters at most, counted after the HTML is read; leave room for the title.
+      const title = clip(m.title, 256);
+      const icon = m.level === 'problem' ? '⚠️ ' : m.level === 'ok' ? '✅ ' : '';
+      headers = { 'Content-Type': 'application/json' };
+      body = JSON.stringify({
+        chat_id: cfg.chatId,
+        text: `${icon}<b>${escapeHtml(title)}</b>\n${escapeHtml(clip(m.message, 4096 - title.length - icon.length - 1))}`,
+        parse_mode: 'HTML',
+        // Problems and the test ring; "fixed" messages and reports arrive quietly.
+        disable_notification: m.level !== 'problem' && !m.sound,
+        link_preview_options: { is_disabled: true },
+      });
+      break;
+    }
     default:
       headers = { 'Content-Type': 'application/json' };
       body = JSON.stringify({ source: 'wled-conductor', title: m.title, message: m.message, level: m.level, at: new Date().toISOString() });
@@ -277,7 +332,8 @@ export async function postAlert(cfg: AlertSettings, m: AlertMessage): Promise<vo
     url.username = '';
     url.password = '';
   }
-  const res = await fetch(url, { method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+  const res = await (cfg.format === 'telegram' ? reachTelegram : fetch)(url, { method: 'POST', headers, body, redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+  if (cfg.format === 'telegram' && !res.ok) throw new Error(await telegramError(res));
   // Only the status matters; don't hold the connection open reading the body.
   await res.body?.cancel().catch(() => {});
   if (res.status >= 300 && res.status < 400) {
@@ -285,4 +341,77 @@ export async function postAlert(cfg: AlertSettings, m: AlertMessage): Promise<vo
     throw new Error(`the address redirects${to ? ` to ${to.slice(0, 200)}` : ''}; use that address instead`);
   }
   if (!res.ok) throw new Error(`HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`);
+}
+
+export interface TelegramChat {
+  id: string;
+  name: string;
+  /** private, group, supergroup or channel */
+  type: string;
+}
+
+/**
+ * The chats a bot has heard from lately (Telegram keeps them for 24 hours), so
+ * the chat ID doesn't have to be looked up by hand. Reading them doesn't mark
+ * them as read, so it can be repeated.
+ */
+export async function findTelegramChats(token: string, api: string = TELEGRAM_API): Promise<TelegramChat[]> {
+  if (!TELEGRAM_TOKEN.test(token)) throw new Error('That is not a Telegram bot token. It looks like 123456789:AAH… and comes from @BotFather.');
+  const res = await reachTelegram(`${api}/bot${token}/getUpdates`, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+  if (res.status === 401 || res.status === 404) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error('Telegram doesn’t know this bot token. Copy it again from @BotFather.');
+  }
+  if (res.status === 409) {
+    // A webhook, or another program reading the bot's messages ("terminated by other getUpdates request").
+    const why = await telegramError(res);
+    throw new Error(
+      /webhook/i.test(why)
+        ? 'This bot is set up with a webhook for another app, so its messages can’t be read here. Enter the chat ID by hand, or make a separate bot for alerts.'
+        : 'Another app is reading this bot’s messages, so they can’t be read here. Enter the chat ID by hand, or make a separate bot for alerts.',
+    );
+  }
+  if (!res.ok) throw new Error(await telegramError(res));
+  type Chat = { id?: unknown; type?: unknown; title?: unknown; first_name?: unknown; last_name?: unknown; username?: unknown };
+  type Update = Record<
+    string,
+    { chat?: Chat; message?: { chat?: Chat }; new_chat_member?: { status?: unknown }; migrate_to_chat_id?: unknown; migrate_from_chat_id?: unknown } | undefined
+  >;
+  const unreadable = 'Telegram’s answer couldn’t be read (a proxy or captive portal in the way?)';
+  let j: { ok?: unknown; result?: unknown; description?: unknown } | null;
+  try {
+    j = (await res.json()) as typeof j;
+  } catch {
+    throw new Error(unreadable);
+  }
+  // Not Telegram's answer, or a refusal: say so rather than "no messages yet".
+  if (!j || typeof j !== 'object' || j.ok !== true || !Array.isArray(j.result)) {
+    throw new Error(j && typeof j === 'object' && typeof j.description === 'string' && j.description ? j.description.slice(0, 300) : unreadable);
+  }
+  const found = new Map<string, TelegramChat>();
+  for (const u of j.result as Update[]) {
+    for (const kind of ['message', 'edited_message', 'channel_post', 'edited_channel_post', 'my_chat_member', 'chat_member', 'callback_query']) {
+      const c = u?.[kind]?.chat ?? u?.[kind]?.message?.chat;
+      if (!c || (typeof c.id !== 'number' && typeof c.id !== 'string')) continue;
+      // A group upgraded to a supergroup gets a new ID; the old one no longer works.
+      const to = u?.[kind]?.migrate_to_chat_id;
+      const from = u?.[kind]?.migrate_from_chat_id;
+      if (typeof from === 'number' || typeof from === 'string') found.delete(String(from));
+      if (to !== undefined) {
+        found.delete(String(c.id));
+        continue;
+      }
+      const str = (x: unknown) => (typeof x === 'string' ? x : '');
+      const person = [str(c.first_name), str(c.last_name)].filter(Boolean).join(' ');
+      const name = str(c.title) || person || (str(c.username) ? `@${str(c.username)}` : String(c.id));
+      // Later updates win, so a renamed group shows its new name and one the bot left is dropped.
+      const status = kind === 'my_chat_member' ? u?.[kind]?.new_chat_member?.status : undefined;
+      if (status === 'left' || status === 'kicked') {
+        found.delete(String(c.id));
+        continue;
+      }
+      found.set(String(c.id), { id: String(c.id), name: name.slice(0, 100), type: str(c.type) || 'private' });
+    }
+  }
+  return [...found.values()];
 }

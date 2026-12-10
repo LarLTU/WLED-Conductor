@@ -8,7 +8,8 @@ import { sanitizePatch } from '../shared/look.js';
 import { mapPreset, validPreset } from '../shared/presets.js';
 import { DEFAULT_SCHEDULE, type Catalog, type Controller, type Group, type LiveMessage, type Snapshot, type UpcomingNight, type ConfigCheck } from '../shared/types.js';
 import { localZone } from '../shared/tz.js';
-import type { Alerts } from './alerts.js';
+import { telegramToken } from '../shared/telegram.js';
+import { type Alerts, findTelegramChats } from './alerts.js';
 import { type Auth, hostAllowed, hostName, SESSION_COOKIE } from './auth.js';
 import type { Backups } from './backups.js';
 import { type Conductor, REHEARSAL_STEP_SEC } from './conductor.js';
@@ -804,6 +805,21 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       throw new BadRequest(`The test alert could not be sent: ${(err as Error).message}`);
     }
     return { ok: true };
+  });
+
+  // The chats a Telegram bot has heard from, for picking the chat ID. Uses the token
+  // being typed in Settings, or the saved one.
+  app.post<{ Body: { token?: unknown } }>('/api/alerts/telegram/chats', async (req) => {
+    if (req.body?.token !== undefined && typeof req.body.token !== 'string') throw new BadRequest('token must be text');
+    const typed = typeof req.body?.token === 'string' ? req.body.token.trim() : '';
+    const saved = store.data.settings.alerts.format === 'telegram' ? telegramToken(store.data.settings.alerts.url) : '';
+    const token = typed || saved;
+    if (!token) throw new BadRequest('Enter the bot token first');
+    try {
+      return { chats: await findTelegramChats(token) };
+    } catch (err) {
+      throw new BadRequest((err as Error).message);
+    }
   });
 
   app.post('/api/discovery/rescan', async () => {

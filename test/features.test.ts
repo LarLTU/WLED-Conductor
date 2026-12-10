@@ -7,8 +7,8 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, mock, test } from 'node:test';
-import { DEFAULT_ALERTS, DEFAULT_SCHEDULE, type Group, type GroupRuntime, type ShowRecord } from '../shared/types.js';
-import { type AlertMessage, Alerts, postAlert } from '../server/alerts.js';
+import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Group, type GroupRuntime, type ShowRecord } from '../shared/types.js';
+import { type AlertMessage, Alerts, findTelegramChats, postAlert } from '../server/alerts.js';
 import { AutoBackup, type Backups } from '../server/backups.js';
 import { minutes, ShowHistory, showReport } from '../server/history.js';
 import { EventLog } from '../server/log.js';
@@ -455,6 +455,145 @@ test('alert formats: ntfy, Discord and JSON', async () => {
   } finally {
     server.close();
   }
+});
+
+// ---------------------------------------------------------------- Telegram
+
+const TOKEN = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw';
+
+/** A stand-in for api.telegram.org: records each request and answers with `reply`; a string reply is sent as raw text. */
+async function fakeTelegram(reply: (path: string) => { status: number; json: unknown }) {
+  const got: { path: string; body: string }[] = [];
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      got.push({ path: req.url ?? '', body });
+      const r = reply(req.url ?? '');
+      // A string is sent as it is (a page that isn't JSON).
+      res.writeHead(r.status, { 'content-type': 'application/json' }).end(typeof r.json === 'string' ? r.json : JSON.stringify(r.json));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return { got, server, api: `http://127.0.0.1:${(server.address() as { port: number }).port}` };
+}
+
+test('Telegram alerts: sendMessage with the chat, an escaped bold title, and quiet "fixed" messages', async () => {
+  mock.timers.reset();
+  let fail: string | null = null;
+  const t = await fakeTelegram(() => (fail ? { status: 400, json: { ok: false, error_code: 400, description: fail } } : { status: 200, json: { ok: true, result: {} } }));
+  const cfg = { ...DEFAULT_ALERTS, format: 'telegram' as const, url: `${t.api}/bot${TOKEN}`, chatId: '-1001234567890' };
+  try {
+    await postAlert(cfg, { title: 'Tree <porch> & co', message: 'Tree has been offline for 5 minutes.', level: 'problem' });
+    assert.equal(t.got[0].path, `/bot${TOKEN}/sendMessage`);
+    const j = JSON.parse(t.got[0].body);
+    assert.equal(j.chat_id, '-1001234567890');
+    assert.equal(j.parse_mode, 'HTML');
+    assert.equal(j.text, '⚠️ <b>Tree &lt;porch&gt; &amp; co</b>\nTree has been offline for 5 minutes.');
+    assert.equal(j.disable_notification, false, 'problems make a sound');
+
+    await postAlert(cfg, { title: 'Tree is back online', message: 'Tree is back online.', level: 'ok' });
+    assert.equal(JSON.parse(t.got[1].body).disable_notification, true);
+    // The test alert rings, so it shows that notifications work.
+    await postAlert(cfg, { title: 'Test', message: 'Alerts are working.', level: 'info', sound: true });
+    assert.equal(JSON.parse(t.got.at(-1)!.body).disable_notification, false);
+    t.got.pop();
+
+    // Long messages are cut to Telegram's 4096 characters, without splitting an emoji.
+    await postAlert(cfg, { title: 'Report', message: 'x'.repeat(4083) + '🎄'.repeat(50), level: 'info' });
+    const text: string = JSON.parse(t.got[2].body).text;
+    const shown = text.replace('<b>', '').replace('</b>', '');
+    assert.ok(shown.length <= 4096, `${shown.length}`);
+    assert.ok(text.endsWith('…'));
+    assert.ok(!/[\ud800-\udbff]…$/.test(text), 'no half emoji');
+
+    // Telegram's own reason is passed on.
+    fail = 'Bad Request: chat not found';
+    await assert.rejects(postAlert(cfg, { title: 'x', message: 'y', level: 'info' }), /chat not found/);
+  } finally {
+    t.server.close();
+  }
+  // Unreachable: says so, instead of a bare "fetch failed".
+  await assert.rejects(postAlert(cfg, { title: 'x', message: 'y', level: 'info' }), /Couldn't reach Telegram/);
+});
+
+test('Find chat ID: lists the chats a bot has heard from; a bad token or a webhook bot says why', async () => {
+  mock.timers.reset();
+  let mode: 'ok' | 'bad' | 'webhook' | 'poller' | 'junk' | 'null' | 'refused' = 'ok';
+  const t = await fakeTelegram(() => {
+    if (mode === 'bad') return { status: 401, json: { ok: false, description: 'Unauthorized' } };
+    if (mode === 'webhook') return { status: 409, json: { ok: false, description: 'Conflict: can\'t use getUpdates method while webhook is active' } };
+    if (mode === 'poller') return { status: 409, json: { ok: false, description: 'Conflict: terminated by other getUpdates request' } };
+    if (mode === 'junk') return { status: 200, json: '<html>' };
+    if (mode === 'null') return { status: 200, json: null };
+    if (mode === 'refused') return { status: 200, json: { ok: false, description: 'Not today' } };
+    return {
+      status: 200,
+      json: {
+        ok: true,
+        result: [
+          { update_id: 1, message: { chat: { id: 42, type: 'private', first_name: 'Alex', last_name: 'P' } } },
+          { update_id: 2, my_chat_member: { chat: { id: -1001, type: 'supergroup', title: 'Lights' } } },
+          { update_id: 3, message: { chat: { id: 42, type: 'private', first_name: 'Alex' } } },
+          { update_id: 4, channel_post: { chat: { id: -1002, type: 'channel', username: 'xmaslights' } } },
+          { update_id: 5, poll: { id: 'x' } },
+          // Added to a group and then removed again: not offered.
+          { update_id: 6, my_chat_member: { chat: { id: -1003, type: 'group', title: 'Old' }, new_chat_member: { status: 'member' } } },
+          { update_id: 7, my_chat_member: { chat: { id: -1003, type: 'group', title: 'Old' }, new_chat_member: { status: 'left' } } },
+          // A group upgraded to a supergroup: only the new ID works.
+          { update_id: 8, message: { chat: { id: -4001, type: 'group', title: 'Porch' } } },
+          { update_id: 9, message: { chat: { id: -4001, type: 'group', title: 'Porch' }, migrate_to_chat_id: -1004 } },
+          { update_id: 10, message: { chat: { id: -1004, type: 'supergroup', title: 'Porch' }, migrate_from_chat_id: -4001 } },
+        ],
+      },
+    };
+  });
+  try {
+    const chats = await findTelegramChats(TOKEN, t.api);
+    assert.equal(t.got[0].path, `/bot${TOKEN}/getUpdates`);
+    assert.deepEqual(chats, [
+      { id: '42', name: 'Alex', type: 'private' },
+      { id: '-1001', name: 'Lights', type: 'supergroup' },
+      { id: '-1002', name: '@xmaslights', type: 'channel' },
+      { id: '-1004', name: 'Porch', type: 'supergroup' },
+    ]);
+    mode = 'bad';
+    await assert.rejects(findTelegramChats(TOKEN, t.api), /doesn’t know this bot token/);
+    mode = 'webhook';
+    await assert.rejects(findTelegramChats(TOKEN, t.api), /set up with a webhook/);
+    mode = 'poller';
+    await assert.rejects(findTelegramChats(TOKEN, t.api), /Another app is reading/);
+    mode = 'junk';
+    await assert.rejects(findTelegramChats(TOKEN, t.api), /couldn’t be read/);
+    mode = 'null';
+    await assert.rejects(findTelegramChats(TOKEN, t.api), /couldn’t be read/);
+    mode = 'refused';
+    await assert.rejects(findTelegramChats(TOKEN, t.api), /Not today/);
+    // A malformed token never leaves the conductor.
+    const before = t.got.length;
+    await assert.rejects(findTelegramChats('123/../../evil', t.api), /not a Telegram bot token/);
+    assert.equal(t.got.length, before);
+  } finally {
+    t.server.close();
+  }
+});
+
+test('Telegram alert settings: only a bot token on api.telegram.org, and a chat ID is required', () => {
+  const ok = settingsPatch({ alerts: { format: 'telegram', url: `https://api.telegram.org/bot${TOKEN}`, chatId: ' 123456789 ' } });
+  assert.equal(ok.alerts?.url, `https://api.telegram.org/bot${TOKEN}`);
+  assert.equal(ok.alerts?.chatId, '123456789');
+  assert.equal(settingsPatch({ alerts: { format: 'telegram', url: `https://api.telegram.org/bot${TOKEN}`, chatId: '@xmaslights' } }).alerts?.chatId, '@xmaslights');
+  // Off: no token needs no chat.
+  assert.equal(settingsPatch({ alerts: { format: 'telegram', url: null, chatId: '' } }).alerts?.url, null);
+  assert.throws(() => settingsPatch({ alerts: { format: 'telegram', url: `https://evil.example/bot${TOKEN}`, chatId: '1' } }), /not a Telegram bot token/);
+  assert.throws(() => settingsPatch({ alerts: { format: 'telegram', url: 'https://api.telegram.org/botnope', chatId: '1' } }), /not a Telegram bot token/);
+  assert.throws(() => settingsPatch({ alerts: { format: 'telegram', url: `https://api.telegram.org/bot${TOKEN}`, chatId: '' } }), /chat ID/);
+  assert.throws(() => settingsPatch({ alerts: { format: 'telegram', url: `https://api.telegram.org/bot${TOKEN}`, chatId: 'me' } }), /chat ID/);
+  assert.throws(() => settingsPatch({ alerts: { chatId: 5 } }), /chatId/);
+  // A bot address under another format would fail every time.
+  const tg = { ...DEFAULT_ALERTS, format: 'telegram' as const, url: `https://api.telegram.org/bot${TOKEN}`, chatId: '1' };
+  assert.throws(() => settingsPatch({ alerts: { format: 'ntfy' } }, { latitude: null, longitude: null, timezone: null, alerts: tg, mqtt: DEFAULT_MQTT }), /choose the Telegram format/);
+  assert.equal(settingsPatch({ alerts: { format: 'ntfy', url: 'https://ntfy.sh/x' } }, { latitude: null, longitude: null, timezone: null, alerts: tg, mqtt: DEFAULT_MQTT }).alerts?.url, 'https://ntfy.sh/x');
 });
 
 // ---------------------------------------------------------------- review follow-ups

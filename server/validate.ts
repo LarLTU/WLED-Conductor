@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type MqttSettings, type AlertFormat, type AlertSettings, type EnergySettings, type Group, type NightException, type OffAction, type PresetMapping, type Schedule, type Season, type Settings, type ShowStep } from '../shared/types.js';
+import { TELEGRAM_CHAT, telegramToken } from '../shared/telegram.js';
 import { canonicalZone } from '../shared/tz.js';
 import { DEFAULT_ENERGY } from '../shared/power.js';
 import { parseHHMM } from './schedule.js';
@@ -323,8 +324,19 @@ function alerts(v: unknown, current: AlertSettings): AlertSettings {
     }
   }
   if (v.format !== undefined) {
-    if (!['ntfy', 'discord', 'json'].includes(v.format as string)) throw new BadRequest('Unknown alert format');
+    if (!['ntfy', 'discord', 'json', 'telegram'].includes(v.format as string)) throw new BadRequest('Unknown alert format');
     out.format = v.format as AlertFormat;
+  }
+  if (v.chatId !== undefined) {
+    if (typeof v.chatId !== 'string' || v.chatId.length > 40) throw new BadRequest('chatId must be text');
+    out.chatId = v.chatId.trim();
+  }
+  // A bot address under another format would post the wrong body to Telegram and fail every time.
+  if (out.format !== 'telegram' && telegramToken(out.url)) throw new BadRequest('That is a Telegram bot address: choose the Telegram format for it.');
+  if (out.format === 'telegram' && out.url) {
+    // Only Telegram's own server: the token goes nowhere else.
+    if (!telegramToken(out.url)) throw new BadRequest('That is not a Telegram bot token. It looks like 123456789:AAH… and comes from @BotFather.');
+    if (!TELEGRAM_CHAT.test(out.chatId)) throw new BadRequest('Set the Telegram chat ID: a number such as 123456789 or -1001234567890, or a channel’s @name.');
   }
   if (v.afterMinutes !== undefined) out.afterMinutes = int(v.afterMinutes, 'Alert delay (minutes)', 1, 120);
   if (v.summary !== undefined) {
