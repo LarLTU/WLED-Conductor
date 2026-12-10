@@ -510,6 +510,10 @@ input[type='color'] {
   background: var(--bad);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--bad) 22%, transparent);
 }
+.dot.accent {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
 .dot.pulse {
   animation: pulse 1.6s ease-in-out infinite;
 }
@@ -596,6 +600,9 @@ input[type='color'] {
 }
 .hero.off {
   --hero: var(--info);
+}
+.hero.rehearsal {
+  --hero: var(--accent);
 }
 .hero-top {
   position: relative;

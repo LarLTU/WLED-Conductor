@@ -279,6 +279,30 @@ test('copy a preset: look only, backed up first, playlists refused', async () =>
   }
 });
 
+test("a different controller at a known address doesn't replace its MAC until the address is saved again", async () => {
+  const wled = await fakeWled({ 'json/si': { info: { ver: '0.15.0', name: 'New board', mac: 'aabbcc999999' }, state: { on: false, bri: 128, ps: -1, pl: -1, seg: [] } } });
+  try {
+    const { app, store, devices, log } = await server();
+    store.update((d) => d.controllers.push({ id: 'tree', name: 'Tree', host: wled.host, mac: 'aabbcc001122', addedAt: '' }));
+    devices.sync();
+    const deadline = Date.now() + 3000;
+    while (!devices.get('tree')?.online && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    const tree = store.data.controllers[0];
+    assert.equal(tree.mac, 'aabbcc001122', 'the MAC it was added with is kept');
+    assert.ok(log.entries.some((e) => e.level === 'warn' && /different WLED controller \(New board, MAC aabbcc999999\)/.test(e.msg)));
+
+    await app.inject({ method: 'PATCH', url: '/api/controllers/tree', headers: HOST, payload: { name: 'Big tree' } });
+    assert.equal(tree.mac, 'aabbcc001122', 'a rename leaves it alone');
+    await app.inject({ method: 'PATCH', url: '/api/controllers/tree', headers: HOST, payload: { name: 'Big tree', host: wled.host } });
+    assert.equal(tree.mac, 'aabbcc999999', 'saving the same address takes the controller there now');
+    await app.inject({ method: 'PATCH', url: '/api/controllers/tree', headers: HOST, payload: { host: '192.168.1.99' } });
+    assert.equal(tree.mac, undefined, 'a new address learns its MAC when it connects');
+    assert.ok(!('mac' in tree));
+  } finally {
+    await wled.close();
+  }
+});
+
 test('compare a show preset across controllers, after each one\'s numbering', async () => {
   const tree = await fakeWled({ 'presets.json': { '0': {}, '4': { n: 'Candy cane', seg: [{ fx: 12, pal: 3 }] } } });
   const garage = await fakeWled({ 'presets.json': { '0': {}, '14': { n: 'Candy cane', seg: [{ fx: 13, pal: 3 }] }, '4': {} } });
@@ -451,4 +475,23 @@ test('wrong passwords in the Authorization header are limited too; a broken cook
   const bad = await app.inject({ url: '/api/session', headers: { ...HOST, cookie: 'wledc_session=%ZZ' } });
   assert.equal(bad.statusCode, 200);
   assert.equal(bad.json().signedIn, false);
+});
+
+test('rehearse action: seconds per step and season are checked; volts are saved on the controller', async () => {
+  const { app, store } = await server();
+  store.update((d) => d.controllers.push({ id: 'tree', name: 'Tree', host: '192.168.1.50', addedAt: '' }));
+  const g = (await app.inject({ method: 'POST', url: '/api/groups', headers: HOST, payload: { name: 'Yard' } })).json();
+  await app.inject({ method: 'PATCH', url: `/api/groups/${g.id}`, headers: HOST, payload: { controllerIds: ['tree'], steps: [{ presetId: 1, duration: 60 }], enabled: true } });
+  const act = (payload: Record<string, unknown>) => app.inject({ method: 'POST', url: `/api/groups/${g.id}/actions`, headers: HOST, payload });
+  assert.match((await act({ action: 'rehearse', stepSec: 2 })).json().error, /from 5 to 300/);
+  assert.match((await act({ action: 'rehearse', seasonId: 'nope' })).json().error, /Unknown season/);
+  const ok = await act({ action: 'rehearse', stepSec: 10 });
+  assert.equal(ok.statusCode, 200, ok.body);
+  const snap = (await app.inject({ url: '/api/snapshot', headers: HOST })).json();
+  assert.equal(snap.runtime[g.id].phase, 'rehearsal');
+  assert.equal((await act({ action: 'rehearse-end' })).statusCode, 200);
+
+  const v = await app.inject({ method: 'PATCH', url: '/api/controllers/tree', headers: HOST, payload: { volts: 12 } });
+  assert.equal(v.json().volts, 12);
+  assert.equal((await app.inject({ method: 'PATCH', url: '/api/controllers/tree', headers: HOST, payload: { volts: 'x' } })).statusCode, 400);
 });

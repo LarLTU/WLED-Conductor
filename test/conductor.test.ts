@@ -617,3 +617,103 @@ test('turning the lights off by hand after Stop keeps it stopped and untimed', a
   await advance(20 * 60_000);
   assert.equal(rt().phase, 'hold');
 });
+
+// ---------------------------------------------------------------- rehearsal
+
+const OFF_HOURS = { ...DEFAULT_SCHEDULE, mode: 'times' as const, startTime: '20:00', stopTime: '21:00', startOffsetMin: 0, stopOffsetMin: 0 };
+const sentPresets = (c: FakeConn) => c.sent.filter((b) => typeof b.ps === 'number').map((b) => b.ps);
+
+test('a rehearsal plays every step for a few seconds, then turns the lights off outside show hours', async () => {
+  const a = devices.add('a');
+  addGroup({ schedule: OFF_HOURS });
+  conductor.start();
+  await advance(100);
+  assert.deepEqual(sentPresets(a), [8]);
+
+  conductor.rehearse('g1', { stepSec: 10 });
+  assert.equal(rt().phase, 'rehearsal');
+  assert.equal(rt().stepIndex, 0);
+  assert.equal(rt().rehearsal?.stepSec, 10);
+  assert.equal(rt().rehearsal?.endsAt, new Date(Date.now() + 30_000).toISOString());
+  await advance(10_100);
+  assert.equal(rt().stepIndex, 1);
+  await advance(20_000);
+  assert.equal(rt().phase, 'off');
+  assert.equal(rt().rehearsal, null);
+  assert.deepEqual(sentPresets(a), [8, 1, 2, 3, 8], 'each step once, then the off preset');
+});
+
+test('a rehearsal during the show: the show carries on where its clock is afterwards', async () => {
+  const a = devices.add('a');
+  addGroup({}); // show 11:00–23:00, steps of 60 s
+  conductor.start();
+  await advance(100);
+  assert.equal(rt().stepIndex, 0); // 12:00 is a whole number of 3-minute loops after 11:00
+  conductor.rehearse('g1', { stepSec: 5 });
+  await advance(15_100);
+  // The show's position comes from its own start, untouched by the rehearsal: still step 1.
+  assert.equal(rt().phase, 'show');
+  assert.equal(rt().stepIndex, 0);
+  assert.deepEqual(sentPresets(a), [1, 1, 2, 3, 1]);
+});
+
+test('Prev/Next move through a rehearsal; ending it early or pausing hands back control', async () => {
+  const a = devices.add('a');
+  addGroup({ schedule: OFF_HOURS });
+  conductor.start();
+  await advance(100);
+  conductor.rehearse('g1', { stepSec: 30 });
+  conductor.skip('g1', { delta: 1 });
+  assert.equal(rt().stepIndex, 1);
+  conductor.skip('g1', { delta: 5 });
+  assert.equal(rt().stepIndex, 2, 'stays on the last step');
+  conductor.skip('g1', { index: 0 });
+  assert.equal(rt().stepIndex, 0);
+  await advance(100);
+  conductor.endRehearsalNow('g1');
+  await advance(100);
+  assert.equal(rt().phase, 'off');
+  assert.equal(a.state.ps, 8);
+
+  conductor.rehearse('g1', {});
+  await advance(100);
+  conductor.manual('g1', { type: 'preset', presetId: 2 });
+  await advance(100);
+  assert.equal(rt().phase, 'hold');
+  assert.equal(a.state.ps, 2, "a manual change isn't turned off");
+  assert.equal(a.state.on, true);
+});
+
+test('a rehearsal of a paused group turns the lights off at the end', async () => {
+  const a = devices.add('a');
+  addGroup({});
+  conductor.start();
+  await advance(100);
+  conductor.hold('g1', 'Paused by user');
+  conductor.rehearse('g1', { stepSec: 5 });
+  await advance(15_100);
+  assert.equal(rt().phase, 'hold');
+  assert.equal(a.state.on, false);
+});
+
+test('rehearsal picks the season, and needs steps, controllers and the conductor on', async () => {
+  const a = devices.add('a');
+  const xmas: Season = { id: 'x', name: 'Christmas', dateFrom: '12-01', dateTo: '12-31', steps: steps([3, 60]) } as Season;
+  const g = addGroup({ schedule: OFF_HOURS, seasons: [xmas] });
+  conductor.start();
+  await advance(100);
+  conductor.rehearse('g1', {});
+  assert.equal(rt().seasonId, 'x', 'the season of the next show');
+  await advance(100);
+  assert.equal(a.state.ps, 3);
+  conductor.rehearse('g1', { seasonId: null });
+  assert.equal(rt().seasonId, null);
+  assert.throws(() => conductor.rehearse('g1', { seasonId: 'nope' }), /Unknown season/);
+  conductor.endRehearsalNow('g1');
+
+  g.enabled = false;
+  assert.throws(() => conductor.rehearse('g1', {}), /Turn the conductor on/);
+  g.enabled = true;
+  g.steps = [];
+  assert.throws(() => conductor.rehearse('g1', { seasonId: null }), /no steps/);
+});

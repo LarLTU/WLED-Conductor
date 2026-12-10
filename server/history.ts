@@ -5,9 +5,10 @@
 
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { fmtEnergyCost, showWh, watts } from '../shared/power.js';
 import { controllerIssues, minutes } from '../shared/report.js';
 import { stepsOf } from '../shared/seasons.js';
-import type { Group, GroupRuntime, ShowRecord } from '../shared/types.js';
+import type { ControllerInfo, EnergySettings, Group, GroupRuntime, ShowRecord } from '../shared/types.js';
 import type { Store } from './store.js';
 
 /** Shows kept, oldest dropped first. */
@@ -20,6 +21,8 @@ const KEEP = 200;
 const SEEN_EVERY_MS = 5 * 60_000;
 /** Controllers are still connecting this long after startup; don't count them offline yet. */
 const STARTUP_GRACE_MS = 30_000;
+/** Energy is added up between ticks; a longer gap (a stalled process, a rehearsal) counts as at most this much. */
+const MAX_ENERGY_GAP_MS = 60_000;
 
 type TimeField = 'offlineSec' | 'outOfStepSec';
 
@@ -28,7 +31,7 @@ export interface EngineSource extends EventEmitter {
 }
 
 export interface DeviceSource {
-  get(id: string): { online: boolean } | undefined;
+  get(id: string): { online: boolean; info?: Pick<ControllerInfo, 'pwr'> | null } | undefined;
   nameOf(id: string): string;
 }
 
@@ -36,6 +39,8 @@ export class ShowHistory extends EventEmitter {
   /** `${field}|${recordId}|${controllerId}` → when it went offline / out of step */
   private since = new Map<string, number>();
   private startedAt = 0;
+  /** Per record: when its energy was last added up. */
+  private energyAt = new Map<string, number>();
 
   constructor(
     private store: Store,
@@ -83,6 +88,8 @@ export class ShowHistory extends EventEmitter {
     for (const g of groups.values()) {
       const r = rt[g.id];
       let rec = this.openRecord(g.id);
+      // A rehearsal pauses the record of a show it interrupts; the show carries on after it.
+      if (r?.phase === 'rehearsal') continue;
       if (r?.phase !== 'show') {
         if (rec) this.close(rec, t, endReason(g, r));
         continue;
@@ -125,6 +132,7 @@ export class ShowHistory extends EventEmitter {
       // inSync is missing while a command settles; only a definite "no" counts.
       changed = this.clock('outOfStepSec', rec, id, online && r.inSync[id] === false, t) || changed;
     }
+    this.addEnergy(g, rec, t);
     // A controller removed from the group mid-show stops counting.
     for (const [key, since] of this.since) {
       const [field, recId, id] = key.split('|') as [TimeField, string, string];
@@ -140,6 +148,21 @@ export class ShowHistory extends EventEmitter {
       this.store.update(() => (rec.seen = new Date(t).toISOString()));
     } else if (changed) {
       this.store.emit('change'); // show it in the UI; it's saved with the next "seen"
+    }
+  }
+
+  /** Add each online controller's estimated energy since the last tick. Saved with the next "seen". */
+  private addEnergy(g: Group, rec: ShowRecord, t: number) {
+    const last = this.energyAt.get(rec.id);
+    this.energyAt.set(rec.id, t);
+    if (last === undefined) return;
+    const hours = Math.min(MAX_ENERGY_GAP_MS, Math.max(0, t - last)) / 3_600_000;
+    for (const id of g.controllerIds) {
+      const conn = this.devices.get(id);
+      const c = rec.controllers[id];
+      if (!conn?.online || !c) continue;
+      const w = watts(conn.info, this.store.data.controllers.find((x) => x.id === id)?.volts);
+      if (w !== null) c.wh = (c.wh ?? 0) + w * hours;
     }
   }
 
@@ -179,8 +202,10 @@ export class ShowHistory extends EventEmitter {
     this.store.update(() => {
       this.flushOffline(rec, end);
       for (const key of [...this.since.keys()]) if (key.split('|')[1] === rec.id) this.since.delete(key);
+      this.energyAt.delete(rec.id);
       rec.end = new Date(end).toISOString();
       rec.seen = undefined;
+      for (const c of Object.values(rec.controllers)) if (typeof c.wh === 'number') c.wh = Math.round(c.wh * 10) / 10;
       const reason = restarted ? 'Conductor restarted' : endedBy;
       if (reason) rec.endedBy = reason;
     });
@@ -202,12 +227,14 @@ function endReason(g: Group, r: GroupRuntime | undefined): string | undefined {
 }
 
 /** Plain-text end-of-show report. */
-export function showReport(rec: ShowRecord, timeZone: string): { title: string; message: string; problems: boolean } {
+export function showReport(rec: ShowRecord, timeZone: string, energy?: EnergySettings): { title: string; message: string; problems: boolean } {
   const fmt = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone });
   const lines = [`${fmt(rec.start)} – ${rec.end ? fmt(rec.end) : 'now'} (${duration(rec)})${rec.manual ? ', started by hand' : ''}.`];
   if (rec.endedBy) lines.push(`Ended early: ${rec.endedBy}.`);
   const issues = controllerIssues(rec);
   lines.push(...(issues.length ? issues : ['All controllers stayed in step.']));
+  const wh = showWh(rec);
+  if (wh !== null) lines.push(`Energy: ${fmtEnergyCost(wh, energy, 'en-US')}.`);
   return { title: `${rec.group} show report`, message: lines.join('\n'), problems: issues.length > 0 };
 }
 

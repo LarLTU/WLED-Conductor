@@ -5,6 +5,10 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 ## Unreleased
 
 - The Docker image now runs on Node.js 26 (the current LTS release).
+- A controller added by IP that stops answering is found again by its MAC address, through mDNS or a scan of its old subnet (after 2 minutes, then less often), and the conductor switches to its new address. It can be turned off in Settings → Controller addresses. Controllers added by hostname are left alone.
+- Rehearsal: a "Rehearse…" button plays every step of the show (or of a season) for a few seconds each on all controllers, with Prev and Next to move through it. Afterwards the show carries on where it would have been, or the lights go off. Also as the `rehearse` and `rehearse-end` group actions.
+- Power and energy: each controller card shows WLED's estimated power in watts, and a note when the brightness limiter is holding the lights back. Energy is added up per show and controller, with totals for the last 7 and 30 days and an approximate cost (price per kWh in Settings → Energy use) on the Activity tab and in the end-of-show report. Needs WLED's brightness limiter on; set each controller's LED voltage in its Edit dialog (5 V unless changed).
+- A controller's stored MAC address is no longer replaced when a different controller answers at its address (for example after two IPs were swapped). The Activity log says so; saving the controller's address in Edit accepts the new one.
 
 ## 1.0.0 - 2026-12-08
 

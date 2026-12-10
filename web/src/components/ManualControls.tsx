@@ -12,7 +12,7 @@ export function ManualControls({ group, rt, presets }: { group: Group; rt: Group
   // Presets load after the first render; fall back to the first one that exists.
   const preset = picked !== null && options.some((p) => p.id === picked) ? picked : (options[0]?.id ?? 1);
   const act = (body: Record<string, unknown>) => run(() => post(`/api/groups/${group.id}/actions`, body));
-  const live = rt?.phase === 'show';
+  const live = rt?.phase === 'show' || rt?.phase === 'rehearsal';
 
   return (
     <Collapse title="Test & manual control" right={rt?.phase === 'hold' ? <span class="badge hold">on hold</span> : null}>

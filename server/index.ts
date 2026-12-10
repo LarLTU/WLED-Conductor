@@ -13,6 +13,7 @@ import { AutoBackup, Backups } from './backups.js';
 import { Conductor } from './conductor.js';
 import { Devices } from './devices.js';
 import { Discovery } from './discovery.js';
+import { Follower } from './follow.js';
 import { ShowHistory } from './history.js';
 import { EventLog } from './log.js';
 import { MqttBridge } from './mqtt.js';
@@ -61,6 +62,7 @@ async function main() {
   const devices = new Devices(store, log);
   const conductor = new Conductor(store, devices, log);
   const discovery = new Discovery(DISCOVERY);
+  const follower = new Follower(store, devices, discovery, log);
   const backups = new Backups(path.join(DATA_DIR, 'backups'));
   const autoBackup = new AutoBackup(backups, store, devices, log);
   const history = new ShowHistory(store, conductor, devices);
@@ -87,6 +89,7 @@ async function main() {
 
   devices.sync();
   discovery.start();
+  follower.start();
   // History and alerts listen to the engine's ticks, so they start first.
   history.start();
   alerts.start();
@@ -106,6 +109,7 @@ async function main() {
     history.stop();
     history.save();
     await Promise.race([mqtt.stop(), new Promise((r) => setTimeout(r, 2000))]);
+    follower.stop();
     devices.stopAll();
     discovery.stop();
     await store.flush().catch(() => {});

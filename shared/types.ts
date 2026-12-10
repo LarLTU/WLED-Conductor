@@ -31,6 +31,8 @@ export interface Controller {
   /** Hostname or IP, optionally with :port (e.g. "192.168.1.50" or "wled-tree.local"). */
   host: string;
   mac?: string;
+  /** LED supply voltage, to turn WLED's current estimate into watts; absent = 5 V. */
+  volts?: number;
   addedAt: string;
 }
 
@@ -154,6 +156,13 @@ export interface MqttSettings {
 
 export const DEFAULT_MQTT: MqttSettings = { url: null, username: '', password: '', prefix: 'wled-conductor', homeAssistant: true };
 
+export interface EnergySettings {
+  /** Price per kWh, in `currency`; null = don't show costs. */
+  price: number | null;
+  /** ISO 4217 code, e.g. USD, EUR. */
+  currency: string;
+}
+
 export interface Settings {
   latitude: number | null;
   longitude: number | null;
@@ -161,6 +170,10 @@ export interface Settings {
   timezone: string | null;
   alerts: AlertSettings;
   mqtt: MqttSettings;
+  /** Electricity price for the energy estimates on the Activity tab; absent = no price. */
+  energy?: EnergySettings;
+  /** When a controller set by IP goes missing and a WLED with its MAC address answers at another IP, switch to that IP. Absent = on. */
+  followMac?: boolean;
 }
 
 /** One show, from when it started to when it stopped, for the Activity tab and the nightly report. */
@@ -180,7 +193,8 @@ export interface ShowRecord {
   /** Start of the scheduled window it belongs to, so back-to-back windows (a 24 h set-time show) get one record each. */
   window?: string | null;
   /** Per controller: re-syncs, time offline, and time online but not showing the show (e.g. a missing preset). */
-  controllers: Record<string, { name: string; resyncs: number; offlineSec: number; outOfStepSec?: number }>;
+  /** wh: estimated energy (watt-hours), only for controllers that reported their power use. */
+  controllers: Record<string, { name: string; resyncs: number; offlineSec: number; outOfStepSec?: number; wh?: number }>;
 }
 
 export interface ControllerInfo {
@@ -191,6 +205,10 @@ export interface ControllerInfo {
   leds: number;
   fps?: number;
   signal?: number; // wifi signal quality %, absent on Ethernet
+  /** Estimated current in mA (WLED's brightness limiter must be on; 0 or absent otherwise). */
+  pwr?: number;
+  /** The brightness limiter's current budget in mA; 0 = limiter off. */
+  maxpwr?: number;
   arch?: string;
   uptime?: number;
 }
@@ -234,7 +252,7 @@ export interface DiscoveredDevice {
   lastSeen: string;
 }
 
-export type GroupPhase = 'disabled' | 'empty' | 'show' | 'off' | 'hold';
+export type GroupPhase = 'disabled' | 'empty' | 'show' | 'off' | 'hold' | 'rehearsal';
 
 export interface GroupRuntime {
   phase: GroupPhase;
@@ -256,6 +274,8 @@ export interface GroupRuntime {
   /** resumesAt: when the pause ends on its own (the group's resume timer), if it does. */
   hold: { since: string; reason: string; resumesAt: string | null } | null;
   playingManually: boolean;
+  /** Set while a rehearsal plays every step briefly (phase "rehearsal"); seasonId and stepIndex then refer to the rehearsed steps. */
+  rehearsal?: { endsAt: string; stepSec: number } | null;
   /** Why the schedule can't run (e.g. no location set). */
   problem: string | null;
 }

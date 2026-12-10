@@ -15,7 +15,7 @@ For Home Assistant and other home automation, the [MQTT bridge](../README.md#hom
 | GET | `/api/export` | Download the whole setup |
 | POST | `/api/import` | `{content}`: replace the setup with an exported file (the old one is kept in `DATA_DIR`) |
 | POST | `/api/controllers` | Add `{host, name?}` |
-| PATCH/DELETE | `/api/controllers/:id` | Rename / change host / remove |
+| PATCH/DELETE | `/api/controllers/:id` | Rename / change host / set LED `volts` / remove. Sending `host` re-learns the MAC of the controller at that address |
 | POST | `/api/controllers/:id/state` | `{on?, bri?, ps?}` (pauses its group's show) |
 | POST | `/api/controllers/:id/refresh-presets` | Re-read presets.json |
 | GET/POST | `/api/controllers/:id/backups` | List / take a backup |
@@ -28,8 +28,8 @@ For Home Assistant and other home automation, the [MQTT bridge](../README.md#hom
 | PATCH/DELETE | `/api/groups/:id` | Update steps, seasons, schedule, members, presetMap, resumeAfterMin… / delete |
 | POST | `/api/groups/:id/import-playlist` | `{controllerId, presetId, seasonId?}` |
 | GET | `/api/groups/:id/compare/:presetId` | A show preset on each controller (after its numbering), side by side |
-| POST | `/api/groups/:id/actions` | `{action: start\|stop\|next\|prev\|jump\|hold\|resume\|preset\|power\|look, …}` |
-| PATCH | `/api/settings` | `{latitude, longitude, timezone, alerts: {url, format, afterMinutes, summary}, mqtt: {url, username, password, prefix, homeAssistant}}` |
+| POST | `/api/groups/:id/actions` | `{action: start\|stop\|next\|prev\|jump\|hold\|resume\|preset\|power\|look\|rehearse\|rehearse-end, …}`. `rehearse` takes optional `stepSec` (5-300, default 15) and `seasonId` (`null` = everyday steps) |
+| PATCH | `/api/settings` | `{latitude, longitude, timezone, alerts: {url, format, afterMinutes, summary}, mqtt: {url, username, password, prefix, homeAssistant}, energy: {price, currency}, followMac}` |
 | POST | `/api/alerts/test` | Send a test alert with the saved alert settings |
 | POST | `/api/discovery/rescan` · `/api/discovery/scan` | mDNS re-query · subnet scan `{subnet}` |
 

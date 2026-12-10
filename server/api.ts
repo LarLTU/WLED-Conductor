@@ -11,7 +11,7 @@ import { localZone } from '../shared/tz.js';
 import type { Alerts } from './alerts.js';
 import { type Auth, hostAllowed, hostName, SESSION_COOKIE } from './auth.js';
 import type { Backups } from './backups.js';
-import type { Conductor } from './conductor.js';
+import { type Conductor, REHEARSAL_STEP_SEC } from './conductor.js';
 import type { Devices } from './devices.js';
 import { Discovery, localPrefixes } from './discovery.js';
 import type { EventLog } from './log.js';
@@ -277,17 +277,26 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     return controller;
   });
 
-  app.patch<{ Params: { id: string }; Body: { name?: unknown; host?: unknown } }>('/api/controllers/:id', async (req) => {
+  app.patch<{ Params: { id: string }; Body: { name?: unknown; host?: unknown; volts?: unknown } }>('/api/controllers/:id', async (req) => {
     const c = findController(req.params.id);
     const patch: Partial<Controller> = {};
     if (req.body?.name !== undefined) patch.name = v.name(req.body.name);
+    if (req.body?.volts !== undefined) patch.volts = v.volts(req.body.volts);
     if (req.body?.host !== undefined) {
       const host = typeof req.body.host === 'string' ? normalizeHost(req.body.host) : null;
       if (!host) throw new BadRequest('Enter an IP address or hostname');
       if (store.data.controllers.some((x) => x.host === host && x.id !== c.id)) throw new BadRequest(`${host} is already added`);
       patch.host = host;
+      // Saving the address accepts whatever controller answers there: a new address
+      // learns its MAC when it connects, and the same address takes the one there now.
+      const conn = devices.get(c.id);
+      if (host !== c.host) patch.mac = undefined;
+      else if (conn?.online && conn.info?.mac) patch.mac = conn.info.mac;
     }
-    store.update(() => Object.assign(c, patch));
+    store.update(() => {
+      Object.assign(c, patch);
+      if (c.mac === undefined) delete c.mac;
+    });
     devices.sync();
     return c;
   });
@@ -318,7 +327,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     const g = groupOf(req.params.id);
     const rt = g ? conductor.runtime()[g.id] : null;
     // Also when already on hold: restarts the resume timer and ends a Stop's "keep the lights off".
-    if (g && rt && (rt.phase === 'show' || rt.phase === 'off' || rt.phase === 'hold')) conductor.hold(g.id, `Manual control of ${devices.nameOf(req.params.id)}`, { manual: body.on !== false });
+    if (g && rt && (rt.phase === 'show' || rt.phase === 'off' || rt.phase === 'hold' || rt.phase === 'rehearsal')) conductor.hold(g.id, `Manual control of ${devices.nameOf(req.params.id)}`, { manual: body.on !== false });
     await conn(req.params.id).send({ ...body, udpn: { nn: true } });
     return { ok: true };
   });
@@ -664,6 +673,18 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       case 'power':
         if (typeof b.on !== 'boolean') throw new BadRequest('on must be true or false');
         conductor.manual(g.id, { type: 'power', on: b.on });
+        break;
+      case 'rehearse': {
+        const { min, max } = REHEARSAL_STEP_SEC;
+        if (b.stepSec !== undefined && (typeof b.stepSec !== 'number' || !Number.isInteger(b.stepSec) || b.stepSec < min || b.stepSec > max)) {
+          throw new BadRequest(`Seconds per step must be a whole number from ${min} to ${max}`);
+        }
+        if (b.seasonId !== undefined && b.seasonId !== null && typeof b.seasonId !== 'string') throw new BadRequest('Unknown season');
+        conductor.rehearse(g.id, { seasonId: b.seasonId as string | null | undefined, stepSec: b.stepSec as number | undefined });
+        break;
+      }
+      case 'rehearse-end':
+        conductor.endRehearsalNow(g.id);
         break;
       case 'look': {
         const patch = sanitizePatch(b.patch);

@@ -32,7 +32,7 @@ interface RawInfo {
   ip?: string;
   arch?: string;
   uptime?: number;
-  leds?: { count?: number; fps?: number };
+  leds?: { count?: number; fps?: number; pwr?: number; maxpwr?: number };
   wifi?: { signal?: number };
   fs?: { pmt?: number };
 }
@@ -294,6 +294,8 @@ export class DeviceConnection extends EventEmitter {
       ip: raw.ip ?? '',
       leds: raw.leds?.count ?? 0,
       fps: raw.leds?.fps,
+      pwr: raw.leds?.pwr,
+      maxpwr: raw.leds?.maxpwr,
       signal: raw.wifi?.signal,
       arch: raw.arch,
       uptime: raw.uptime,

@@ -23,6 +23,16 @@ const SETTLE_MS = 3000;
 const BRIGHTNESS_DELAY_MS = 600;
 /** Wait this long before retrying an off command that couldn't be delivered. */
 const OFF_RETRY_MS = 5000;
+/** Seconds per step in a rehearsal: default and limits. */
+export const REHEARSAL_STEP_SEC = { default: 15, min: 5, max: 300 };
+
+/** A rehearsal: every step once, stepSec each, then back to what the group was doing. Not saved across a restart. */
+interface Rehearsal {
+  start: number;
+  stepSec: number;
+  seasonId: string | null;
+  steps: ShowStep[];
+}
 
 interface EngineState {
   lastKey: string | null;
@@ -50,6 +60,7 @@ interface EngineState {
   /** Per controller notes shown in the UI (e.g. "preset 4 missing"). */
   notes: Record<string, string>;
   problem?: string;
+  rehearsal: Rehearsal | null;
 }
 
 export class Conductor extends EventEmitter {
@@ -129,6 +140,7 @@ export class Conductor extends EventEmitter {
         offSent: new Set(),
         offFailed: new Set(),
         notes: {},
+        rehearsal: null,
       };
       this.engine.set(groupId, s);
     }
@@ -232,6 +244,7 @@ export class Conductor extends EventEmitter {
     else if (window) phase = 'show';
     else phase = 'off';
     st.phase = phase;
+    if (st.rehearsal && this.rehearsalTick(g, st, now)) return;
 
     const wasShowing = st.showing;
     st.showing = phase === 'show';
@@ -311,6 +324,109 @@ export class Conductor extends EventEmitter {
     }
 
     st.lastKey = phase; // disabled / empty / hold: hands off
+  }
+
+  /**
+   * Play the rehearsal's step for now. Returns false once it is over (or the group
+   * was turned off or emptied), so the group's own phase takes over again.
+   */
+  private rehearsalTick(g: Group, st: EngineState, now: Date): boolean {
+    const r = st.rehearsal!;
+    const pos = stepAt(
+      r.steps.map(() => r.stepSec),
+      new Date(r.start),
+      now,
+    );
+    if (!g.enabled || g.controllerIds.length === 0 || !pos || pos.cycle > 0) {
+      this.endRehearsal(g, st, !g.enabled || g.controllerIds.length === 0 ? 'rehearsal stopped' : 'rehearsal finished');
+      return false;
+    }
+    st.phase = 'rehearsal';
+    st.pos = pos;
+    st.steps = r.steps;
+    st.seasonId = r.seasonId;
+    const step = r.steps[pos.index];
+    st.step = step;
+    const key = `rehearsal|${r.start}|${pos.stepStart.getTime()}|${step.presetId}`;
+    if (st.lastKey !== key) {
+      st.lastKey = key;
+      st.lastResync.clear();
+      this.log.info(`${g.name}: rehearsal step ${pos.index + 1}/${r.steps.length} → preset ${step.presetId}${this.presetLabel(g, step.presetId)}`);
+      this.applyStep(g, step, this.onlineMembers(g));
+    } else {
+      this.verify(g, step, now.getTime());
+    }
+    return true;
+  }
+
+  /**
+   * End a rehearsal. The group's own phase takes over on this tick: the show's
+   * current step is sent again, or the lights go off. A paused group, which
+   * otherwise leaves the lights alone, is turned off too, unless `takeover` (a
+   * manual action that sets the lights itself).
+   */
+  private endRehearsal(g: Group, st: EngineState, msg: string, opts: { takeover?: boolean } = {}) {
+    if (!st.rehearsal) return;
+    st.rehearsal = null;
+    st.lastKey = null;
+    st.inSync = {};
+    st.notes = {};
+    this.log.info(`${g.name}: ${msg}`);
+    const rt = this.store.runtimeFor(g.id);
+    if (!opts.takeover && st.phase !== 'show' && st.phase !== 'off' && !rt.hold?.lightsOff) this.sendOff(g);
+  }
+
+  /** Play every step for stepSec seconds on all the group's controllers, then go back to the show or off. */
+  rehearse(groupId: string, opts: { seasonId?: string | null; stepSec?: number } = {}) {
+    const g = this.group(groupId);
+    const st = this.es(groupId);
+    if (!g.enabled) throw new BadRequest('Turn the conductor on for this group first');
+    if (g.controllerIds.length === 0) throw new BadRequest('Add controllers to this group first');
+    let seasonId: string | null;
+    if (opts.seasonId === undefined) {
+      // The steps playing now, or the ones the next show will play.
+      seasonId = st.phase === 'show' || st.phase === 'rehearsal' ? st.seasonId : (this.seasonFor(g, st.seasonWindow ?? st.next, new Date())?.id ?? null);
+    } else {
+      seasonId = opts.seasonId;
+      if (seasonId !== null && !g.seasons.some((s) => s.id === seasonId)) throw new BadRequest('Unknown season');
+    }
+    const season = seasonId ? (g.seasons.find((s) => s.id === seasonId) ?? null) : null;
+    const steps = seasonSteps(g, season);
+    if (steps.length === 0) throw new BadRequest('There are no steps to rehearse');
+    const stepSec = opts.stepSec ?? REHEARSAL_STEP_SEC.default;
+    st.rehearsal = { start: Date.now(), stepSec, seasonId: season?.steps.length ? season.id : null, steps: steps.map((s) => ({ ...s })) };
+    st.lastKey = null;
+    st.inSync = {};
+    st.notes = {};
+    this.log.info(`${g.name}: rehearsal started: ${steps.length} step${steps.length === 1 ? '' : 's'}${season?.steps.length ? ` of ${season.name}` : ''}, ${stepSec} s each`);
+    this.tick();
+  }
+
+  /** End a rehearsal early. */
+  endRehearsalNow(groupId: string) {
+    const g = this.group(groupId);
+    const st = this.es(groupId);
+    if (!st.rehearsal) return;
+    // Work out the group's own phase first, so the right thing happens to the lights.
+    st.phase = this.ownPhase(g);
+    this.endRehearsal(g, st, 'rehearsal ended by user');
+    this.tick();
+  }
+
+  /** A manual action takes over from a running rehearsal. */
+  private stopRehearsalFor(groupId: string) {
+    const st = this.es(groupId);
+    if (st.rehearsal) this.endRehearsal(this.group(groupId), st, 'rehearsal ended', { takeover: true });
+  }
+
+  /** The phase the group would have without a rehearsal (for deciding what the lights do after one). */
+  private ownPhase(g: Group): GroupPhase {
+    const rt = this.store.runtimeFor(g.id);
+    if (!g.enabled) return 'disabled';
+    if (g.controllerIds.length === 0) return 'empty';
+    if (rt.hold) return 'hold';
+    const st = this.es(g.id);
+    return st.window ? 'show' : 'off';
   }
 
   /**
@@ -421,7 +537,7 @@ export class Conductor extends EventEmitter {
     setTimeout(() => {
       const st = this.engine.get(g.id);
       const current = this.store.data.groups.find((x) => x.id === g.id);
-      if (!st || !current || st.phase !== 'show' || st.lastKey !== key) return;
+      if (!st || !current || (st.phase !== 'show' && st.phase !== 'rehearsal') || st.lastKey !== key) return;
       if (bri == null || current.brightness !== bri) return;
       for (const id of ids) void this.sendTo(id, { bri, udpn: { nn: true } }, st);
     }, BRIGHTNESS_DELAY_MS);
@@ -471,7 +587,7 @@ export class Conductor extends EventEmitter {
         const was = !conn.state.on ? 'off' : conn.state.ps > 0 ? `preset ${conn.state.ps}` : 'a manual change';
         this.log.warn(`${g.name}: re-syncing ${name} (was ${was}) → preset ${ps}`);
         try {
-          this.emit('resync', g.id, id);
+          if (st.phase === 'show') this.emit('resync', g.id, id);
         } catch {
           // history only; never let it stop a re-sync
         }
@@ -512,6 +628,7 @@ export class Conductor extends EventEmitter {
   hold(groupId: string, reason: string, opts: { manual?: boolean } = {}) {
     const g = this.group(groupId);
     const rt = this.store.runtimeFor(groupId);
+    this.stopRehearsalFor(groupId);
     if (rt.hold?.lightsOff && !opts.manual) return;
     if (!rt.hold) this.log.info(`${g.name}: on hold (${reason})`);
     // Keep the original start time if already on hold, so the release rule still applies.
@@ -524,6 +641,7 @@ export class Conductor extends EventEmitter {
   resume(groupId: string) {
     const g = this.group(groupId);
     const rt = this.store.runtimeFor(groupId);
+    this.stopRehearsalFor(groupId);
     if (rt.hold) this.log.info(`${g.name}: resumed`);
     this.store.update(() => (rt.hold = null));
     this.es(groupId).lastKey = null; // re-apply immediately
@@ -534,6 +652,8 @@ export class Conductor extends EventEmitter {
     const g = this.group(groupId);
     const rt = this.store.runtimeFor(groupId);
     const st = this.es(groupId);
+    this.stopRehearsalFor(groupId);
+    st.phase = this.ownPhase(g);
     this.store.update(() => {
       rt.hold = null;
       if (st.phase === 'show' && st.window) {
@@ -552,6 +672,7 @@ export class Conductor extends EventEmitter {
     const g = this.group(groupId);
     const rt = this.store.runtimeFor(groupId);
     const st = this.es(groupId);
+    this.stopRehearsalFor(groupId);
     this.store.update(() => {
       rt.forced = null;
       rt.anchor = null;
@@ -580,6 +701,17 @@ export class Conductor extends EventEmitter {
   skip(groupId: string, opts: { delta?: number; index?: number }) {
     this.group(groupId); // throws for an unknown group
     const st = this.es(groupId);
+    if (st.rehearsal && st.pos) {
+      // Prev / Next / jump move through the rehearsal; each step still gets its full time.
+      const n = st.rehearsal.steps.length;
+      if (opts.index !== undefined && (opts.index < 0 || opts.index >= n)) throw new BadRequest('Unknown step');
+      const target = opts.index !== undefined ? opts.index : st.pos.index + (opts.delta ?? 1);
+      const idx = Math.min(n - 1, Math.max(0, target));
+      st.rehearsal.start = Date.now() - idx * st.rehearsal.stepSec * 1000;
+      st.lastKey = null;
+      this.tick();
+      return;
+    }
     if (st.phase !== 'show' || !st.pos || !st.window || st.steps.length === 0) throw new BadRequest('The show is not running');
     const n = st.steps.length;
     if (opts.index !== undefined && (opts.index < 0 || opts.index >= n)) throw new BadRequest('Unknown step');
@@ -601,7 +733,7 @@ export class Conductor extends EventEmitter {
     // ends "keep the lights off" so the conductor doesn't switch off what you just set.
     // Turning the lights off after Stop leaves it stopped (untimed, lights kept off).
     const turnsOff = action.type === 'power' && !action.on;
-    if (st.phase === 'show' || st.phase === 'off' || st.phase === 'hold') this.hold(groupId, 'Manual control', { manual: !turnsOff });
+    if (st.phase === 'show' || st.phase === 'off' || st.phase === 'hold' || st.phase === 'rehearsal') this.hold(groupId, 'Manual control', { manual: !turnsOff });
     const ids = this.onlineMembers(g);
     if (action.type === 'preset') {
       for (const id of ids) {
@@ -624,7 +756,7 @@ export class Conductor extends EventEmitter {
   brightnessChanged(groupId: string) {
     const g = this.group(groupId);
     const st = this.es(groupId);
-    if (st.phase === 'show' && g.brightness != null && st.step) {
+    if ((st.phase === 'show' || st.phase === 'rehearsal') && g.brightness != null && st.step) {
       for (const id of this.onlineMembers(g)) {
         // A bare brightness turns the lights on, so skip controllers whose current preset is "off".
         if (this.presetTurnsOff(id, mapPreset(g.presetMap, id, st.step.presetId))) continue;
@@ -648,6 +780,7 @@ export class Conductor extends EventEmitter {
   stepsEdited(groupId: string, ref: { stepId: string; stepStartMs: number } | null) {
     const g = this.group(groupId);
     const st = this.es(groupId);
+    if (st.rehearsal) return; // it plays the steps as they were when it started
     const steps = seasonSteps(g, this.seasonFor(g, st.seasonWindow, new Date()));
     const i = ref ? steps.findIndex((s) => s.id === ref.stepId) : -1;
     if (ref && i >= 0 && st.window) {
@@ -690,7 +823,7 @@ export class Conductor extends EventEmitter {
         nextStart: st.next?.start.toISOString() ?? null,
         nextStop: st.next?.end?.toISOString() ?? null,
         // Off: the season the next show will play.
-        seasonId: st.phase === 'show' ? st.seasonId : (this.seasonFor(g, st.seasonWindow ?? st.next, new Date())?.id ?? null),
+        seasonId: st.phase === 'show' || st.phase === 'rehearsal' ? st.seasonId : (this.seasonFor(g, st.seasonWindow ?? st.next, new Date())?.id ?? null),
         stepIndex: st.pos?.index ?? null,
         stepEndsAt: st.pos?.stepEnd.toISOString() ?? null,
         presetId: st.step?.presetId ?? null,
@@ -698,6 +831,7 @@ export class Conductor extends EventEmitter {
         notes: { ...st.notes },
         hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason, resumesAt: iso(resumesAt(g, rt)) } : null,
         playingManually: !!rt.forced,
+        rehearsal: st.rehearsal ? { endsAt: new Date(st.rehearsal.start + st.rehearsal.steps.length * st.rehearsal.stepSec * 1000).toISOString(), stepSec: st.rehearsal.stepSec } : null,
         problem: st.problem ?? null,
       };
     }

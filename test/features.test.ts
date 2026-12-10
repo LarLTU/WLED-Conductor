@@ -13,6 +13,8 @@ import { AutoBackup, type Backups } from '../server/backups.js';
 import { minutes, ShowHistory, showReport } from '../server/history.js';
 import { EventLog } from '../server/log.js';
 import { Store } from '../server/store.js';
+import { settingsPatch, volts } from '../server/validate.js';
+import { atPowerLimit, fmtCost, fmtEnergy, fmtEnergyCost, watts } from '../shared/power.js';
 
 const NOON = Date.UTC(2026, 11, 7, 17, 0, 0);
 const MIN = 60_000;
@@ -46,8 +48,10 @@ const runtime = (): GroupRuntime => ({
 
 class FakeDevices extends EventEmitter {
   online = new Map<string, boolean>();
+  /** WLED's current estimate (mA) per controller, if it reports one. */
+  pwr = new Map<string, number>();
   get(id: string) {
-    return this.online.has(id) ? { online: this.online.get(id)! } : undefined;
+    return this.online.has(id) ? { online: this.online.get(id)!, info: this.pwr.has(id) ? { pwr: this.pwr.get(id) } : null } : undefined;
   }
   nameOf(id: string) {
     return id === 'a' ? 'Tree' : id === 'b' ? 'Garage' : id;
@@ -638,4 +642,67 @@ test('durations never read "1 h 60 min"', () => {
   assert.equal(minutes(7180), '2 h 0 min');
   assert.equal(minutes(3599), '1 h 0 min');
   assert.equal(minutes(59 * 60), '59 min');
+});
+
+// ---------------------------------------------------------------- energy
+
+test('energy is added up per controller while a show runs, and is in the report', async () => {
+  addGroup();
+  store.data.controllers.push({ id: 'a', name: 'Tree', host: '10.0.0.1', addedAt: '', volts: 12 });
+  store.data.controllers.push({ id: 'b', name: 'Garage', host: '10.0.0.2', addedAt: '' });
+  devices.pwr.set('a', 5000); // 5 A at 12 V = 60 W
+  const h = new ShowHistory(store, engine, devices);
+  h.start();
+  engine.set('g1', { phase: 'show' });
+  await tickFor(30 * MIN, 5000);
+  devices.online.set('a', false); // offline time uses no energy
+  await tickFor(30 * MIN, 5000);
+  engine.set('g1', { phase: 'off' });
+  await tickFor(1000);
+  const rec = store.data.history[0];
+  assert.ok(Math.abs(rec.controllers.a.wh! - 30) < 0.5, `tree ${rec.controllers.a.wh}`);
+  assert.equal(rec.controllers.b.wh, undefined, "Garage doesn't report power");
+  assert.match(showReport(rec, 'UTC').message, /Energy: 30 Wh\./);
+  assert.match(showReport(rec, 'UTC', { price: 0.2, currency: 'USD' }).message, /Energy: 30 Wh \(about \$0\.01\)/);
+  h.stop();
+});
+
+test('a rehearsal during a show keeps its record open', async () => {
+  addGroup();
+  const h = new ShowHistory(store, engine, devices);
+  h.start();
+  engine.set('g1', { phase: 'show' });
+  await tickFor(MIN);
+  engine.set('g1', { phase: 'rehearsal' });
+  await tickFor(MIN);
+  assert.equal(store.data.history[0].end, null);
+  engine.set('g1', { phase: 'show' });
+  await tickFor(MIN);
+  assert.equal(store.data.history.length, 1);
+  assert.equal(store.data.history[0].end, null);
+  h.stop();
+});
+
+test('power helpers: watts, power limit, costs', () => {
+  assert.equal(watts({ pwr: 2000 }, undefined), 10);
+  assert.equal(watts({ pwr: 2000 }, 12), 24);
+  assert.equal(watts({ pwr: 0 }, 5), null, 'brightness limiter off');
+  assert.equal(watts(null, 5), null);
+  assert.equal(atPowerLimit({ pwr: 1960, maxpwr: 2000 }), true);
+  assert.equal(atPowerLimit({ pwr: 1200, maxpwr: 2000 }), false);
+  assert.equal(atPowerLimit({ pwr: 1200, maxpwr: 0 }), false);
+  assert.equal(fmtEnergy(840), '840 Wh');
+  assert.equal(fmtEnergy(1234), '1.23 kWh');
+  assert.equal(fmtCost(1500, { price: 0.3, currency: 'EUR' }, 'en-US'), '€0.45');
+  assert.equal(fmtCost(1500, { price: null, currency: 'EUR' }, 'en-US'), null);
+  assert.equal(fmtEnergyCost(1500, { price: 0.3, currency: 'USD' }, 'en-US'), '1.50 kWh (about $0.45)');
+});
+
+test('energy settings and controller voltage are validated', () => {
+  assert.deepEqual(settingsPatch({ energy: { price: 0.155, currency: 'eur' } }).energy, { price: 0.155, currency: 'EUR' });
+  assert.deepEqual(settingsPatch({ energy: { price: null } }).energy, { price: null, currency: 'USD' });
+  assert.throws(() => settingsPatch({ energy: { price: -1 } }), /price/);
+  assert.throws(() => settingsPatch({ energy: { currency: 'dollars' } }), /currency code/);
+  assert.equal(volts(12), 12);
+  assert.throws(() => volts(0), /voltage/);
 });

@@ -1,6 +1,7 @@
 import { Icon } from '../icons';
 import { useEffect, useState } from 'preact/hooks';
 import type { AlertSettings, MqttSettings, Settings, Snapshot } from '../../../shared/types';
+import { DEFAULT_ENERGY } from '../../../shared/power';
 import { get, patch, post } from '../api';
 import { appZoneOf, fmtWhen, IntInput, Switch, toast, useAction, zoneMismatch } from '../ui';
 
@@ -212,6 +213,84 @@ function MqttCard({ snap }: { snap: Snapshot }) {
   );
 }
 
+function EnergyCard({ snap }: { snap: Snapshot }) {
+  const saved = snap.settings.energy ?? DEFAULT_ENERGY;
+  const [price, setPrice] = useState(saved.price?.toString() ?? '');
+  const [currency, setCurrency] = useState(saved.currency);
+  const { busy, run } = useAction();
+  useEffect(() => {
+    setPrice(saved.price?.toString() ?? '');
+    setCurrency(saved.currency);
+  }, [saved.price, saved.currency]);
+  const priceN = price.trim() === '' ? null : Number(price.replace(',', '.'));
+  const valid = priceN === null || (Number.isFinite(priceN) && priceN >= 0);
+  const dirty = priceN !== saved.price || currency.trim().toUpperCase() !== saved.currency;
+  return (
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Energy use</h2>
+          <div class="muted small">An estimate of what each show uses, on the Activity tab and in the end-of-show report.</div>
+        </div>
+      </div>
+      <div class="stack">
+        <div class="row">
+          <label class="field">
+            Price per kWh
+            <input type="text" inputMode="decimal" placeholder="0.15" value={price} onInput={(e) => setPrice((e.target as HTMLInputElement).value)} />
+          </label>
+          <label class="field">
+            Currency
+            <input type="text" maxLength={3} placeholder="USD" value={currency} onInput={(e) => setCurrency((e.target as HTMLInputElement).value)} />
+          </label>
+        </div>
+        <div class="muted small">
+          The conductor adds up WLED's own power estimate for each controller while a show runs. WLED only reports it when its brightness limiter is on
+          (Config → LED Preferences), and set each controller's LED voltage under Controllers → Edit (5 V unless changed). Leave the price empty to show
+          energy without costs.
+        </div>
+        <div>
+          <button
+            class="btn primary"
+            disabled={busy || !dirty || !valid}
+            onClick={() => run(() => patch('/api/settings', { energy: { price: priceN, currency: currency.trim() || 'USD' } }), 'Energy price saved')}
+          >
+            Save
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AddressesCard({ snap }: { snap: Snapshot }) {
+  const { busy, run } = useAction();
+  const on = snap.settings.followMac !== false;
+  return (
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Controller addresses</h2>
+          <div class="muted small">For when a router change or an expired DHCP lease gives a controller a new IP address.</div>
+        </div>
+      </div>
+      <div class="stack">
+        <Switch
+          checked={on}
+          disabled={busy}
+          onChange={(v) => run(() => patch('/api/settings', { followMac: v }), v ? 'Controllers will be followed to new addresses' : 'Controllers stay at the address you set')}
+          label="Follow a missing controller to its new address"
+        />
+        <div class="muted small">
+          When a controller added by IP address stops answering, the conductor looks for it by its MAC address (mDNS, and a scan of its old subnet after 2
+          minutes, then less often). If it answers at another address, the conductor switches to that address and notes it in Activity. Controllers added by
+          hostname are left alone. A DHCP reservation in your router is still the best way to keep addresses fixed.
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function SetupFileCard() {
   const { busy, run } = useAction();
   return (
@@ -346,6 +425,10 @@ export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passw
       <AlertsCard snap={snap} />
 
       <MqttCard snap={snap} />
+
+      <EnergyCard snap={snap} />
+
+      <AddressesCard snap={snap} />
 
       <SetupFileCard />
 

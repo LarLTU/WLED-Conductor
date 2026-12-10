@@ -199,7 +199,7 @@ export class Alerts {
     if (!this.cfg.url || !this.cfg.summary) return;
     // No report for a group that was deleted, or for a show closed after a long restart.
     if (rec.endedBy === 'Group deleted' || rec.endedBy === 'Conductor restarted') return;
-    const r = showReport(rec, appZone(this.store.data.settings));
+    const r = showReport(rec, appZone(this.store.data.settings), this.store.data.settings.energy);
     this.send({ title: r.title, message: r.message, level: 'info' });
   };
 

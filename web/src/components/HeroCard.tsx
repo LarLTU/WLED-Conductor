@@ -1,9 +1,10 @@
 import { Icon } from '../icons';
+import { useState } from 'preact/hooks';
 import { hasAnySteps, stepsOf } from '../../../shared/seasons';
 import type { Group, GroupRuntime, Snapshot } from '../../../shared/types';
 import { patch, post } from '../api';
 import { presetName, type PresetRow } from '../model';
-import { fmtAgo, fmtClock, fmtDur, fmtWhen, Switch, useAction } from '../ui';
+import { Dialog, fmtAgo, fmtClock, fmtDur, fmtWhen, IntInput, Switch, useAction } from '../ui';
 import { useNow } from '../api';
 
 const PHASE_LABEL: Record<GroupRuntime['phase'], string> = {
@@ -12,12 +13,14 @@ const PHASE_LABEL: Record<GroupRuntime['phase'], string> = {
   hold: 'On hold',
   disabled: 'Conductor paused',
   empty: 'No controllers',
+  rehearsal: 'Rehearsal',
 };
 
 export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; snap: Snapshot; presets: Map<number, PresetRow>; onEditMembers: () => void }) {
   const { group, rt, snap, presets } = props;
   const now = useNow(1000);
   const { busy, run } = useAction();
+  const [rehearsing, setRehearsing] = useState(false);
   const act = (action: string, extra: Record<string, unknown> = {}, ok?: string) =>
     run(() => post(`/api/groups/${group.id}/actions`, { action, ...extra }), ok);
 
@@ -26,14 +29,21 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
   const season = group.seasons.find((x) => x.id === rt?.seasonId);
   const step = rt?.stepIndex != null ? steps[rt.stepIndex] : null;
   const remaining = rt?.stepEndsAt ? (new Date(rt.stepEndsAt).getTime() - now) / 1000 : 0;
-  const pct = step ? Math.min(100, Math.max(0, (1 - remaining / step.duration) * 100)) : 0;
-  const heroClass = phase === 'show' ? 'show' : phase === 'hold' ? 'hold' : phase === 'off' ? 'off' : '';
+  // A rehearsal gives every step the same short time.
+  const stepLen = phase === 'rehearsal' ? (rt?.rehearsal?.stepSec ?? 1) : (step?.duration ?? 1);
+  const pct = step ? Math.min(100, Math.max(0, (1 - remaining / stepLen) * 100)) : 0;
+  const heroClass = phase === 'show' || phase === 'hold' || phase === 'off' || phase === 'rehearsal' ? phase : '';
+  const canRehearse = hasAnySteps(group) && (phase === 'show' || phase === 'off' || phase === 'hold');
 
   let title = '';
   let sub = '';
   if (phase === 'show') {
     title = step ? presetName(step.presetId, presets) : 'No steps yet';
     sub = step ? `Step ${rt!.stepIndex! + 1} of ${steps.length} · preset ${step.presetId} · ${fmtDur(remaining)} left` : 'Add steps below';
+  } else if (phase === 'rehearsal') {
+    title = step ? presetName(step.presetId, presets) : 'Rehearsal';
+    const ends = rt?.rehearsal ? Math.max(0, (Date.parse(rt.rehearsal.endsAt) - now) / 1000) : 0;
+    sub = step ? `Step ${rt!.stepIndex! + 1} of ${steps.length} · preset ${step.presetId} · ${fmtDur(remaining)} left · rehearsal ends in ${fmtDur(ends)}` : '';
   } else if (phase === 'off') {
     title = rt?.nextStart ? `Next show ${fmtWhen(rt.nextStart, now)}` : group.schedule.mode === 'manual' ? 'Starts when you press Start' : 'Lights off';
     sub = rt?.nextStart && rt.nextStop ? `Runs until ${fmtWhen(rt.nextStop, now)}` : '';
@@ -59,15 +69,18 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
       <div class="hero-top">
         <div style={{ minWidth: 0 }}>
           <div class="phase">
-            <span class={`dot ${phase === 'show' ? 'ok pulse' : phase === 'hold' ? 'warn' : ''}`} />
+            <span class={`dot ${phase === 'show' ? 'ok pulse' : phase === 'rehearsal' ? 'accent pulse' : phase === 'hold' ? 'warn' : ''}`} />
             {PHASE_LABEL[phase]}
             {rt?.playingManually && <span class="badge accent">started by hand</span>}
-            {season && (phase === 'show' || phase === 'off') && <span class="badge">{season.name}</span>}
+            {season && (phase === 'show' || phase === 'off' || phase === 'rehearsal') && <span class="badge">{season.name}</span>}
           </div>
           <div class="now-playing">{title}</div>
           {sub && <div class="muted">{sub}</div>}
           {phase === 'show' && rt?.windowEnd && <div class="muted small">Show runs until {fmtWhen(rt.windowEnd, now)}</div>}
           {phase === 'show' && !rt?.windowEnd && rt?.playingManually && <div class="muted small">Runs until you press Stop</div>}
+          {phase === 'rehearsal' && (
+            <div class="muted small">{rt?.hold ? 'Then the lights go off and the group stays paused.' : rt?.windowStart ? 'Then the show carries on.' : 'Then the lights go off until the next show.'}</div>
+          )}
         </div>
         <Switch
           checked={group.enabled}
@@ -83,7 +96,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
         </div>
       )}
 
-      {phase === 'show' && step && (
+      {(phase === 'show' || phase === 'rehearsal') && step && (
         <div class="progress" aria-hidden="true">
           <div style={{ width: `${pct}%` }} />
         </div>
@@ -115,6 +128,24 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
               <Icon name="play" fill /> Start show now
             </button>
           )}
+          {phase === 'rehearsal' && (
+            <>
+              <button class="btn" disabled={busy} onClick={() => act('prev')} title="Previous step">
+                <Icon name="prev" /> Prev
+              </button>
+              <button class="btn" disabled={busy} onClick={() => act('next')} title="Next step">
+                Next <Icon name="next" />
+              </button>
+              <button class="btn danger" disabled={busy} onClick={() => act('rehearse-end', {}, 'Rehearsal ended')}>
+                <Icon name="stop" /> End rehearsal
+              </button>
+            </>
+          )}
+          {canRehearse && (
+            <button class="btn" disabled={busy} onClick={() => setRehearsing(true)} title="Play every step for a few seconds to check each preset on every controller">
+              Rehearse…
+            </button>
+          )}
           {phase === 'hold' && (
             <>
               <button class="btn primary big" disabled={busy} onClick={() => act('resume')}>
@@ -128,6 +159,8 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
         </div>
       )}
 
+      {rehearsing && <RehearseDialog group={group} rt={rt} onClose={() => setRehearsing(false)} />}
+
       <div class="members">
         {group.controllerIds.map((cid) => {
           const c = snap.controllers.find((x) => x.id === cid);
@@ -140,10 +173,10 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
           else {
             const ps = st.state.ps > 0 ? `${st.state.ps} · ${st.presets.find((p) => p.id === st.state!.ps)?.name ?? ''}` : st.state.fxName ?? 'Custom';
             label = rt?.notes?.[cid] ?? (st.state.on ? ps : 'Off');
-            dot = phase === 'show' ? (inSync ? 'ok' : 'warn pulse') : 'ok';
+            dot = phase === 'show' || phase === 'rehearsal' ? (inSync ? 'ok' : 'warn pulse') : 'ok';
           }
           return (
-            <div class="member" key={cid} title={phase === 'show' && st?.online && !inSync ? (rt?.notes?.[cid] ?? 'Syncing…') : undefined}>
+            <div class="member" key={cid} title={(phase === 'show' || phase === 'rehearsal') && st?.online && !inSync ? (rt?.notes?.[cid] ?? 'Syncing…') : undefined}>
               <span class={`dot ${dot}`} />
               <div style={{ minWidth: 0 }}>
                 <div class="name">{c?.name ?? 'Unknown'}</div>
@@ -157,5 +190,56 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
         </button>
       </div>
     </div>
+  );
+}
+
+/** Pick which steps to rehearse and how long each plays. */
+function RehearseDialog(props: { group: Group; rt: GroupRuntime | undefined; onClose: () => void }) {
+  const { group, rt } = props;
+  const withSteps = group.seasons.filter((s) => s.steps.length > 0);
+  const playing = rt?.seasonId && withSteps.some((s) => s.id === rt.seasonId) ? rt.seasonId : null;
+  const [seasonId, setSeasonId] = useState<string | null>(playing);
+  const [stepSec, setStepSec] = useState(15);
+  const { busy, run } = useAction();
+  const count = stepsOf(group, seasonId).length;
+  const sec = Math.min(300, Math.max(5, stepSec || 15));
+  const start = async () => {
+    const ok = await run(() => post(`/api/groups/${group.id}/actions`, { action: 'rehearse', seasonId, stepSec: sec }), 'Rehearsal started');
+    if (ok) props.onClose();
+  };
+  return (
+    <Dialog title="Rehearse the show" onClose={props.onClose}>
+      <div class="stack">
+        <div class="muted small">
+          Plays every step once on all of this group's controllers, so you can check each preset on every prop (in daylight, say). Afterwards the group goes
+          back to what it was doing: the show carries on where it would have been, or the lights go off.
+        </div>
+        {withSteps.length > 0 && (
+          <label class="field">
+            Steps
+            <select value={seasonId ?? ''} onChange={(e) => setSeasonId((e.target as HTMLSelectElement).value || null)}>
+              <option value="">Everyday steps</option>
+              {withSteps.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label class="field">
+          Seconds per step
+          <IntInput value={stepSec} min={5} max={300} label="Seconds per step" onChange={setStepSec} />
+        </label>
+        <div class="row between">
+          <span class="muted small">
+            {count} step{count === 1 ? '' : 's'} · about {fmtDur(count * sec)}
+          </span>
+          <button class="btn primary" disabled={busy || count === 0} onClick={start}>
+            <Icon name="play" fill /> Start rehearsal
+          </button>
+        </div>
+      </div>
+    </Dialog>
   );
 }

@@ -62,7 +62,8 @@ class MockDevice {
       mac: `aabbcc00${port.toString(16).padStart(4, '0')}`,
       ip: '127.0.0.1',
       arch: 'esp32',
-      leds: { count: leds, fps: 42, maxseg: 32 },
+      // pwr / maxpwr: WLED's current estimate and brightness-limiter budget, in mA.
+      leds: { count: leds, fps: 42, maxseg: 32, pwr: 0, maxpwr: 8000 },
       wifi: { signal: 100 },
       fs: { u: 12, t: 983, pmt: this.pmt },
       uptime: 0,
@@ -74,7 +75,13 @@ class MockDevice {
       if (this.down || req.url !== '/ws') return socket.destroy();
       this.wss.handleUpgrade(req, socket, head, (ws) => this.onWs(ws));
     });
-    setInterval(() => (this.info.uptime = (this.info.uptime as number) + 1), 1000).unref();
+    setInterval(() => {
+      this.info.uptime = (this.info.uptime as number) + 1;
+      // A rough estimate like WLED's: about 30 mA per LED at full brightness plus the board, capped at the budget.
+      const l = this.info.leds as { count: number; pwr: number; maxpwr: number };
+      const s = this.state as { on: boolean; bri: number };
+      l.pwr = Math.min(l.maxpwr, 120 + (s.on ? Math.round((l.count * 30 * s.bri) / 255 / 3) : 0));
+    }, 1000).unref();
   }
 
   bootState(): Json {

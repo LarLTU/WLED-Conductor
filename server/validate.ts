@@ -1,8 +1,9 @@
 // Validation for API input. Everything from the browser is treated as untrusted.
 
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type MqttSettings, type AlertFormat, type AlertSettings, type Group, type OffAction, type PresetMapping, type Schedule, type Season, type Settings, type ShowStep } from '../shared/types.js';
+import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type MqttSettings, type AlertFormat, type AlertSettings, type EnergySettings, type Group, type OffAction, type PresetMapping, type Schedule, type Season, type Settings, type ShowStep } from '../shared/types.js';
 import { canonicalZone } from '../shared/tz.js';
+import { DEFAULT_ENERGY } from '../shared/power.js';
 import { parseHHMM } from './schedule.js';
 
 export class BadRequest extends Error {
@@ -196,7 +197,40 @@ export function settingsPatch(v: unknown, current: Settings = { latitude: null, 
   }
   if (v.alerts !== undefined) out.alerts = alerts(v.alerts, current.alerts);
   if (v.mqtt !== undefined) out.mqtt = mqtt(v.mqtt, current.mqtt);
+  if (v.energy !== undefined) out.energy = energy(v.energy, current.energy ?? DEFAULT_ENERGY);
+  if (v.followMac !== undefined) {
+    if (typeof v.followMac !== 'boolean') throw new BadRequest('followMac must be true or false');
+    out.followMac = v.followMac;
+  }
   return out;
+}
+
+function energy(v: unknown, current: EnergySettings): EnergySettings {
+  if (!isObj(v)) throw new BadRequest('energy must be an object');
+  const out = { ...current };
+  if (v.price !== undefined) {
+    if (v.price === null || v.price === '') out.price = null;
+    else if (typeof v.price !== 'number' || !Number.isFinite(v.price) || v.price < 0 || v.price > 100) throw new BadRequest('The price per kWh must be a number from 0 to 100');
+    else out.price = Math.round(v.price * 1e4) / 1e4;
+  }
+  if (v.currency !== undefined) {
+    const code = typeof v.currency === 'string' ? v.currency.trim().toUpperCase() : '';
+    let ok = /^[A-Z]{3}$/.test(code);
+    try {
+      if (ok) new Intl.NumberFormat('en', { style: 'currency', currency: code });
+    } catch {
+      ok = false;
+    }
+    if (!ok) throw new BadRequest('Enter a currency code like USD or EUR');
+    out.currency = code;
+  }
+  return out;
+}
+
+/** Controller LED supply voltage: 1-60 V. */
+export function volts(v: unknown): number {
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 1 || v > 60) throw new BadRequest('The LED voltage must be a number from 1 to 60');
+  return Math.round(v * 10) / 10;
 }
 
 /** The placeholder the UI gets instead of the saved MQTT password. */

@@ -68,7 +68,7 @@ export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: string) 
             const rt = snap.runtime[g.id];
             return (
               <button key={g.id} class={`pill ${g.id === group.id ? 'active' : ''}`} onClick={() => setSelected(g.id)}>
-                <span class={`dot ${rt?.phase === 'show' ? 'ok' : rt?.phase === 'hold' ? 'warn' : ''}`} />
+                <span class={`dot ${rt?.phase === 'show' ? 'ok' : rt?.phase === 'rehearsal' ? 'accent' : rt?.phase === 'hold' ? 'warn' : ''}`} />
                 {g.name}
               </button>
             );

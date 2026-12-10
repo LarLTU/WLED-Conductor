@@ -63,7 +63,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
   const options = [...presets.values()].filter((p) => p.playlistOn.length === 0);
   const firstPreset = options[0]?.id ?? 1;
   // Highlight the playing step only when these are the steps playing.
-  const showing = rt?.phase === 'show' && !dirty && playingView === view;
+  const showing = (rt?.phase === 'show' || rt?.phase === 'rehearsal') && !dirty && playingView === view;
 
   const save = () =>
     run(async () => {

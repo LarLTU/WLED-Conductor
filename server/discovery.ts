@@ -72,6 +72,7 @@ export class Discovery extends EventEmitter {
         lastSeen: new Date().toISOString(),
       };
       this.found.set(host, dev);
+      this.emit('found', dev);
       this.emit('change');
       return dev;
     } catch {

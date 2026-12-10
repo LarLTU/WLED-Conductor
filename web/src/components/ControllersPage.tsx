@@ -2,6 +2,7 @@ import { Icon } from '../icons';
 import { useEffect, useState } from 'preact/hooks';
 import type { BackupEntry, Controller, ControllerStatus, Snapshot } from '../../../shared/types';
 import { del, get, patch, post, useNow } from '../api';
+import { atPowerLimit, DEFAULT_VOLTS, VOLT_CHOICES, watts } from '../../../shared/power';
 import { groupOfController, wledUrl } from '../model';
 import { Dialog, fmtAgo, fmtWhen, rgbCss, Slider, Switch, toast, useAction } from '../ui';
 
@@ -58,6 +59,7 @@ function ControllerCard({ c, st, snap, onBackups, onEdit }: { c: Controller; st:
   const info = st?.info;
   const setState = (body: Record<string, unknown>) => run(() => post(`/api/controllers/${c.id}/state`, body));
   const preset = s && s.ps > 0 ? st?.presets.find((p) => p.id === s.ps) : undefined;
+  const w = st?.online ? watts(info, c.volts) : null;
 
   return (
     <div class="card ctl">
@@ -72,6 +74,16 @@ function ControllerCard({ c, st, snap, onBackups, onEdit }: { c: Controller; st:
             {info?.ver && <span>WLED {info.ver}</span>}
             {info?.leds ? <span>{info.leds} LEDs</span> : null}
             {st?.transport && <span title="How the conductor is connected">{st.transport === 'ws' ? 'live' : 'polling'}</span>}
+            {w !== null && (
+              <span title={`WLED's estimate at ${c.volts ?? DEFAULT_VOLTS} V (${info!.pwr} mA). Set the voltage in Edit.`}>
+                {w < 10 ? w.toFixed(1) : Math.round(w)} W
+              </span>
+            )}
+            {st?.online && atPowerLimit(info) && (
+              <span class="badge warn" title={`WLED's brightness limiter is holding the lights back (budget ${info!.maxpwr} mA). Presets look dimmer than set.`}>
+                at power limit
+              </span>
+            )}
           </div>
         </div>
         {group ? <span class="badge accent">{group.name}</span> : <span class="badge">no group</span>}
@@ -237,14 +249,16 @@ function AddDialog({ snap, onClose }: { snap: Snapshot; onClose: () => void }) {
 function EditDialog({ c, onClose }: { c: Controller; onClose: () => void }) {
   const [name, setName] = useState(c.name);
   const [host, setHost] = useState(c.host);
+  const [volts, setVolts] = useState(c.volts ?? DEFAULT_VOLTS);
   const { busy, run } = useAction();
+  const voltOptions = VOLT_CHOICES.includes(volts) ? VOLT_CHOICES : [...VOLT_CHOICES, volts].sort((a, b) => a - b);
   return (
     <Dialog title={`Edit ${c.name}`} onClose={onClose}>
       <form
         class="stack"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (await run(() => patch(`/api/controllers/${c.id}`, { name, host }), 'Saved')) onClose();
+          if (await run(() => patch(`/api/controllers/${c.id}`, { name, host, volts }), 'Saved')) onClose();
         }}
       >
         <label class="field">
@@ -254,6 +268,20 @@ function EditDialog({ c, onClose }: { c: Controller; onClose: () => void }) {
         <label class="field">
           IP address or hostname
           <input type="text" value={host} onInput={(e) => setHost((e.target as HTMLInputElement).value)} />
+        </label>
+        <label class="field">
+          LED power supply voltage
+          <select value={volts} onChange={(e) => setVolts(Number((e.target as HTMLSelectElement).value))}>
+            {voltOptions.map((v) => (
+              <option key={v} value={v}>
+                {v} V
+              </option>
+            ))}
+          </select>
+          <span class="faint small">
+            Turns WLED's current estimate into watts and energy use. WLED only reports it with its brightness limiter on (Config → LED Preferences →
+            Automatic Brightness Limiter).
+          </span>
         </label>
         <div class="row between">
           <button

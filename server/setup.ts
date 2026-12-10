@@ -52,6 +52,7 @@ export function parseSetup(text: string): Pick<SetupFile, 'controllers' | 'group
       name: v.name(c.name, `Controller ${i + 1} name`),
       host,
       ...(typeof c.mac === 'string' && /^[0-9a-f]{12}$/i.test(c.mac) ? { mac: c.mac.toLowerCase() } : {}),
+      ...(c.volts !== undefined ? { volts: v.volts(c.volts) } : {}),
       addedAt: typeof c.addedAt === 'string' ? c.addedAt : new Date().toISOString(),
     };
   });

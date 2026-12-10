@@ -37,8 +37,8 @@ It runs on anything that runs Docker or Node.js 22+: a Raspberry Pi, a mini PC, 
 
 ## Features
 
-- **Add controllers** by IP or hostname, from mDNS auto-discovery, or with a subnet scan.
-- **Live status** for every controller over WLED's WebSocket: online/offline, current preset, effect, colors, brightness, firmware and LED count. It falls back to HTTP polling if the socket is unavailable.
+- **Add controllers** by IP or hostname, from mDNS auto-discovery, or with a subnet scan. A controller added by IP that turns up at a new address (a router change, an expired DHCP lease) is found again by its MAC address and followed there.
+- **Live status** for every controller over WLED's WebSocket: online/offline, current preset, effect, colors, brightness, firmware, LED count and estimated power use (with a note when WLED's brightness limiter is holding the lights back). It falls back to HTTP polling if the socket is unavailable.
 - **Shows**:
   - Ordered steps (preset + duration), built by hand or **imported from an existing WLED playlist preset**.
   - **Seasons**: give a group its own steps for Halloween, Christmas or any other yearly date range. On other dates it plays the everyday steps. A season can also have its **own show times** (for example, later nights on Christmas Eve), with or without its own steps; a season with only times keeps the steps that would play anyway (another season's, or the everyday steps). A show that runs past midnight keeps the steps it started with.
@@ -49,6 +49,7 @@ It runs on anything that runs Docker or Node.js 22+: a Raspberry Pi, a mini PC, 
   - Positions are computed from the show's start time, so restarting the conductor resumes on the right step instead of starting over.
 - **Automatic re-sync**: a controller that drifts (rebooted, turned off, changed by hand) is put back on the current step. Each controller is re-synced at most once every *N* seconds (default 10).
 - **Transport controls**: Prev, Next, jump to a step, Restart, Pause, Stop, and Start show now.
+- **Rehearsal**: play every step of the show (or of a season) for a few seconds each on all controllers, to check each preset on every prop in daylight. Afterwards the show carries on where it would have been, or the lights go off.
 - **Pause for testing**: any manual change puts the group **on hold**, so the conductor won't undo it while you test. Hold ends when you press Resume, or by itself when the next scheduled show starts, so a forgotten pause never costs a night. You can also have a pause end on its own after 15 minutes to 8 hours, counted from the last change; this is the way to do it with the *Always* or *Manual* schedules, which have no next show.
 - **Master brightness** for the whole group, applied on top of every preset.
 - **Preset matrix** listing which preset numbers exist on which controller. Steps flag presets that are missing on a controller.
@@ -58,6 +59,7 @@ It runs on anything that runs Docker or Node.js 22+: a Raspberry Pi, a mini PC, 
 - **Quick look**: push one effect, palette and colors to every segment of every controller in a group, for checking wiring.
 - **Backups**: the conductor keeps copies of each controller's `presets.json` and `cfg.json`. It takes one when you add a controller, before every restore, once a day, and about a minute after presets are saved on the controller (at most once an hour). Unchanged files aren't stored again, and up to 30 of each are kept. You can download any copy, restore presets from it or from a file, or restore a controller's settings (`cfg.json`), which restarts it.
 - **Alerts** to your phone through [ntfy](https://ntfy.sh), a Discord webhook, or any JSON webhook (Home Assistant and others): when a controller is offline or out of step for a few minutes during a show, when a schedule can't run, and when something goes wrong in the conductor. Each problem is alerted once, also across a restart of the conductor, and again when it's fixed. Optionally a short report when each show ends.
+- **Energy use**: WLED's own power estimate is added up for each show and controller, with totals and an approximate cost (set a price per kWh in Settings) on the Activity tab. WLED only reports it with its brightness limiter turned on; set each controller's LED voltage under Controllers → Edit.
 - **Home Assistant / MQTT**: each group appears in Home Assistant as a device with a Show switch, Pause / Resume / Next buttons and status sensors (MQTT discovery), so the show can follow presence, a wall switch or an automation. See [Home Assistant / MQTT](#home-assistant--mqtt).
 - **Setup file**: download your whole setup (controllers, groups, shows, schedules, settings) from Settings and import it on another machine.
 - **Optional password** (`PASSWORD`), and a host allow-list that blocks DNS-rebinding attacks.
@@ -196,7 +198,7 @@ The group id is shown in the help text on the Settings page. Deleting a group re
 
 ## Tips
 
-- **Give controllers fixed IPs** (DHCP reservations) so the conductor always finds them.
+- **Give controllers fixed IPs** (DHCP reservations) so the conductor always finds them. If an address changes anyway, the conductor looks for the controller by its MAC address (mDNS, and a scan of its old subnet after 2 minutes) and switches to the new address. Turn this off in Settings → Controller addresses.
 - **Boot preset = Off** on every controller. A controller that reboots during the day stays dark, and one that reboots mid-show is put back on the right step within a second or two of reconnecting.
 - **Steps should be regular presets**, not playlists. The conductor is the playlist now.
 - **Use the same WLED version on every controller in a group.** Effects and palettes change between WLED releases, so the same preset can look different on different firmware.

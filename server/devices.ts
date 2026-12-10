@@ -2,6 +2,7 @@
 
 import { EventEmitter } from 'node:events';
 import type { ControllerStatus } from '../shared/types.js';
+import { normMac } from './follow.js';
 import type { EventLog } from './log.js';
 import type { Store } from './store.js';
 import { DeviceConnection } from './wled/connection.js';
@@ -73,8 +74,21 @@ export class Devices extends EventEmitter {
   }
 
   private learnMac(id: string, conn: DeviceConnection) {
-    const mac = conn.info?.mac;
+    const mac = normMac(conn.info?.mac);
     const c = this.store.data.controllers.find((x) => x.id === id);
-    if (c && mac && c.mac !== mac) this.store.update(() => (c.mac = mac));
+    if (!c || !mac) return;
+    const known = normMac(c.mac);
+    if (!known) {
+      this.store.update(() => (c.mac = conn.info!.mac));
+      return;
+    }
+    // Keep the MAC it was added with: a different one means another controller now has this
+    // address (e.g. two swapped IPs after a router change), and the MAC is how it's found again.
+    if (known !== mac) {
+      this.log.warn(
+        `${c.name}: a different WLED controller (${conn.info?.name || 'unnamed'}, MAC ${mac}) now answers at ${conn.host}. ` +
+          `If ${c.name} was replaced, open Edit and press Save to use the new one.`,
+      );
+    }
   }
 }
