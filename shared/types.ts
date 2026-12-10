@@ -164,20 +164,22 @@ export interface PresetMapping {
   overrides: Record<string, number>;
 }
 
-export type AlertFormat = 'ntfy' | 'discord' | 'json';
+export type AlertFormat = 'ntfy' | 'discord' | 'json' | 'telegram';
 
 export interface AlertSettings {
-  /** Where alerts are posted; null = alerts off. */
+  /** Where alerts are posted; null = alerts off. For Telegram, the bot's API address: https://api.telegram.org/bot<token>. */
   url: string | null;
-  /** ntfy topic URL, Discord webhook, or plain JSON (Home Assistant webhooks and others). */
+  /** ntfy topic URL, Discord webhook, Telegram bot, or plain JSON (Home Assistant webhooks and others). */
   format: AlertFormat;
+  /** Telegram only: the chat the bot writes to (a number such as 123456789 or -1001234567890, or @channelname). */
+  chatId: string;
   /** Alert when a controller has been offline or out of step this long during a show. */
   afterMinutes: number;
   /** Also send a short report when each show ends. */
   summary: boolean;
 }
 
-export const DEFAULT_ALERTS: AlertSettings = { url: null, format: 'ntfy', afterMinutes: 5, summary: false };
+export const DEFAULT_ALERTS: AlertSettings = { url: null, format: 'ntfy', chatId: '', afterMinutes: 5, summary: false };
 
 export interface MqttSettings {
   /** Broker address, e.g. mqtt://192.168.1.10:1883 or mqtts://…; null = MQTT off. */

@@ -2,6 +2,10 @@
 
 All notable changes to WLED Conductor are listed here. Versions follow [Semantic Versioning](https://semver.org): a new major version (2.0, 3.0…) may need you to change something when you update; minor and patch versions don't.
 
+## Unreleased
+
+- Telegram alerts: choose Telegram under Settings → Alerts, paste a bot token from @BotFather, and press "Find chat ID" to pick the chat (yourself, a group or a channel). Problems and the test alert make a sound; "fixed" messages and show reports arrive silently. Find chat ID shows whose chat it found, since anyone can message a bot. In the API, `format: "telegram"` takes `url: "https://api.telegram.org/bot<token>"` and a `chatId`.
+
 ## 1.1.1 - 2026-12-09
 
 - A new logo: a conductor's baton under a string of lights, in place of the "WC" placeholder (the browser tab, the page header and the README).

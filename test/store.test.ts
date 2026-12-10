@@ -88,6 +88,6 @@ test('a setup saved by an older version loads with the new fields filled in', as
   assert.equal(sch.dateFrom, null);
   assert.equal(s.data.settings.latitude, 1);
   assert.equal(s.data.settings.timezone, null);
-  assert.deepEqual(s.data.settings.alerts, { url: null, format: 'ntfy', afterMinutes: 5, summary: false });
+  assert.deepEqual(s.data.settings.alerts, { url: null, format: 'ntfy', chatId: '', afterMinutes: 5, summary: false });
   assert.deepEqual(s.data.history, []);
 });

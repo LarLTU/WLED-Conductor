@@ -33,8 +33,9 @@ For Home Assistant and other home automation, the [MQTT bridge](../README.md#hom
 | POST | `/api/groups/:id/import-playlist` | `{controllerId, presetId, seasonId?}` |
 | GET | `/api/groups/:id/compare/:presetId` | A show preset on each controller (after its numbering), side by side |
 | POST | `/api/groups/:id/actions` | `{action: start\|stop\|next\|prev\|jump\|hold\|resume\|preset\|power\|look\|rehearse\|rehearse-end, …}`. `rehearse` takes optional `stepSec` (5-300, default 15) and `seasonId` (`null` = everyday steps). Also `skip-night` (`date?`, or `start?`: the start time of the show to skip; default the running or next show's night; skipping a skipped night does nothing), `set-night` (`date`, `night`: an object, `{off: true}` or `{start?, stop?}`, or `null` to remove; only for a sun or set-times schedule) and `extend` (`minutes`, 1-720: tonight's running show) |
-| PATCH | `/api/settings` | `{latitude, longitude, timezone, alerts: {url, format, afterMinutes, summary}, mqtt: {url, username, password, prefix, homeAssistant}, energy: {price, currency}, followMac}` |
+| PATCH | `/api/settings` | `{latitude, longitude, timezone, alerts: {url, format, chatId, afterMinutes, summary}, mqtt: {url, username, password, prefix, homeAssistant}, energy: {price, currency}, followMac}` |
 | POST | `/api/alerts/test` | Send a test alert with the saved alert settings |
+| POST | `/api/alerts/telegram/chats` | `{token?}` → `{chats: [{id, name, type}]}`: the chats a Telegram bot has heard from in the last 24 hours. Without `token`, the saved bot is used |
 | POST | `/api/discovery/rescan` · `/api/discovery/scan` | mDNS re-query · subnet scan `{subnet}` |
 
 Example: start a group's show from a script.

@@ -579,3 +579,16 @@ test('WLED settings check: found on the controller, fixed after a backup, then t
     await wled.close();
   }
 });
+
+test('Find chat ID needs a token, and a malformed one is refused before anything is sent', async () => {
+  const { app } = await server();
+  const none = await app.inject({ method: 'POST', url: '/api/alerts/telegram/chats', headers: HOST, payload: {} });
+  assert.equal(none.statusCode, 400);
+  assert.match(none.json().error, /bot token first/);
+  const bad = await app.inject({ method: 'POST', url: '/api/alerts/telegram/chats', headers: HOST, payload: { token: '1/../x' } });
+  assert.equal(bad.statusCode, 400);
+  assert.match(bad.json().error, /not a Telegram bot token/);
+  const wrongType = await app.inject({ method: 'POST', url: '/api/alerts/telegram/chats', headers: HOST, payload: { token: 123 } });
+  assert.equal(wrongType.statusCode, 400);
+  assert.match(wrongType.json().error, /token must be text/);
+});

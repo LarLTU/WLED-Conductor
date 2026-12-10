@@ -1,7 +1,14 @@
 import { Icon } from '../icons';
 import { useEffect, useState } from 'preact/hooks';
 import type { AlertSettings, MqttSettings, Settings, Snapshot } from '../../../shared/types';
+
+interface TelegramChat {
+  id: string;
+  name: string;
+  type: string;
+}
 import { DEFAULT_ENERGY } from '../../../shared/power';
+import { TELEGRAM_TOKEN, telegramToken, telegramUrl } from '../../../shared/telegram';
 import { get, patch, post } from '../api';
 import { appZoneOf, fmtWhen, IntInput, Switch, toast, useAction, zoneMismatch } from '../ui';
 
@@ -71,6 +78,7 @@ function TimeZoneCard({ snap }: { snap: Snapshot }) {
 
 const FORMATS: { id: AlertSettings['format']; label: string; hint: string; placeholder: string }[] = [
   { id: 'ntfy', label: 'ntfy', hint: 'A topic on ntfy.sh or your own ntfy server. Install the ntfy app and subscribe to the same topic.', placeholder: 'https://ntfy.sh/my-lights-alerts' },
+  { id: 'telegram', label: 'Telegram', hint: '', placeholder: '' },
   { id: 'discord', label: 'Discord', hint: 'A channel webhook: Channel settings → Integrations → Webhooks → Copy URL.', placeholder: 'https://discord.com/api/webhooks/…' },
   {
     id: 'json',
@@ -80,20 +88,43 @@ const FORMATS: { id: AlertSettings['format']; label: string; hint: string; place
   },
 ];
 
+const CHAT_KIND: Record<string, string> = { private: 'private chat', group: 'group', supergroup: 'group', channel: 'channel' };
+
 function AlertsCard({ snap }: { snap: Snapshot }) {
   const saved = snap.settings.alerts;
+  const savedTelegram = saved.format === 'telegram';
   const [a, setA] = useState<AlertSettings>(saved);
-  const [url, setUrl] = useState(saved.url ?? '');
+  // Kept apart, so switching formats back and forth doesn't mix up a webhook address and a bot token.
+  const [url, setUrl] = useState(savedTelegram ? '' : (saved.url ?? ''));
+  const [token, setToken] = useState(savedTelegram ? telegramToken(saved.url) : '');
+  const [chats, setChats] = useState<TelegramChat[] | null>(null);
   const { busy, run } = useAction();
 
   useEffect(() => {
     setA(saved);
-    setUrl(saved.url ?? '');
-  }, [saved.url, saved.format, saved.afterMinutes, saved.summary]);
+    setUrl(saved.format === 'telegram' ? '' : (saved.url ?? ''));
+    setToken(saved.format === 'telegram' ? telegramToken(saved.url) : '');
+    // Chats found for another bot (an imported setup, a save in another tab) don't belong to this one.
+    setChats(null);
+  }, [saved.url, saved.format, saved.chatId, saved.afterMinutes, saved.summary]);
 
-  const next: AlertSettings = { ...a, url: url.trim() || null };
-  const dirty = next.url !== saved.url || next.format !== saved.format || next.afterMinutes !== saved.afterMinutes || next.summary !== saved.summary;
+  const telegram = a.format === 'telegram';
+  const tok = token.trim();
+  // The chat ID only counts for Telegram; a half-typed one left behind on another format isn't saved.
+  const next: AlertSettings = telegram ? { ...a, url: tok ? telegramUrl(tok) : null, chatId: a.chatId.trim() } : { ...a, url: url.trim() || null, chatId: saved.chatId };
+  const dirty =
+    next.url !== saved.url || next.format !== saved.format || next.chatId !== saved.chatId || next.afterMinutes !== saved.afterMinutes || next.summary !== saved.summary;
+  // Switching format and saving with nothing filled in would quietly drop the old address and turn alerts off.
+  const switchedEmpty = !next.url && !!saved.url && next.format !== saved.format;
+  const badToken = !!tok && !TELEGRAM_TOKEN.test(tok);
   const fmt = FORMATS.find((f) => f.id === a.format) ?? FORMATS[0];
+
+  const findChats = () =>
+    run(async () => {
+      const r = await post<{ chats: TelegramChat[] }>('/api/alerts/telegram/chats', { token: tok });
+      setChats(r.chats);
+      if (r.chats.length === 1) setA((cur) => ({ ...cur, chatId: r.chats[0].id }));
+    });
 
   return (
     <div class="card">
@@ -111,14 +142,80 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
             </button>
           ))}
         </div>
-        <label class="field">
-          Address
-          <input type="url" placeholder={fmt.placeholder} value={url} onInput={(e) => setUrl((e.target as HTMLInputElement).value)} />
-        </label>
-        <div class="muted small">
-          {fmt.hint} For a protected server, put the user name and password in the address (https://user:password@…). Leave the address empty to turn
-          alerts off.
-        </div>
+        {telegram ? (
+          <>
+            <label class="field">
+              Bot token
+              <input
+                type="text"
+                autocomplete="off"
+                spellcheck={false}
+                class="mono"
+                placeholder="123456789:AAH…"
+                value={token}
+                onInput={(e) => {
+                  setToken((e.target as HTMLInputElement).value);
+                  setChats(null);
+                }}
+              />
+            </label>
+            {badToken && (
+              <div class="notice warn">
+                <span>That doesn't look like a bot token. It's a number, a colon and about 35 letters and digits, such as 123456789:AAH…</span>
+              </div>
+            )}
+            <label class="field">
+              Chat ID
+              <div class="row tight">
+                <input
+                  type="text"
+                  autocomplete="off"
+                  spellcheck={false}
+                  class="mono"
+                  placeholder="123456789"
+                  style={{ flex: 1 }}
+                  value={a.chatId}
+                  onInput={(e) => setA((cur) => ({ ...cur, chatId: (e.target as HTMLInputElement).value }))}
+                />
+                <button class="btn" disabled={busy || !TELEGRAM_TOKEN.test(tok)} title={tok ? undefined : 'Enter the bot token first'} onClick={findChats}>
+                  Find chat ID
+                </button>
+              </div>
+            </label>
+            {chats && chats.length === 0 && (
+              <div class="notice warn">
+                <span>Your bot hasn't had any messages in the last 24 hours. Open it in Telegram, press Start or send it any message (or add it to a group), then press Find chat ID again.</span>
+              </div>
+            )}
+            {chats && chats.length > 0 && (
+              <div class="row tight" style={{ flexWrap: 'wrap' }}>
+                {/* Anyone can message a bot: always show whose chat it is before it's saved. */}
+                <span class="muted small">{chats.length === 1 ? 'Found:' : 'Send alerts to:'}</span>
+                {chats.map((c) => (
+                  <button key={c.id} class={`btn sm${a.chatId === c.id ? ' primary' : ''}`} onClick={() => setA((cur) => ({ ...cur, chatId: c.id }))}>
+                    {c.name} <span class="muted">({CHAT_KIND[c.type] ?? c.type})</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div class="muted small">
+              In Telegram, message <span class="mono">@BotFather</span>, send <span class="mono">/newbot</span> and paste the token it gives you. Then
+              open your new bot and press Start (or add it to a group), and press Find chat ID. Check that the chat found is yours. Problems and the test
+              alert make a sound; “fixed” messages and reports arrive silently. Leave the token empty to turn alerts off.
+            </div>
+          </>
+        ) : (
+          <>
+            <label class="field">
+              Address
+              <input type="url" placeholder={fmt.placeholder} value={url} onInput={(e) => setUrl((e.target as HTMLInputElement).value)} />
+            </label>
+            <div class="muted small">
+              {fmt.hint} For a protected server, put the user name and password in the address (https://user:password@…). Leave the address empty to
+              turn alerts off.
+            </div>
+          </>
+        )}
         <label class="field">
           Alert when a controller has been offline or out of step for
           <div class="row tight">
@@ -128,7 +225,11 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
         </label>
         <Switch checked={a.summary} onChange={(v) => setA((cur) => ({ ...cur, summary: v }))} label="Also send a short report when each show ends" />
         <div class="row tight">
-          <button class="btn primary" disabled={busy || !dirty} onClick={() => run(() => patch('/api/settings', { alerts: next }), next.url ? 'Alerts saved' : 'Alerts turned off')}>
+          <button
+            class="btn primary"
+            disabled={busy || !dirty || switchedEmpty || (telegram && badToken)}
+            title={switchedEmpty ? (telegram ? 'Enter the bot token first' : 'Enter the address first') : undefined}
+            onClick={() => run(() => patch('/api/settings', { alerts: next }), next.url ? 'Alerts saved' : 'Alerts turned off')}>
             Save
           </button>
           <button class="btn" disabled={busy || dirty || !saved.url} title={dirty ? 'Save first' : undefined} onClick={() => run(() => post('/api/alerts/test', {}), 'Test alert sent')}>
@@ -300,7 +401,7 @@ function SetupFileCard() {
           <h2>Setup file</h2>
           <div class="muted small">
             Download everything you set up here (controllers, groups, shows, schedules and settings) as one file, to keep a copy or move to another
-            machine. It includes the alert address and MQTT password, so keep it somewhere private. Presets live on the controllers; back those up on
+            machine. It includes the alert address (or Telegram bot token) and MQTT password, so keep it somewhere private. Presets live on the controllers; back those up on
             the Controllers tab.
           </div>
         </div>
