@@ -32,7 +32,7 @@ export interface ShowControl extends EventEmitter {
 }
 
 interface DeviceSource {
-  get(id: string): { online: boolean; presets: { id: number; name: string }[] } | undefined;
+  get(id: string): { online: boolean; wrongDevice?: string | null; presets: { id: number; name: string }[] } | undefined;
 }
 
 type ConnectFn = (url: string, opts: IClientOptions) => MqttClient;
@@ -242,7 +242,7 @@ export class MqttBridge extends EventEmitter {
     for (const g of this.store.data.groups) {
       const r = rt[g.id];
       if (!r) continue;
-      const online = g.controllerIds.filter((id) => this.devices.get(id)?.online).length;
+      const online = g.controllerIds.filter((id) => this.devices.get(id)?.online && !this.devices.get(id)?.wrongDevice).length;
       const presetName =
         r.presetId == null
           ? null
@@ -251,7 +251,8 @@ export class MqttBridge extends EventEmitter {
               .find(Boolean) ?? `Preset ${r.presetId}`);
       const state = {
         phase: r.phase,
-        showing: r.phase === 'show',
+        // A rehearsal in the middle of a show doesn't end it (for automations that react to the show stopping).
+        showing: r.inShow,
         paused: r.phase === 'hold',
         enabled: g.enabled,
         step: r.stepIndex == null ? null : r.stepIndex + 1,

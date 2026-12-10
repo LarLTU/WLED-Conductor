@@ -1,7 +1,7 @@
 // Validation for API input. Everything from the browser is treated as untrusted.
 
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type MqttSettings, type AlertFormat, type AlertSettings, type EnergySettings, type Group, type OffAction, type PresetMapping, type Schedule, type Season, type Settings, type ShowStep } from '../shared/types.js';
+import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type MqttSettings, type AlertFormat, type AlertSettings, type EnergySettings, type Group, type NightException, type OffAction, type PresetMapping, type Schedule, type Season, type Settings, type ShowStep } from '../shared/types.js';
 import { canonicalZone } from '../shared/tz.js';
 import { DEFAULT_ENERGY } from '../shared/power.js';
 import { parseHHMM } from './schedule.js';
@@ -154,7 +154,41 @@ export function groupPatch(v: unknown, current: Group): Partial<Group> {
   if (v.presetMap !== undefined) out.presetMap = presetMap(v.presetMap);
   if (v.seasons !== undefined) out.seasons = seasons(v.seasons);
   if (v.resumeAfterMin !== undefined) out.resumeAfterMin = v.resumeAfterMin === null ? null : int(v.resumeAfterMin, 'Resume after (minutes)', 1, 1440);
+  if (v.exceptions !== undefined) out.exceptions = exceptions(v.exceptions);
   return out;
+}
+
+/** "YYYY-MM-DD" for a real calendar date. */
+export function isoDay(v: unknown, what = 'Date'): string {
+  const m = typeof v === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim()) : null;
+  const y = m ? Number(m[1]) : 0;
+  const mo = m ? Number(m[2]) : 0;
+  const d = m ? Number(m[3]) : 0;
+  const t = new Date(Date.UTC(y, mo - 1, d));
+  if (!m || y < 2000 || y > 2200 || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) throw new BadRequest(`${what} must be a date like 2026-12-24`);
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
+/** One-off dates, sorted by date: no show, or a show with its own (or the usual) times. */
+export function exceptions(v: unknown): NightException[] {
+  if (!Array.isArray(v)) throw new BadRequest('exceptions must be a list');
+  if (v.length > 100) throw new BadRequest('A group can have at most 100 one-off dates');
+  const out = v.map((e, i): NightException => {
+    if (!isObj(e)) throw new BadRequest(`One-off date ${i + 1} is invalid`);
+    const date = isoDay(e.date, `One-off date ${i + 1}`);
+    if (e.off !== undefined && typeof e.off !== 'boolean') throw new BadRequest(`${date}: off must be true or false`);
+    if (e.off) return { date, off: true };
+    const x: NightException = { date };
+    for (const k of ['start', 'stop'] as const) {
+      if (e[k] == null || e[k] === '') continue;
+      if (typeof e[k] !== 'string' || !parseHHMM(e[k] as string)) throw new BadRequest(`${date}: the ${k} time must look like 17:30`);
+      x[k] = (e[k] as string).trim().padStart(5, '0');
+    }
+    if (x.start && x.start === x.stop) throw new BadRequest(`${date}: the show can't start and stop at the same time`);
+    return x;
+  });
+  if (new Set(out.map((e) => e.date)).size !== out.length) throw new BadRequest('A date is listed twice in the one-off dates');
+  return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
 /** Per-controller preset numbering. Entries that change nothing are dropped. */
@@ -210,7 +244,7 @@ function energy(v: unknown, current: EnergySettings): EnergySettings {
   const out = { ...current };
   if (v.price !== undefined) {
     if (v.price === null || v.price === '') out.price = null;
-    else if (typeof v.price !== 'number' || !Number.isFinite(v.price) || v.price < 0 || v.price > 100) throw new BadRequest('The price per kWh must be a number from 0 to 100');
+    else if (typeof v.price !== 'number' || !Number.isFinite(v.price) || v.price < 0 || v.price > 1_000_000) throw new BadRequest('The price per kWh must be a number from 0 to 1,000,000');
     else out.price = Math.round(v.price * 1e4) / 1e4;
   }
   if (v.currency !== undefined) {

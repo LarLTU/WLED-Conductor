@@ -7,6 +7,7 @@ import { BrightnessCard } from './BrightnessCard';
 import { HeroCard } from './HeroCard';
 import { ManualControls } from './ManualControls';
 import { PresetMatrix } from './PresetMatrix';
+import { NightsCard } from './NightsCard';
 import { ScheduleCard } from './ScheduleCard';
 import { StepsEditor } from './StepsEditor';
 
@@ -96,6 +97,7 @@ function GroupView({ group, snap, goto }: { group: Group; snap: Snapshot; goto: 
         <StepsEditor group={group} rt={rt} snap={snap} presets={presets} />
         <div class="stack" style={{ gap: 18 }}>
           <ScheduleCard group={group} rt={rt} snap={snap} presets={presets} goto={goto} />
+          {(group.schedule.mode === 'sun' || group.schedule.mode === 'times') && <NightsCard key={group.id} group={group} snap={snap} />}
           <BrightnessCard group={group} />
         </div>
       </div>

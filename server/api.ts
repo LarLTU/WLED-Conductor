@@ -6,7 +6,7 @@ import type { WebSocket } from 'ws';
 import { comparePreset, type CompareResult, type CompareSource } from '../shared/compare.js';
 import { sanitizePatch } from '../shared/look.js';
 import { mapPreset, validPreset } from '../shared/presets.js';
-import { DEFAULT_SCHEDULE, type Catalog, type Controller, type Group, type LiveMessage, type Snapshot } from '../shared/types.js';
+import { DEFAULT_SCHEDULE, type Catalog, type Controller, type Group, type LiveMessage, type Snapshot, type UpcomingNight, type ConfigCheck } from '../shared/types.js';
 import { localZone } from '../shared/tz.js';
 import type { Alerts } from './alerts.js';
 import { type Auth, hostAllowed, hostName, SESSION_COOKIE } from './auth.js';
@@ -16,7 +16,11 @@ import type { Devices } from './devices.js';
 import { Discovery, localPrefixes } from './discovery.js';
 import type { EventLog } from './log.js';
 import type { MqttBridge } from './mqtt.js';
-import { appZone, computeWindow } from './schedule.js';
+import { appZone, computeWindow, scheduled, upcomingNights } from './schedule.js';
+import { normMac } from './follow.js';
+import type { Audit } from './audit.js';
+import type { Health } from './health.js';
+import { energyTotals } from '../shared/power.js';
 import type { Store } from './store.js';
 import * as v from './validate.js';
 import { BadRequest } from './validate.js';
@@ -32,6 +36,10 @@ export interface Ctx {
   log: EventLog;
   alerts: Alerts;
   mqtt?: MqttBridge;
+  /** WLED settings check; absent in some tests. */
+  audit?: Audit;
+  /** Controller health figures; absent in some tests. */
+  health?: Health;
   version: string;
   /** Extra origins (e.g. "https://lights.example.com") allowed to use the API, for reverse proxies that rewrite Host. */
   allowedOrigins?: string[];
@@ -82,6 +90,9 @@ export function buildSnapshot(ctx: Ctx): Snapshot {
     sun: sunInfo(store),
     log: log.entries.slice(-150),
     history: store.data.history.slice(-30).reverse(),
+    energy: energyTotals(store.data.history),
+    audit: ctx.audit?.results ?? {},
+    health: ctx.health?.summary() ?? {},
     discovery: { enabled: discovery.enabled, scanning: discovery.scanning, subnets: localPrefixes() },
     mqtt: { connected: !!ctx.mqtt?.connected, error: ctx.mqtt?.error ?? null },
     server: { version: ctx.version, timezone: localZone(), notice: ctx.store.loadProblem },
@@ -182,7 +193,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       for (const s of sockets) if (s.readyState === s.OPEN) s.send(json);
     }, 150);
   };
-  for (const src of [store, devices, conductor, discovery, log, ...(ctx.mqtt ? [ctx.mqtt] : [])]) src.on('change', broadcast);
+  for (const src of [store, devices, conductor, discovery, log, ...(ctx.mqtt ? [ctx.mqtt] : []), ...(ctx.audit ? [ctx.audit] : []), ...(ctx.health ? [ctx.health] : [])]) src.on('change', broadcast);
 
   app.get('/api/live', { websocket: true }, (socket) => {
     sockets.add(socket);
@@ -245,6 +256,12 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     if (!c) throw new NotFound('Controller not found');
     return c;
   };
+  /** Refuse to change (or back up) another device that answers at a controller's address. */
+  const notWrong = (c: Controller, from?: Controller) => {
+    for (const x of from ? [c, from] : [c]) {
+      if (devices.get(x.id)?.wrongDevice) throw new BadRequest(`A different WLED controller answers at ${x.name}'s address, so it is left alone. Open ${x.name} on the Controllers tab to sort it out.`);
+    }
+  };
   const groupOf = (controllerId: string) => store.data.groups.find((g) => g.controllerIds.includes(controllerId));
 
   // ---------------------------------------------------------------- controllers
@@ -277,7 +294,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     return controller;
   });
 
-  app.patch<{ Params: { id: string }; Body: { name?: unknown; host?: unknown; volts?: unknown } }>('/api/controllers/:id', async (req) => {
+  app.patch<{ Params: { id: string }; Body: { name?: unknown; host?: unknown; volts?: unknown; acceptDevice?: unknown } }>('/api/controllers/:id', async (req) => {
     const c = findController(req.params.id);
     const patch: Partial<Controller> = {};
     if (req.body?.name !== undefined) patch.name = v.name(req.body.name);
@@ -285,19 +302,31 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     if (req.body?.host !== undefined) {
       const host = typeof req.body.host === 'string' ? normalizeHost(req.body.host) : null;
       if (!host) throw new BadRequest('Enter an IP address or hostname');
-      if (store.data.controllers.some((x) => x.host === host && x.id !== c.id)) throw new BadRequest(`${host} is already added`);
-      patch.host = host;
-      // Saving the address accepts whatever controller answers there: a new address
-      // learns its MAC when it connects, and the same address takes the one there now.
-      const conn = devices.get(c.id);
-      if (host !== c.host) patch.mac = undefined;
-      else if (conn?.online && conn.info?.mac) patch.mac = conn.info.mac;
+      if (host !== c.host) {
+        if (store.data.controllers.some((x) => x.host === host && x.id !== c.id)) throw new BadRequest(`${host} is already added`);
+        patch.host = host;
+        // A new address learns the MAC of whatever controller answers there when it connects.
+        patch.mac = undefined;
+      }
+    }
+    if (req.body?.acceptDevice === true) {
+      if (patch.host) throw new BadRequest('Change the address and accept the controller there separately');
+      // The controller now answering at this address replaces the one it was added with (it was swapped for another).
+      const mac = normMac(devices.get(c.id)?.info?.mac);
+      if (!mac || !devices.get(c.id)?.online) throw new BadRequest(`${c.name} isn't online`);
+      const other = store.data.controllers.find((x) => x.id !== c.id && normMac(x.mac) === mac);
+      if (other) throw new BadRequest(`That controller is already added as ${other.name}`);
+      patch.mac = devices.get(c.id)!.info!.mac;
+      log.info(`${c.name}: now the controller with MAC ${mac}`);
     }
     store.update(() => {
       Object.assign(c, patch);
       if (c.mac === undefined) delete c.mac;
     });
+    // Another device now (a new address, or a replacement): its restarts and signal start afresh.
+    if (patch.host || req.body?.acceptDevice === true) ctx.health?.resetController(c.id);
     devices.sync();
+    devices.checkMac(c.id);
     return c;
   });
 
@@ -324,6 +353,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       body.on = true;
     }
     if (Object.keys(body).length === 0) throw new BadRequest('Nothing to change');
+    notWrong(findController(req.params.id));
     const g = groupOf(req.params.id);
     const rt = g ? conductor.runtime()[g.id] : null;
     // Also when already on hold: restarts the resume timer and ends a Stop's "keep the lights off".
@@ -333,12 +363,12 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
   });
 
   app.post<{ Params: { id: string } }>('/api/controllers/:id/refresh-presets', async (req) => {
-    findController(req.params.id);
+    notWrong(findController(req.params.id));
     return conn(req.params.id).refreshPresets();
   });
 
   app.get<{ Params: { id: string } }>('/api/controllers/:id/presets', async (req) => {
-    findController(req.params.id);
+    notWrong(findController(req.params.id));
     const c = conn(req.params.id);
     if (!c.rawPresets) await c.refreshPresets();
     return c.rawPresets ?? {};
@@ -363,6 +393,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
 
   app.post<{ Params: { id: string } }>('/api/controllers/:id/backups', async (req) => {
     const c = findController(req.params.id);
+    notWrong(c);
     const res = await backups.take(c.id, c.host).catch((e: Error) => {
       throw new BadRequest(`Backup failed: ${e.message}`);
     });
@@ -388,6 +419,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     { bodyLimit: 2 * 1024 * 1024 },
     async (req) => {
       const c = findController(req.params.id);
+      notWrong(c);
       let text: string;
       if (typeof req.body?.backupId === 'string') {
         if (!req.body.backupId.endsWith('-presets')) throw new BadRequest('That backup is not a presets file');
@@ -427,6 +459,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       if (typeof req.body?.fromControllerId !== 'string') throw new BadRequest('Choose the controller to copy from');
       const from = findController(req.body.fromControllerId);
       if (from.id === to.id) throw new BadRequest('Choose a different controller to copy from');
+      notWrong(to, from);
       const fromId = v.presetId(req.body?.fromPresetId, 'Preset to copy');
       const toId = v.presetId(req.body?.toPresetId, 'Preset number to save as');
       const source = await getJson<RawPresets>(from.host, '/presets.json', 5000).catch((e: Error) => {
@@ -456,9 +489,33 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     },
   );
 
+  /** Each controller's health over the last 7 days, hour by hour. */
+  app.get('/api/controllers/trends', async () => ctx.health?.trends() ?? {});
+
+  /** Read a controller's WLED settings again and check them. */
+  app.post<{ Params: { id: string } }>('/api/controllers/:id/check-settings', async (req) => {
+    const c = findController(req.params.id);
+    if (!ctx.audit) throw new BadRequest('The settings check is off');
+    if (!devices.get(c.id)?.online) throw new BadRequest(`${c.name} isn't online`);
+    notWrong(c);
+    return (await ctx.audit.check(c.id)) ?? null;
+  });
+
+  /** Fix WLED settings found by the check: `{checks: ["udp-send", …]}`. Changing cfg.json backs it up first and restarts the controller. */
+  app.post<{ Params: { id: string }; Body: { checks?: unknown } }>('/api/controllers/:id/fix-settings', async (req) => {
+    const c = findController(req.params.id);
+    if (!ctx.audit) throw new BadRequest('The settings check is off');
+    notWrong(c);
+    const ids = req.body?.checks;
+    const known = ['udp-send', 'udp-recv', 'timers', 'boot', 'nightlight'];
+    if (!Array.isArray(ids) || ids.length === 0 || !ids.every((x) => typeof x === 'string' && known.includes(x))) throw new BadRequest('Choose what to fix');
+    return ctx.audit.fix(c.id, [...new Set(ids as ConfigCheck['id'][])]);
+  });
+
   /** Restore cfg.json (the controller's own settings) from one of its backups, then restart it. */
   app.post<{ Params: { id: string }; Body: { backupId?: unknown } }>('/api/controllers/:id/restore-cfg', async (req) => {
     const c = findController(req.params.id);
+    notWrong(c);
     const id = req.body?.backupId;
     if (typeof id !== 'string' || !id.endsWith('-cfg')) throw new BadRequest('Choose a settings (cfg) backup of this controller');
     const text = await backups.read(c.id, id).catch(() => {
@@ -480,6 +537,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       throw new BadRequest(`Upload failed: ${e.message}`);
     });
     // WLED reads cfg.json at boot.
+    ctx.health?.expectRestart(c.id);
     await postState(c.host, { rb: true }).catch(() => {});
     log.info(`Restored settings on ${c.name}; it is restarting`);
     return { ok: true };
@@ -561,7 +619,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     });
     if (enabledChanged) log.info(`${g.name}: conductor ${g.enabled ? 'enabled' : 'paused (hands off)'}`);
     // Before anything ticks, so the schedule edit itself can't release a hold (seasons can have show times too).
-    if (patch.schedule || patch.seasons) conductor.scheduleEdited([g.id], { tick: false });
+    if (patch.schedule || patch.seasons || patch.exceptions) conductor.scheduleEdited([g.id], { tick: false });
     if (briChanged) conductor.brightnessChanged(g.id);
     if (patch.controllerIds || patch.presetMap) conductor.reapply(g.id);
     else if (stepsChanged) conductor.stepsEdited(g.id, playing);
@@ -589,6 +647,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       if (season === undefined) throw new BadRequest('Unknown season');
       if (typeof req.body?.controllerId !== 'string') throw new BadRequest('Choose a controller');
       const c = findController(req.body.controllerId);
+      notWrong(c);
       const pid = v.presetId(req.body?.presetId);
       const raw: RawPresets = await getJson<RawPresets>(c.host, '/presets.json', 5000);
       const preset = raw[String(pid)];
@@ -627,6 +686,12 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       }),
     );
     return comparePreset(sources);
+  });
+
+  /** The next 14 nights: when each show starts and stops, which season plays, and why a night has none. */
+  app.get<{ Params: { id: string } }>('/api/groups/:id/upcoming', async (req): Promise<{ nights: UpcomingNight[] }> => {
+    const g = findGroup(req.params.id);
+    return { nights: upcomingNights(g, store.data.settings, new Date(), 14) };
   });
 
   /** Effect & palette lists from the first online member (for the quick-look controls). */
@@ -682,6 +747,27 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
         if (b.seasonId !== undefined && b.seasonId !== null && typeof b.seasonId !== 'string') throw new BadRequest('Unknown season');
         conductor.rehearse(g.id, { seasonId: b.seasonId as string | null | undefined, stepSec: b.stepSec as number | undefined });
         break;
+      }
+      case 'skip-night':
+      {
+        // By date, or by the start of the show to skip (which night it belongs to is worked out here).
+        const start = typeof b.start === 'string' && !Number.isNaN(Date.parse(b.start)) ? new Date(b.start) : undefined;
+        if (b.start !== undefined && !start) throw new BadRequest('start must be a date and time');
+        return { ok: true, date: conductor.skipNight(g.id, b.date === undefined || b.date === null ? undefined : v.isoDay(b.date), start) };
+      }
+      case 'set-night': {
+        // One date's one-off change (an object like {off: true} or {start, stop}), or null to remove it.
+        const date = v.isoDay(b.date);
+        if (!scheduled(g)) throw new BadRequest('One-off dates are only for a show on a schedule (sunset or set times)');
+        const raw = b.night;
+        if (raw !== null && raw !== undefined && (typeof raw !== 'object' || Array.isArray(raw))) throw new BadRequest('night must be an object like {"off": true}, or null');
+        const night = raw === null || raw === undefined ? null : v.exceptions([{ ...(raw as object), date }])[0];
+        conductor.setNight(g.id, date, night);
+        return { ok: true, date };
+      }
+      case 'extend': {
+        if (typeof b.minutes !== 'number' || !Number.isInteger(b.minutes) || b.minutes < 1 || b.minutes > 720) throw new BadRequest('Minutes must be a whole number from 1 to 720');
+        return { ok: true, until: conductor.extendTonight(g.id, b.minutes).toISOString() };
       }
       case 'rehearse-end':
         conductor.endRehearsalNow(g.id);

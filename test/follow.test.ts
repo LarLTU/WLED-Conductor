@@ -157,3 +157,30 @@ test('followMac setting is validated', () => {
   assert.deepEqual(settingsPatch({ followMac: false }), { followMac: false });
   assert.throws(() => settingsPatch({ followMac: 'no' }), /followMac/);
 });
+
+test('a controller that takes the address of a missing one swaps addresses with it, so two never share one', () => {
+  const tree = addController('a', '192.168.1.50', 'aabbcc000001', false);
+  const garage = addController('b', '192.168.1.51', 'aabbcc000002', false);
+  // The tree now answers at the garage's old address; the garage is unplugged.
+  discovery.emit('found', dev('192.168.1.51', 'aabbcc000001'));
+  assert.equal(tree.host, '192.168.1.51');
+  assert.equal(garage.host, '192.168.1.50');
+  assert.ok(log.entries.some((e) => /Garage is no longer at 192\.168\.1\.51/.test(e.msg)));
+});
+
+test("a controller online at its address without a known MAC isn't treated as missing", () => {
+  const tree = addController('a', '192.168.1.50', 'aabbcc000001', false);
+  addController('b', '192.168.1.51', undefined, true, 'aabbcc000002');
+  discovery.emit('found', dev('192.168.1.51', 'aabbcc000001'));
+  assert.equal(tree.host, '192.168.1.50');
+});
+
+test('scans stop for a controller missing over a week', async () => {
+  addController('a', '192.168.1.50', 'aabbcc000001', false);
+  const t0 = Date.now();
+  await follower.check(t0);
+  await follower.check(t0 + 3 * MIN);
+  assert.equal(discovery.scans.length, 1);
+  await follower.check(t0 + 8 * 86_400_000);
+  assert.equal(discovery.scans.length, 1);
+});

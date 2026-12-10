@@ -4,7 +4,8 @@ import { hasAnySteps, stepsOf } from '../../../shared/seasons';
 import type { Group, GroupRuntime, Snapshot } from '../../../shared/types';
 import { patch, post } from '../api';
 import { presetName, type PresetRow } from '../model';
-import { Dialog, fmtAgo, fmtClock, fmtDur, fmtWhen, IntInput, Switch, useAction } from '../ui';
+import { appZoneOf, Dialog, fmtAgo, fmtClock, fmtDur, fmtWhen, IntInput, Switch, useAction } from '../ui';
+import { dateIn, dayPhrase, fmtDay, setNight } from './NightsCard';
 import { useNow } from '../api';
 
 const PHASE_LABEL: Record<GroupRuntime['phase'], string> = {
@@ -34,6 +35,15 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
   const pct = step ? Math.min(100, Math.max(0, (1 - remaining / stepLen) * 100)) : 0;
   const heroClass = phase === 'show' || phase === 'hold' || phase === 'off' || phase === 'rehearsal' ? phase : '';
   const canRehearse = hasAnySteps(group) && (phase === 'show' || phase === 'off' || phase === 'hold');
+  // One-off nights: skip the next show, run tonight's longer, and undo a skip.
+  const onSchedule = group.schedule.mode === 'sun' || group.schedule.mode === 'times';
+  const zone = appZoneOf(snap);
+  const today = dateIn(now, zone);
+  const nextDate = rt?.nextStart ? dateIn(Date.parse(rt.nextStart), zone) : null;
+  const canSkip = onSchedule && phase === 'off' && !!nextDate;
+  const canExtend = onSchedule && phase === 'show' && !!rt?.windowEnd && !!rt.windowStart;
+  // Skipped nights from today up to the next show, so a skip can be taken back from here.
+  const skipped = onSchedule ? (group.exceptions ?? []).filter((e) => e.off && e.date >= today && (!nextDate || e.date < nextDate)).slice(0, 3) : [];
 
   let title = '';
   let sub = '';
@@ -78,8 +88,16 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
           {sub && <div class="muted">{sub}</div>}
           {phase === 'show' && rt?.windowEnd && <div class="muted small">Show runs until {fmtWhen(rt.windowEnd, now)}</div>}
           {phase === 'show' && !rt?.windowEnd && rt?.playingManually && <div class="muted small">Runs until you press Stop</div>}
+          {skipped.map((e) => (
+            <div class="muted small" key={e.date}>
+              No show {dayPhrase(e.date, today)} (skipped).{' '}
+              <button class="link" disabled={busy} onClick={() => run(() => setNight(group.id, e.date, null), 'The show is back on')}>
+                Undo
+              </button>
+            </div>
+          ))}
           {phase === 'rehearsal' && (
-            <div class="muted small">{rt?.hold ? 'Then the lights go off and the group stays paused.' : rt?.windowStart ? 'Then the show carries on.' : 'Then the lights go off until the next show.'}</div>
+            <div class="muted small">{rt?.hold ? 'Then the lights go off and the group stays paused.' : rt?.inShow ? 'Then the show carries on.' : 'Then the lights go off until the next show.'}</div>
           )}
         </div>
         <Switch
@@ -115,6 +133,11 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
               <button class="btn" disabled={busy} onClick={() => act('start', {}, 'Restarted from step 1')}>
                 <Icon name="restart" /> Restart
               </button>
+              {canExtend && (
+                <button class="btn" disabled={busy} onClick={() => act('extend', { minutes: 30 }, 'Tonight\'s show runs 30 minutes longer')} title="Run tonight's show 30 minutes longer (once for tonight; the schedule stays as it is)">
+                  +30 min
+                </button>
+              )}
               <button class="btn" disabled={busy} onClick={() => act('hold')} title="Stop controlling the lights so you can test">
                 <Icon name="pause" /> Pause
               </button>
@@ -126,6 +149,11 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
           {phase === 'off' && (
             <button class="btn primary big" disabled={busy || !hasAnySteps(group)} onClick={() => act('start')}>
               <Icon name="play" fill /> Start show now
+            </button>
+          )}
+          {canSkip && (
+            <button class="btn" disabled={busy} onClick={() => act('skip-night', { start: rt!.nextStart }, `No show ${dayPhrase(nextDate!, today)}`)} title="No show that night; the schedule stays as it is">
+              {skipLabel(nextDate!, today)}
             </button>
           )}
           {phase === 'rehearsal' && (
@@ -169,7 +197,10 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
           let dot = 'bad';
           let label = '';
           if (!st?.online) label = `Offline · seen ${fmtAgo(st?.lastSeen, now)}`;
-          else if (!st.state) label = 'Connecting…';
+          else if (st.wrongDevice) {
+            label = 'A different controller answers at its address';
+            dot = 'warn';
+          } else if (!st.state) label = 'Connecting…';
           else {
             const ps = st.state.ps > 0 ? `${st.state.ps} · ${st.presets.find((p) => p.id === st.state!.ps)?.name ?? ''}` : st.state.fxName ?? 'Custom';
             label = rt?.notes?.[cid] ?? (st.state.on ? ps : 'Off');
@@ -242,4 +273,10 @@ function RehearseDialog(props: { group: Group; rt: GroupRuntime | undefined; onC
       </div>
     </Dialog>
   );
+}
+
+/** "Skip tonight", "Skip tomorrow" or "Skip Fri, Dec 12" (by calendar date, so clock changes don't matter). */
+function skipLabel(date: string, today: string): string {
+  const day = fmtDay(date, today);
+  return day === 'Today' ? 'Skip tonight' : day === 'Tomorrow' ? 'Skip tomorrow' : `Skip ${day}`;
 }

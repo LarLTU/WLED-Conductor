@@ -58,6 +58,8 @@ export class DeviceConnection extends EventEmitter {
   segIds: number[] = [];
   presets: PresetSummary[] = [];
   rawPresets: RawPresets | null = null;
+  /** Set when the controller answering here isn't the one that was added (another MAC): why, for the UI. */
+  wrongDevice: string | null = null;
   effects: string[] = [];
   palettes: string[] = [];
   private fxdata: string[] | null = null;
@@ -71,6 +73,8 @@ export class DeviceConnection extends EventEmitter {
   /** When the socket last dropped; the offline grace counts from here too. */
   private wsDownAt = 0;
   private presetsModified: number | null = null;
+  /** Bumped when the address changes, so answers from the old address that arrive late are dropped. */
+  private generation = 0;
   private fetchingPresets: Promise<PresetSummary[]> | null = null;
   private stopped = false;
 
@@ -102,6 +106,19 @@ export class DeviceConnection extends EventEmitter {
   setHost(host: string) {
     if (host === this.host) return;
     this.host = host;
+    // Whatever was read from the old address belongs to another device.
+    this.info = null;
+    this.state = null;
+    this.presets = [];
+    this.rawPresets = null;
+    this.effects = [];
+    this.palettes = [];
+    this.fxdata = null;
+    this.wrongDevice = null;
+    this.presetsModified = null;
+    this.segIds = [];
+    this.fetchingPresets = null;
+    this.generation++;
     this.stop();
     this.setOnline(false, 'Address changed');
     this.start();
@@ -114,6 +131,7 @@ export class DeviceConnection extends EventEmitter {
       transport: this.online ? this.transport : null,
       lastSeen: this.lastSeen ? new Date(this.lastSeen).toISOString() : null,
       error: this.online ? undefined : this.error,
+      ...(this.wrongDevice ? { wrongDevice: this.wrongDevice } : {}),
       info: this.info,
       state: this.state,
       presets: this.presets,
@@ -135,15 +153,17 @@ export class DeviceConnection extends EventEmitter {
   /** Re-read presets.json. A read already under way is shared, not started twice. */
   refreshPresets(): Promise<PresetSummary[]> {
     this.fetchingPresets ??= (async () => {
+      const gen = this.generation;
       try {
         const raw = await getJson<RawPresets>(this.host, '/presets.json', 5000);
+        if (gen !== this.generation) return this.presets;
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('presets.json is not a JSON object');
         this.rawPresets = raw;
         this.presets = summarizePresets(raw);
         this.emit('change');
         return this.presets;
       } finally {
-        this.fetchingPresets = null;
+        if (gen === this.generation) this.fetchingPresets = null;
       }
     })();
     return this.fetchingPresets;
@@ -151,20 +171,25 @@ export class DeviceConnection extends EventEmitter {
 
   async getFxData(): Promise<string[]> {
     if (this.fxdata) return this.fxdata;
+    const gen = this.generation;
+    let fx: string[];
     try {
-      this.fxdata = await getJson<string[]>(this.host, '/json/fxdata', 5000);
+      fx = await getJson<string[]>(this.host, '/json/fxdata', 5000);
     } catch {
-      this.fxdata = []; // older firmware has no fxdata
+      fx = []; // older firmware has no fxdata
     }
-    return this.fxdata;
+    if (gen === this.generation) this.fxdata = fx;
+    return fx;
   }
 
   async ensureCatalog(): Promise<void> {
     if (this.effects.length && this.palettes.length) return;
+    const gen = this.generation;
     const [effects, palettes] = await Promise.all([
       getJson<string[]>(this.host, '/json/effects', 5000),
       getJson<string[]>(this.host, '/json/palettes', 5000),
     ]);
+    if (gen !== this.generation) return;
     this.effects = Array.isArray(effects) ? effects : [];
     this.palettes = Array.isArray(palettes) ? palettes : [];
     if (this.state) this.decorateNames(this.state);
@@ -236,8 +261,10 @@ export class DeviceConnection extends EventEmitter {
       if (!this.rawPresets) void this.refreshPresets().catch(() => {});
       return;
     }
+    const gen = this.generation;
     try {
       const res = await getJson<{ state?: RawState; info?: RawInfo }>(this.host, '/json/si', 3000);
+      if (gen !== this.generation || this.stopped) return;
       const wasOnline = this.online;
       if (!this.ws || this.ws.readyState !== WebSocket.OPEN) this.transport = 'http';
       if (res.info) this.applyInfo(res.info);
@@ -251,6 +278,7 @@ export class DeviceConnection extends EventEmitter {
         this.wsRetryTimer = setTimeout(() => this.connectWs(), Math.min(1000, timing.wsRetry));
       }
     } catch (err) {
+      if (gen !== this.generation) return;
       this.error = (err as Error).message.replace(`${this.host}: `, '');
       // Allow a short grace from the last sign of life (socket or HTTP) before calling it offline.
       const lastSign = Math.max(this.lastSeen ?? 0, this.wsDownAt);
@@ -271,6 +299,7 @@ export class DeviceConnection extends EventEmitter {
     if (!online) {
       this.state = null;
       this.transport = null;
+      this.wrongDevice = null; // checked again when it is back
     }
     this.emit(online ? 'online' : 'offline');
     this.emit('change');
@@ -284,7 +313,10 @@ export class DeviceConnection extends EventEmitter {
     // Uptime going backwards means it rebooted, even if it was never gone long
     // enough to be called offline. It is in its boot state now.
     const prevUptime = this.info?.uptime;
-    if (this.online && typeof raw.uptime === 'number' && typeof prevUptime === 'number' && raw.uptime < prevUptime) {
+    const prevMac = this.info?.mac;
+    // Another device at this address (its uptime is unrelated): not a restart.
+    const otherDevice = !!prevMac && !!raw.mac && raw.mac !== prevMac;
+    if (this.online && !otherDevice && typeof raw.uptime === 'number' && typeof prevUptime === 'number' && raw.uptime < prevUptime) {
       this.emit('rebooted');
     }
     this.info = {
@@ -300,6 +332,9 @@ export class DeviceConnection extends EventEmitter {
       arch: raw.arch,
       uptime: raw.uptime,
     };
+    // Another device answering at this address without a break long enough to count as offline.
+    // Also the first MAC heard after coming online without one (a socket's first message may be state only).
+    if (this.online && this.info.mac && this.info.mac !== prevMac) this.emit('mac');
     const pmt = raw.fs?.pmt;
     if (typeof pmt === 'number') {
       if (this.presetsModified !== null && pmt !== this.presetsModified) {

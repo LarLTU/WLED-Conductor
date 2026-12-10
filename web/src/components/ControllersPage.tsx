@@ -1,15 +1,29 @@
 import { Icon } from '../icons';
 import { useEffect, useState } from 'preact/hooks';
-import type { BackupEntry, Controller, ControllerStatus, Snapshot } from '../../../shared/types';
+import type { BackupEntry, ConfigAudit, ConfigCheck, Controller, ControllerStatus, Snapshot } from '../../../shared/types';
 import { del, get, patch, post, useNow } from '../api';
 import { atPowerLimit, DEFAULT_VOLTS, VOLT_CHOICES, watts } from '../../../shared/power';
 import { groupOfController, wledUrl } from '../model';
-import { Dialog, fmtAgo, fmtWhen, rgbCss, Slider, Switch, toast, useAction } from '../ui';
+import type { HealthHour } from '../../../shared/types';
+import { HealthTrend } from './HealthTrend';
+import { appZoneOf, Dialog, fmtAgo, fmtWhen, rgbCss, Slider, Switch, toast, useAction } from '../ui';
 
 export function ControllersPage({ snap }: { snap: Snapshot }) {
   const [adding, setAdding] = useState(false);
   const [backupsFor, setBackupsFor] = useState<Controller | null>(null);
   const [editing, setEditing] = useState<Controller | null>(null);
+  // Health figures change hourly: read them when the page opens and every few minutes.
+  const [trends, setTrends] = useState<Record<string, HealthHour[]> | null>(null);
+  const tick = useNow(5 * 60_000);
+  useEffect(() => {
+    let live = true;
+    get<Record<string, HealthHour[]>>('/api/controllers/trends')
+      .then((t) => live && setTrends(t))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [tick, snap.controllers.length]);
 
   return (
     <>
@@ -17,7 +31,7 @@ export function ControllersPage({ snap }: { snap: Snapshot }) {
         <div>
           <h2>Controllers</h2>
           <div class="muted small">
-            {snap.controllers.length} added · {Object.values(snap.statuses).filter((s) => s.online).length} online
+            {snap.controllers.length} added · {Object.values(snap.statuses).filter((s) => s.online && !s.wrongDevice).length} online
           </div>
         </div>
         <button class="btn primary" onClick={() => setAdding(true)}>
@@ -37,7 +51,7 @@ export function ControllersPage({ snap }: { snap: Snapshot }) {
       ) : (
         <div class="ctl-grid">
           {snap.controllers.map((c) => (
-            <ControllerCard key={c.id} c={c} st={snap.statuses[c.id]} snap={snap} onBackups={() => setBackupsFor(c)} onEdit={() => setEditing(c)} />
+            <ControllerCard key={c.id} c={c} st={snap.statuses[c.id]} snap={snap} trend={trends?.[c.id]} onBackups={() => setBackupsFor(c)} onEdit={() => setEditing(c)} />
           ))}
         </div>
       )}
@@ -49,7 +63,7 @@ export function ControllersPage({ snap }: { snap: Snapshot }) {
   );
 }
 
-function ControllerCard({ c, st, snap, onBackups, onEdit }: { c: Controller; st: ControllerStatus | undefined; snap: Snapshot; onBackups: () => void; onEdit: () => void }) {
+function ControllerCard({ c, st, snap, trend, onBackups, onEdit }: { c: Controller; st: ControllerStatus | undefined; snap: Snapshot; trend: HealthHour[] | undefined; onBackups: () => void; onEdit: () => void }) {
   const now = useNow(5000);
   const { busy, run } = useAction();
   const group = groupOfController(snap, c.id);
@@ -60,11 +74,15 @@ function ControllerCard({ c, st, snap, onBackups, onEdit }: { c: Controller; st:
   const setState = (body: Record<string, unknown>) => run(() => post(`/api/controllers/${c.id}/state`, body));
   const preset = s && s.ps > 0 ? st?.presets.find((p) => p.id === s.ps) : undefined;
   const w = st?.online ? watts(info, c.volts) : null;
+  const audit = snap.audit?.[c.id];
+  const health = snap.health?.[c.id];
+  const warns = audit?.checks.filter((x) => x.level === 'warn') ?? [];
+  const [checking, setChecking] = useState(false);
 
   return (
     <div class="card ctl">
       <div class="ctl-head">
-        <span class={`dot ${st?.online ? 'ok' : 'bad'}`} style={{ marginTop: 7 }} />
+        <span class={`dot ${!st?.online ? 'bad' : st.wrongDevice ? 'warn' : 'ok'}`} style={{ marginTop: 7 }} />
         <div class="grow" style={{ minWidth: 0 }}>
           <div class="ctl-title">{c.name}</div>
           <div class="ctl-meta">
@@ -88,6 +106,29 @@ function ControllerCard({ c, st, snap, onBackups, onEdit }: { c: Controller; st:
         </div>
         {group ? <span class="badge accent">{group.name}</span> : <span class="badge">no group</span>}
       </div>
+
+      {st?.online && st.wrongDevice && (
+        <div class="notice warn">
+          <span>
+            {st.wrongDevice}, so the conductor leaves it alone. If {c.name} moved, it is found by its MAC address. If {c.name} was replaced by this one,{' '}
+            <button class="link" disabled={busy} onClick={() => run(() => patch(`/api/controllers/${c.id}`, { acceptDevice: true }), `${c.name} is now this controller`)}>
+              use this controller
+            </button>
+            .
+          </span>
+        </div>
+      )}
+
+      {warns.length > 0 && (
+        <div class="notice warn">
+          <span>
+            {warns.length === 1 ? 'A WLED setting can' : `${warns.length} WLED settings can`} upset the show: {warns.map((x) => lowerFirst(x.title)).join('; ')}.{' '}
+            <button class="link" onClick={() => setChecking(true)}>
+              Review
+            </button>
+          </span>
+        </div>
+      )}
 
       <div class="now-box">
         {!st?.online ? (
@@ -118,7 +159,7 @@ function ControllerCard({ c, st, snap, onBackups, onEdit }: { c: Controller; st:
         )}
       </div>
 
-      {st?.online && s && (
+      {st?.online && s && !st.wrongDevice && (
         <div class="stack tight">
           <div class="row">
             <Switch checked={s.on} disabled={busy} onChange={(v) => setState({ on: v })} label={<span class="small">Power</span>} />
@@ -133,6 +174,16 @@ function ControllerCard({ c, st, snap, onBackups, onEdit }: { c: Controller; st:
         </div>
       )}
 
+      {health && (health.weakSignal || health.restarts24h >= 2) && (
+        <div class="notice warn">
+          {[health.weakSignal ? 'Its Wi-Fi signal is weak, so it may drop out' : null, health.restarts24h >= 2 ? `It restarted ${health.restarts24h} times in the last day (often the power supply or a connection)` : null]
+            .filter(Boolean)
+            .join('. ')}
+          .
+        </div>
+      )}
+      <HealthTrend hours={trend} timeZone={appZoneOf(snap)} now={now} />
+
       <div class="row tight" style={{ marginTop: 'auto' }}>
         <button class="btn sm" onClick={onBackups}>
           Backups
@@ -140,12 +191,87 @@ function ControllerCard({ c, st, snap, onBackups, onEdit }: { c: Controller; st:
         <button class="btn sm" disabled={busy || !st?.online} onClick={() => run(() => post(`/api/controllers/${c.id}/refresh-presets`), 'Presets reloaded')}>
           Reload presets
         </button>
+        <button class="btn sm" onClick={() => setChecking(true)} title="Check this controller's own WLED settings for things that upset the show">
+          WLED settings
+          {warns.length > 0 && <span class="badge warn">{warns.length}</span>}
+        </button>
         <span class="grow" />
         <button class="btn ghost sm" onClick={onEdit}>
           Edit
         </button>
       </div>
+      {checking && <SettingsCheckDialog c={c} audit={audit} online={!!st?.online && !st.wrongDevice} showOn={showLive ? group!.name : null} onClose={() => setChecking(false)} />}
     </div>
+  );
+}
+
+/** The controller's WLED settings that can upset the show, with one-click fixes. */
+function SettingsCheckDialog({ c, audit, online, showOn, onClose }: { c: Controller; audit: ConfigAudit | undefined; online: boolean; showOn: string | null; onClose: () => void }) {
+  const { busy, run } = useAction();
+  const fixable = (audit?.checks ?? []).filter((x) => x.fix);
+  const warnIds = () => new Set(fixable.filter((x) => x.level === 'warn').map((x) => x.id));
+  const [picked, setPicked] = useState<Set<ConfigCheck['id']>>(warnIds);
+  // A new check ticks what it newly found to fix.
+  useEffect(() => setPicked(warnIds()), [audit?.at]);
+  const toggle = (id: ConfigCheck['id']) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const chosen = fixable.filter((x) => picked.has(x.id));
+  const restarts = chosen.some((x) => x.restart);
+  const fix = async () => {
+    const ok = await run(() => post(`/api/controllers/${c.id}/fix-settings`, { checks: chosen.map((x) => x.id) }), restarts ? `${c.name} is restarting with the new settings` : 'Fixed');
+    if (ok) onClose();
+  };
+  return (
+    <Dialog title={`${c.name}: WLED settings`} onClose={onClose}>
+      <div class="stack">
+        {!audit ? (
+          <div class="muted small">{online ? 'Not checked yet.' : `${c.name} is offline, so its settings can't be read.`}</div>
+        ) : audit.error ? (
+          <div class="notice bad">Couldn't read its settings: {audit.error}</div>
+        ) : audit.checks.length === 0 ? (
+          <div class="muted">Nothing in its settings should upset the show.</div>
+        ) : (
+          <div class="list">
+            {audit.checks.map((x) => (
+              <label class="list-item" key={x.id} style={{ alignItems: 'flex-start', cursor: x.fix ? 'pointer' : 'default' }}>
+                {x.fix ? <input type="checkbox" checked={picked.has(x.id)} onChange={() => toggle(x.id)} style={{ marginTop: 3 }} /> : <span style={{ width: 13 }} />}
+                <div class="grow" style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 600 }}>
+                    {x.title} <span class={`badge ${x.level === 'warn' ? 'warn' : ''}`}>{x.level === 'warn' ? 'fix' : 'tip'}</span>
+                  </div>
+                  <div class="muted small">{x.detail}</div>
+                  {x.fix && <div class="small">Fix: {x.fix.charAt(0).toLowerCase() + x.fix.slice(1)}.</div>}
+                </div>
+              </label>
+            ))}
+          </div>
+        )}
+        {restarts && (
+          <div class="muted small">
+            Changing its settings backs up cfg.json first (under Backups) and restarts it: its lights go out for a few seconds
+            {showOn ? `, in the middle of the ${showOn} show that is on now,` : ','} then the conductor puts the show back.
+          </div>
+        )}
+        <div class="row between">
+          <span class="faint small">{audit ? `Checked ${fmtAgo(audit.at)}` : ''}</span>
+          <div class="row tight">
+            <button class="btn sm" disabled={busy || !online} onClick={() => run(() => post(`/api/controllers/${c.id}/check-settings`), 'Checked')}>
+              Check again
+            </button>
+            {fixable.length > 0 && (
+              <button class="btn primary sm" disabled={busy || !online || chosen.length === 0} onClick={fix}>
+                Fix {chosen.length > 1 ? `these ${chosen.length}` : 'it'}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </Dialog>
   );
 }
 
@@ -408,3 +534,6 @@ function BackupsDialog({ c, onClose }: { c: Controller; onClose: () => void }) {
     </Dialog>
   );
 }
+
+/** "Sends its changes" from "Sends its changes", leaving "WLED …" alone. */
+const lowerFirst = (t: string) => t.replace(/^[A-Z](?![A-Z])/, (ch) => ch.toLowerCase());

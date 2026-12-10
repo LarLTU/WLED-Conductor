@@ -44,6 +44,30 @@ export function fmtCost(wh: number, e: EnergySettings | undefined, locale?: stri
   }
 }
 
+export interface EnergyTotals {
+  /** Watt-hours over the shows that started in the last 7 and 30 days, and over every recorded show. */
+  week: number;
+  month: number;
+  all: number;
+  /** Start of the oldest recorded show (ISO), or null when there are none. */
+  since: string | null;
+}
+
+/** Energy over recorded shows, by when each started. */
+export function energyTotals(history: ShowRecord[], now = Date.now()): EnergyTotals {
+  const DAY = 86_400_000;
+  const out: EnergyTotals = { week: 0, month: 0, all: 0, since: null };
+  for (const r of history) {
+    const t = Date.parse(r.start);
+    const wh = showWh(r) ?? 0;
+    out.all += wh;
+    if (t >= now - 30 * DAY) out.month += wh;
+    if (t >= now - 7 * DAY) out.week += wh;
+    if (!out.since || t < Date.parse(out.since)) out.since = r.start;
+  }
+  return out;
+}
+
 /** "1.23 kWh (about $0.19)" or "1.23 kWh". */
 export function fmtEnergyCost(wh: number, e: EnergySettings | undefined, locale?: string): string {
   const cost = fmtCost(wh, e, locale);

@@ -102,6 +102,43 @@ export interface Group {
    * null = stay paused until Resume (or, on a schedule, the next show).
    */
   resumeAfterMin: number | null;
+  /** One-off dates: a night with no show, an extra night, or a night with other times. Only used on a schedule ('sun' or 'times'). */
+  exceptions?: NightException[];
+}
+
+/**
+ * A change to one night of a scheduled show. `date` is the calendar day the
+ * show starts on, in the app's time zone. With `off` there is no show that
+ * night. Otherwise the show runs that night even if the schedule's weekdays or
+ * dates would skip it, from `start` to `stop` ("HH:MM"; each one absent = the
+ * usual time). A stop at or before the start is the next morning.
+ */
+export interface NightException {
+  date: string;
+  off?: boolean;
+  start?: string;
+  stop?: string;
+}
+
+/** One night in the upcoming-shows preview. */
+export interface UpcomingNight {
+  /** "YYYY-MM-DD" in the app's time zone. */
+  date: string;
+  /** null = no show that night. A show that runs on into the next night's ends when that one does. */
+  start: string | null;
+  end: string | null;
+  /** Name of the season whose steps play, null = the everyday steps. */
+  stepsSeason: string | null;
+  /** Name of the season whose show times apply, null = the usual times. */
+  timesSeason: string | null;
+  exception: NightException | null;
+  /**
+   * Why there is no show: skipped as a one-off, not a show weekday, outside the show's dates, the usual
+   * times leave no show (a stop time before sunset), or the night's own times would stop it before it starts
+   * or run it over a day. "joined": there is a show (start and end are its own times), but it runs on from the
+   * previous night's show without a break.
+   */
+  reason?: 'skipped' | 'weekday' | 'dates' | 'none' | 'times' | 'joined';
 }
 
 export interface Season {
@@ -236,6 +273,8 @@ export interface ControllerStatus {
   transport: 'ws' | 'http' | null;
   lastSeen: string | null;
   error?: string;
+  /** Online, but a different WLED controller (another MAC) answers at its address, so the conductor leaves it alone. */
+  wrongDevice?: string;
   info: ControllerInfo | null;
   state: ControllerLiveState | null;
   presets: PresetSummary[];
@@ -274,6 +313,8 @@ export interface GroupRuntime {
   /** resumesAt: when the pause ends on its own (the group's resume timer), if it does. */
   hold: { since: string; reason: string; resumesAt: string | null } | null;
   playingManually: boolean;
+  /** The show is on (or would be, under a rehearsal): what MQTT reports as "showing". */
+  inShow: boolean;
   /** Set while a rehearsal plays every step briefly (phase "rehearsal"); seasonId and stepIndex then refer to the rehearsed steps. */
   rehearsal?: { endsAt: string; stepSec: number } | null;
   /** Why the schedule can't run (e.g. no location set). */
@@ -296,6 +337,48 @@ export interface BackupEntry {
   size: number;
 }
 
+/** A WLED setting that can upset the show, found by reading a controller's cfg.json and state. */
+export interface ConfigCheck {
+  id: 'udp-send' | 'udp-recv' | 'timers' | 'boot' | 'nightlight' | 'live';
+  /** warn: likely to change the lights during or outside the show; info: worth knowing. */
+  level: 'warn' | 'info';
+  title: string;
+  detail: string;
+  /** What the one-click fix does ("Turn sending off"), or null when it can't be fixed from here. */
+  fix: string | null;
+  /** The fix changes cfg.json, which needs a restart of the controller (a few seconds dark). */
+  restart?: boolean;
+}
+
+/** One hour of a controller's health figures (averages over the hour; null when it wasn't online or didn't report it). */
+export interface HealthHour {
+  /** Start of the hour (ISO). */
+  t: string;
+  /** Share of the hour it was online, 0-1. */
+  online: number | null;
+  /** Wi-Fi signal quality, % (average and lowest). */
+  signal: number | null;
+  signalMin: number | null;
+  fps: number | null;
+  watts: number | null;
+  /** Restarts the conductor didn't ask for. */
+  restarts: number;
+}
+
+/** What the snapshot says about a controller's health (the hourly figures come from GET /api/controllers/trends). */
+export interface ControllerHealth {
+  restarts24h: number;
+  weakSignal: boolean;
+}
+
+/** The latest settings check of one controller. */
+export interface ConfigAudit {
+  at: string;
+  checks: ConfigCheck[];
+  /** Set when the settings couldn't be read. */
+  error?: string;
+}
+
 export interface Snapshot {
   controllers: Controller[];
   statuses: Record<string, ControllerStatus>;
@@ -308,6 +391,12 @@ export interface Snapshot {
   log: LogEntry[];
   /** Recent shows, newest first. */
   history: ShowRecord[];
+  /** Controller health by id: restarts in the last day and a weak Wi-Fi signal. */
+  health: Record<string, ControllerHealth>;
+  /** WLED settings checks by controller id (missing until a controller has been checked). */
+  audit: Record<string, ConfigAudit>;
+  /** Estimated energy over all recorded shows (the history above is only the latest ones). */
+  energy: { week: number; month: number; all: number; since: string | null };
   discovery: { enabled: boolean; scanning: boolean; subnets: string[] };
   mqtt: { connected: boolean; error: string | null };
   server: { version: string; timezone: string; /** Set when the saved setup had to be recovered at startup. */ notice: string | null };

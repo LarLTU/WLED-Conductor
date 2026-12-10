@@ -37,10 +37,26 @@ function makePresets(kind: 'tree' | 'garage'): Json {
   return out;
 }
 
+/** WLED's settings file, with its defaults for the parts the conductor checks (the garage has a timer and UDP sending on). */
+function makeCfg(name: string, count: number, kind: 'tree' | 'garage'): Json {
+  return {
+    rev: [1, 0],
+    id: { name },
+    hw: { led: { total: count } },
+    def: { ps: 0, on: true, bri: 128 },
+    if: {
+      ntp: { en: true, lt: 40.71, ln: -74.01 },
+      sync: { port0: 21324, port1: 65506, recv: { bri: true, col: true, fx: true, pal: true, grp: 1, seg: false, sb: false }, send: { en: kind === 'garage', dir: false, btn: false, va: false, hue: true, grp: 1 } },
+    },
+    timers: { ins: kind === 'garage' ? [{ en: 1, hour: 7, min: 30, macro: 4, dow: 127 }] : [] },
+  };
+}
+
 class MockDevice {
   state: Json;
   presets: Json;
   info: Json;
+  cfg: Json;
   down = false;
   wss: WebSocketServer;
   server: http.Server;
@@ -68,6 +84,7 @@ class MockDevice {
       fs: { u: 12, t: 983, pmt: this.pmt },
       uptime: 0,
     };
+    this.cfg = makeCfg(name, leds, kind);
     this.state = this.bootState();
     this.server = http.createServer((req, res) => void this.handle(req, res));
     this.wss = new WebSocketServer({ noServer: true });
@@ -81,11 +98,13 @@ class MockDevice {
       const l = this.info.leds as { count: number; pwr: number; maxpwr: number };
       const s = this.state as { on: boolean; bri: number };
       l.pwr = Math.min(l.maxpwr, 120 + (s.on ? Math.round((l.count * 30 * s.bri) / 255 / 3) : 0));
+      // Wi-Fi: the tree is next to the access point, the garage further away.
+      (this.info.wifi as { signal: number }).signal = kind === 'tree' ? 90 + Math.round(Math.random() * 8) : 48 + Math.round(Math.random() * 18);
     }, 1000).unref();
   }
 
   bootState(): Json {
-    return { on: false, bri: 128, transition: 7, ps: -1, pl: -1, mainseg: 0, seg: [{ id: 0, start: 0, stop: this.info.leds.count, ...seg(0, [[255, 160, 0], [0, 0, 0], [0, 0, 0]]) }] };
+    return { on: false, bri: 128, transition: 7, ps: -1, pl: -1, mainseg: 0, nl: { on: false, dur: 60, mode: 1, tbri: 0, rem: -1 }, seg: [{ id: 0, start: 0, stop: this.info.leds.count, ...seg(0, [[255, 160, 0], [0, 0, 0], [0, 0, 0]]) }] };
   }
 
   listen() {
@@ -115,6 +134,8 @@ class MockDevice {
   /** Very small subset of WLED's deserializeState. */
   apply(body: Json) {
     let changedLook = false;
+    if (body.rb) return this.reboot(3);
+    if (body.nl && typeof body.nl.on === 'boolean') this.state.nl = { ...this.state.nl, on: body.nl.on };
     if (typeof body.on === 'boolean') this.state.on = body.on;
     if (body.on === 't') this.state.on = !this.state.on;
     if (typeof body.bri === 'number') {
@@ -201,6 +222,7 @@ class MockDevice {
     if (req.method === 'POST' && url.pathname === '/upload') {
       const form = await new Response(raw, { headers: { 'content-type': req.headers['content-type'] ?? '' } }).formData();
       const file = form.get('data');
+      if (file && typeof file !== 'string' && file.name === '/cfg.json') this.cfg = JSON.parse(await file.text());
       if (file && typeof file !== 'string' && file.name === '/presets.json') {
         this.presets = JSON.parse(await file.text());
         this.touchPresets();
@@ -228,7 +250,7 @@ class MockDevice {
         return send(res, this.presets);
       case '/cfg.json':
       case '/json/cfg':
-        return send(res, { rev: [1, 0], id: { name: this.name }, if: { ntp: { en: true, lt: 40.71, ln: -74.01 } }, hw: { led: { total: this.info.leds.count } } });
+        return send(res, this.cfg);
       default:
         res.writeHead(404).end('Not Found');
     }

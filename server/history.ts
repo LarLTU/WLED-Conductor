@@ -31,7 +31,7 @@ export interface EngineSource extends EventEmitter {
 }
 
 export interface DeviceSource {
-  get(id: string): { online: boolean; info?: Pick<ControllerInfo, 'pwr'> | null } | undefined;
+  get(id: string): { online: boolean; wrongDevice?: string | null; info?: Pick<ControllerInfo, 'pwr'> | null } | undefined;
   nameOf(id: string): string;
 }
 
@@ -89,7 +89,10 @@ export class ShowHistory extends EventEmitter {
       const r = rt[g.id];
       let rec = this.openRecord(g.id);
       // A rehearsal pauses the record of a show it interrupts; the show carries on after it.
-      if (r?.phase === 'rehearsal') continue;
+      if (r?.phase === 'rehearsal') {
+        if (rec) this.pause(rec, t);
+        continue;
+      }
       if (r?.phase !== 'show') {
         if (rec) this.close(rec, t, endReason(g, r));
         continue;
@@ -127,7 +130,9 @@ export class ShowHistory extends EventEmitter {
         rec.controllers[id] = { name: this.devices.nameOf(id), resyncs: 0, offlineSec: 0, outOfStepSec: 0 };
         changed = true;
       }
-      const online = !!this.devices.get(id)?.online;
+      const conn = this.devices.get(id);
+      // Another device answering at its address doesn't count as this controller being there.
+      const online = !!conn?.online && !conn.wrongDevice;
       changed = this.clock('offlineSec', rec, id, !online && t - this.startedAt >= STARTUP_GRACE_MS, t) || changed;
       // inSync is missing while a command settles; only a definite "no" counts.
       changed = this.clock('outOfStepSec', rec, id, online && r.inSync[id] === false, t) || changed;
@@ -160,7 +165,7 @@ export class ShowHistory extends EventEmitter {
     for (const id of g.controllerIds) {
       const conn = this.devices.get(id);
       const c = rec.controllers[id];
-      if (!conn?.online || !c) continue;
+      if (!conn?.online || conn.wrongDevice || !c) continue;
       const w = watts(conn.info, this.store.data.controllers.find((x) => x.id === id)?.volts);
       if (w !== null) c.wh = (c.wh ?? 0) + w * hours;
     }
@@ -175,6 +180,17 @@ export class ShowHistory extends EventEmitter {
     this.since.delete(key);
     addTime(rec, id, field, t - since);
     return true;
+  }
+
+  /**
+   * Stop a record's clocks for a while (a rehearsal), counting the time up to `t`. They start again,
+   * and energy is counted again, once the show carries on. It stays "seen", so a restart continues it.
+   */
+  private pause(rec: ShowRecord, t: number) {
+    this.flushOffline(rec, t);
+    for (const key of [...this.since.keys()]) if (key.split('|')[1] === rec.id) this.since.delete(key);
+    this.energyAt.delete(rec.id);
+    if (!rec.seen || t - Date.parse(rec.seen) >= SEEN_EVERY_MS) this.store.update(() => (rec.seen = new Date(t).toISOString()));
   }
 
   /** Add the time up to `t` for clocks still running, and restart them at `t`. */

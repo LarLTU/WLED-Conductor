@@ -128,6 +128,11 @@ export class Alerts {
         const runs = r.phase === 'show' || !!r.nextStart;
         bad(`problem:${g.id}`, g.id, 0, { title: `${g.name}: ${runs ? 'schedule problem' : "the show can't run"}`, message: r.problem, level: 'problem' });
       }
+      if (r.phase === 'rehearsal') {
+        // A rehearsal interrupts the show for a few minutes: keep watching its problems as they were.
+        for (const [key, w] of this.watch) if (w.groupId === g.id && !key.startsWith('problem:')) seen.add(key);
+        continue;
+      }
       if (r.phase !== 'show') continue;
       for (const id of g.controllerIds) {
         const name = this.devices.nameOf(id);
@@ -202,6 +207,11 @@ export class Alerts {
     const r = showReport(rec, appZone(this.store.data.settings), this.store.data.settings.energy);
     this.send({ title: r.title, message: r.message, level: 'info' });
   };
+
+  /** Send an alert from elsewhere (controller health), if alerts are set up. */
+  notify(m: AlertMessage) {
+    this.send(m);
+  }
 
   /** Send now with the saved settings; resolves when delivered, rejects with the reason. */
   async test(): Promise<void> {

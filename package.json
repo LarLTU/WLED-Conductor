@@ -1,6 +1,6 @@
 {
   "name": "wled-conductor",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Web app to manage WLED controllers and keep groups of them in sync with conductor-managed scenes and presets.",
   "private": true,
   "type": "module",

@@ -13,6 +13,8 @@ import type { Store } from './store.js';
 /** After a controller goes missing, scan its subnet this long after (ms); the last gap then repeats. Only tests change it. */
 export const scanAfter = [2, 10, 30, 120].map((m) => m * 60_000);
 const CHECK_MS = 30_000;
+/** Stop scanning for a controller after it has been missing this long. */
+const GIVE_UP_MS = 7 * 86_400_000;
 
 /** How long after a controller goes missing its nth (0-based) scan is due. */
 function dueAfter(n: number): number {
@@ -71,7 +73,8 @@ export class Follower {
     if (!c || !conn) return false;
     if (!conn.online) return true;
     const there = normMac(conn.info?.mac);
-    return !!there && there !== normMac(c.mac);
+    const known = normMac(c.mac);
+    return !!known && !!there && there !== known;
   }
 
   /** A WLED answered at dev.host: if it is a missing controller, move that controller there. */
@@ -84,10 +87,17 @@ export class Follower {
     // Another controller is set to that address and really is there: don't take it over.
     if (holder && !this.lost(holder.id)) return;
     const from = c.host;
-    this.store.update(() => (c.host = dev.host));
+    // Two controllers never share an address: one set to the new address that isn't there gets the
+    // old one (two swapped IPs swap back; otherwise it stays missing until it is seen again).
+    this.store.update(() => {
+      c.host = dev.host;
+      if (holder) holder.host = from;
+    });
     this.missing.delete(c.id);
+    // The holder is still missing: it keeps its give-up clock rather than starting another week of scans.
     this.devices.sync();
     this.log.info(`${c.name} moved from ${from} to ${dev.host} (found by its MAC address); now using the new address`);
+    if (holder) this.log.info(`${holder.name} is no longer at ${dev.host}; trying ${from} until it is found again`);
   }
 
   /** Scan the old subnet of controllers that have been missing for a while. */
@@ -102,7 +112,9 @@ export class Follower {
       }
       let m = this.missing.get(c.id);
       if (!m) this.missing.set(c.id, (m = { since: now, scans: 0 }));
-      if (now - m.since < dueAfter(m.scans)) continue;
+      // A controller missing for a week is likely unplugged or packed away: stop scanning for it
+      // (discovery still finds it, and the scans start again once it has been back).
+      if (now - m.since > GIVE_UP_MS || now - m.since < dueAfter(m.scans)) continue;
       m.scans++;
       due.add(ip.split('.').slice(0, 3).join('.'));
     }

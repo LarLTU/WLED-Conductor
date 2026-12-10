@@ -10,6 +10,8 @@ import { Alerts } from './alerts.js';
 import { registerApi } from './api.js';
 import { Auth } from './auth.js';
 import { AutoBackup, Backups } from './backups.js';
+import { Audit } from './audit.js';
+import { Health } from './health.js';
 import { Conductor } from './conductor.js';
 import { Devices } from './devices.js';
 import { Discovery } from './discovery.js';
@@ -65,8 +67,12 @@ async function main() {
   const follower = new Follower(store, devices, discovery, log);
   const backups = new Backups(path.join(DATA_DIR, 'backups'));
   const autoBackup = new AutoBackup(backups, store, devices, log);
+
   const history = new ShowHistory(store, conductor, devices);
   const alerts = new Alerts(store, devices, conductor, log, history);
+  const health = new Health(store, devices, log, path.join(DATA_DIR, 'health.json'), (m) => alerts.notify(m));
+  await health.load();
+  const audit = new Audit(store, devices, backups, log, (id) => health.expectRestart(id));
   const mqtt = new MqttBridge(store, conductor, devices, log);
 
   const auth = new Auth(PASSWORD, DATA_DIR);
@@ -74,7 +80,7 @@ async function main() {
 
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'warn' } });
   await app.register(fastifyWebsocket);
-  await registerApi(app, { store, devices, conductor, discovery, backups, log, alerts, mqtt, version, allowedOrigins: ALLOWED_ORIGINS, allowedHosts: ALLOWED_HOSTS, auth });
+  await registerApi(app, { store, devices, conductor, discovery, backups, log, alerts, mqtt, audit, health, version, allowedOrigins: ALLOWED_ORIGINS, allowedHosts: ALLOWED_HOSTS, auth });
 
   const webDir = [path.resolve(here, '../../web'), path.resolve(process.cwd(), 'dist/web')].find((p) => existsSync(path.join(p, 'index.html')));
   if (webDir) {
@@ -96,6 +102,8 @@ async function main() {
   alerts.startupNotice(store.loadProblem);
   conductor.start();
   autoBackup.start();
+  audit.start();
+  health.start();
   mqtt.start();
 
   await app.listen({ port: PORT, host: HOST });
@@ -105,6 +113,8 @@ async function main() {
     console.log(`${sig} received, shutting down`);
     conductor.stop();
     autoBackup.stop();
+    audit.stop();
+    await health.stop();
     alerts.stop();
     history.stop();
     history.save();

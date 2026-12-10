@@ -10,10 +10,11 @@ import { EventEmitter } from 'node:events';
 import { buildStatePayload } from '../shared/look.js';
 import { mapPreset, validPreset } from '../shared/presets.js';
 import { seasonAt, seasonSteps } from '../shared/seasons.js';
-import type { Group, GroupPhase, GroupRuntime, LookPatch, Season, ShowStep } from '../shared/types.js';
+import type { Group, GroupPhase, GroupRuntime, LookPatch, NightException, Season, ShowStep } from '../shared/types.js';
+import { wallClock, zonedTime } from '../shared/tz.js';
 import type { Devices } from './devices.js';
 import type { EventLog } from './log.js';
-import { appZone, groupWindow, stepAt, stepOffsetMs, type StepPosition, type Window } from './schedule.js';
+import { appZone, dateIn, groupWindow, isoDate, nightWindow, scheduled, stepAt, stepOffsetMs, type StepPosition, type Window } from './schedule.js';
 import type { Store } from './store.js';
 import { BadRequest } from './validate.js';
 
@@ -32,6 +33,8 @@ interface Rehearsal {
   stepSec: number;
   seasonId: string | null;
   steps: ShowStep[];
+  /** The season of the show it interrupted, to put back afterwards. */
+  showSeasonId: string | null;
 }
 
 interface EngineState {
@@ -151,6 +154,11 @@ export class Conductor extends EventEmitter {
     const now = new Date();
     const ids = new Set(this.store.data.groups.map((g) => g.id));
     for (const id of this.engine.keys()) if (!ids.has(id)) this.engine.delete(id);
+    try {
+      this.dropPastNights(now);
+    } catch (err) {
+      this.log.error(`Couldn't tidy one-off dates: ${(err as Error).message}`);
+    }
     for (const g of this.store.data.groups) {
       try {
         this.tickGroup(g, now);
@@ -218,18 +226,20 @@ export class Conductor extends EventEmitter {
     if (resumeAt !== null && now.getTime() >= resumeAt) {
       this.store.update(() => (rt.hold = null));
       this.log.info(`${g.name}: resumed after ${g.resumeAfterMin} min on hold`);
-      st.lastKey = null;
+      if (!st.rehearsal) st.lastKey = null; // a rehearsal's step isn't sent again; the show takes over after it
     }
 
     // "Start show now" runs until stopped, or until the scheduled show it ran into ends.
+    // If the night it was going to run into is skipped, it ends when that show would have.
     let window = sched.current;
     if (rt.forced) {
+      const until = rt.forced.until ? new Date(rt.forced.until) : null;
       if (sched.current && !rt.forced.sawScheduled) this.store.update(() => (rt.forced!.sawScheduled = true));
-      else if (!sched.current && rt.forced.sawScheduled) {
+      else if (!sched.current && (rt.forced.sawScheduled || (until && now >= until))) {
         this.store.update(() => (rt.forced = null));
-        this.log.info(`${g.name}: scheduled show ended`);
+        this.log.info(`${g.name}: ${until && !sched.current ? 'show started by hand ended' : 'scheduled show ended'}`);
       }
-      if (rt.forced) window = { start: new Date(rt.forced.start), end: sched.current?.end ?? null };
+      if (rt.forced) window = { start: new Date(rt.forced.start), end: sched.current?.end ?? (rt.forced.sawScheduled ? null : until) };
     }
     st.window = window;
     st.seasonWindow = rt.forced && sched.current ? sched.current : window;
@@ -366,14 +376,26 @@ export class Conductor extends EventEmitter {
    * manual action that sets the lights itself).
    */
   private endRehearsal(g: Group, st: EngineState, msg: string, opts: { takeover?: boolean } = {}) {
-    if (!st.rehearsal) return;
+    if (!this.clearRehearsal(g, st, msg)) return;
+    if (!opts.takeover) this.offAfterRehearsal(g, st);
+  }
+
+  /** Forget the rehearsal and put back the show's season. Returns false if there was none. */
+  private clearRehearsal(g: Group, st: EngineState, msg: string): boolean {
+    if (!st.rehearsal) return false;
+    st.seasonId = st.rehearsal.showSeasonId;
     st.rehearsal = null;
     st.lastKey = null;
     st.inSync = {};
     st.notes = {};
     this.log.info(`${g.name}: ${msg}`);
+    return true;
+  }
+
+  /** After a rehearsal, by the group's own phase: a paused group, which otherwise leaves the lights alone, is turned off. */
+  private offAfterRehearsal(g: Group, st: EngineState) {
     const rt = this.store.runtimeFor(g.id);
-    if (!opts.takeover && st.phase !== 'show' && st.phase !== 'off' && !rt.hold?.lightsOff) this.sendOff(g);
+    if (st.phase !== 'show' && st.phase !== 'off' && !rt.hold?.lightsOff) this.sendOff(g);
   }
 
   /** Play every step for stepSec seconds on all the group's controllers, then go back to the show or off. */
@@ -394,7 +416,8 @@ export class Conductor extends EventEmitter {
     const steps = seasonSteps(g, season);
     if (steps.length === 0) throw new BadRequest('There are no steps to rehearse');
     const stepSec = opts.stepSec ?? REHEARSAL_STEP_SEC.default;
-    st.rehearsal = { start: Date.now(), stepSec, seasonId: season?.steps.length ? season.id : null, steps: steps.map((s) => ({ ...s })) };
+    const showSeasonId = st.rehearsal ? st.rehearsal.showSeasonId : st.seasonId;
+    st.rehearsal = { start: Date.now(), stepSec, seasonId: season?.steps.length ? season.id : null, steps: steps.map((s) => ({ ...s })), showSeasonId };
     st.lastKey = null;
     st.inSync = {};
     st.notes = {};
@@ -406,11 +429,10 @@ export class Conductor extends EventEmitter {
   endRehearsalNow(groupId: string) {
     const g = this.group(groupId);
     const st = this.es(groupId);
-    if (!st.rehearsal) return;
-    // Work out the group's own phase first, so the right thing happens to the lights.
-    st.phase = this.ownPhase(g);
-    this.endRehearsal(g, st, 'rehearsal ended by user');
+    if (!this.clearRehearsal(g, st, 'rehearsal ended by user')) return;
+    // Let the group's own phase take over first (fresh, not the last tick's), so the right thing happens to the lights.
     this.tick();
+    this.offAfterRehearsal(g, st);
   }
 
   /** A manual action takes over from a running rehearsal. */
@@ -471,7 +493,7 @@ export class Conductor extends EventEmitter {
   }
 
   private onlineMembers(g: Group): string[] {
-    return g.controllerIds.filter((id) => this.devices.get(id)?.online);
+    return g.controllerIds.filter((id) => usable(this.devices.get(id)));
   }
 
   /** Send a command; resolves false if it could not be delivered. */
@@ -549,6 +571,11 @@ export class Conductor extends EventEmitter {
       const conn = this.devices.get(id);
       if (!conn || !conn.online || !conn.state) {
         st.inSync[id] = false;
+        continue;
+      }
+      if (conn.wrongDevice) {
+        st.inSync[id] = false;
+        st.notes[id] = 'A different controller answers at its address';
         continue;
       }
       const sent = st.lastSent.get(id) ?? 0;
@@ -697,15 +724,128 @@ export class Conductor extends EventEmitter {
     if (st.phase !== 'off') this.sendOff(g);
   }
 
+  /** One-off dates more than two days old are done with (a show that started on one has ended by then). */
+  private dropPastNights(now: Date) {
+    const w = wallClock(now.getTime(), appZone(this.store.data.settings));
+    const cutoff = isoDate(w.y, w.mo, w.d - 2);
+    for (const g of this.store.data.groups) {
+      if (g.exceptions?.some((e) => e.date < cutoff)) this.store.update(() => (g.exceptions = g.exceptions!.filter((e) => e.date >= cutoff)));
+    }
+  }
+
+  /**
+   * Replace (or with null, remove) the one-off change for one date, leaving the others as they are.
+   * `e` must be validated already.
+   */
+  setNight(groupId: string, date: string, e: NightException | null) {
+    const g = this.group(groupId);
+    const list = g.exceptions ?? [];
+    // "A show at the usual times" on a night that has one anyway is no change at all.
+    if (e && !e.off && !e.start && !e.stop && this.usualNight(g, date)) e = null;
+    if (e) {
+      const w = wallClock(Date.now(), appZone(this.store.data.settings));
+      if (date < isoDate(w.y, w.mo, w.d - 1)) throw new BadRequest('That date has passed');
+      if (!list.some((x) => x.date === date) && list.length >= MAX_NIGHTS) throw new BadRequest(`A group can have at most ${MAX_NIGHTS} one-off dates`);
+    }
+    const settings = this.store.data.settings;
+    const before = groupWindow(g, settings, new Date());
+    // A pause placed during a show keeps holding through the night whose times moved (like a schedule edit).
+    // One placed with no show on is released by a show that now runs, as it would have been on its own.
+    if (before.current) this.scheduleEdited([g.id], { tick: false });
+    const rt = this.store.runtimeFor(g.id);
+    this.store.update(() => {
+      const rest = list.filter((x) => x.date !== date);
+      g.exceptions = (e ? [...rest, e] : rest).sort((a, b) => a.date.localeCompare(b.date));
+      // A show started by hand runs until the scheduled show it runs into ends. Skipping that night
+      // ends it when that show would have ended instead of letting it run on to the next night's.
+      if (rt.forced && !rt.forced.sawScheduled) {
+        const ran = before.next && this.nightOf(g, before.next.start) === date ? before.next : null;
+        if (e?.off && ran?.end) rt.forced.until = ran.end.toISOString();
+        else if (!e?.off) delete rt.forced.until;
+      }
+    });
+    this.tick();
+  }
+
+  /**
+   * No show on one night: `date` ("YYYY-MM-DD"), or by default the night of
+   * the show that is running, else of the next one. A running show stops.
+   * Returns the date skipped.
+   */
+  skipNight(groupId: string, date?: string, start?: Date): string {
+    const g = this.group(groupId);
+    if (!scheduled(g)) throw new BadRequest('Only a show on a schedule (sunset or set times) can skip a night');
+    if (!date) {
+      let at = start;
+      if (!at) {
+        const w = groupWindow(g, this.store.data.settings, new Date());
+        at = (w.current && w.current.start.getTime() > 0 ? w.current : w.next)?.start;
+      }
+      if (!at) throw new BadRequest('There is no show coming up to skip');
+      date = this.nightOf(g, at);
+    }
+    // Skipping a skipped night again (a double click) changes nothing.
+    if (g.exceptions?.some((e) => e.date === date && e.off)) return date;
+    this.setNight(g.id, date, { date, off: true });
+    this.log.info(`${g.name}: no show on ${fmtDate(date)} (skipped)`);
+    return date;
+  }
+
+  /** Whether the schedule itself (without one-off dates) has a show starting on a date. */
+  private usualNight(g: Group, date: string): boolean {
+    const settings = this.store.data.settings;
+    const tz = appZone(settings);
+    const [y, m, d] = date.split('-').map(Number);
+    const r = groupWindow({ schedule: g.schedule, seasons: g.seasons }, settings, new Date(zonedTime(y, m - 1, d, 0, 0, tz).getTime() - 1));
+    return !!r.next && dateIn(r.next.start, tz) === date;
+  }
+
+  /** The night (its "YYYY-MM-DD") a show starting at `start` belongs to: a late start after midnight belongs to the evening before. */
+  private nightOf(g: Group, start: Date): string {
+    const settings = this.store.data.settings;
+    const tz = appZone(settings);
+    const own = g.exceptions?.find((e) => !e.off && nightWindow(g, settings, e, tz)?.start.getTime() === start.getTime());
+    return own?.date ?? dateIn(start, tz);
+  }
+
+  /** Run tonight's scheduled show `minutes` longer. Returns the new end. */
+  extendTonight(groupId: string, minutes: number): Date {
+    const g = this.group(groupId);
+    if (!scheduled(g)) throw new BadRequest('Only a show on a schedule (sunset or set times) can be extended');
+    const settings = this.store.data.settings;
+    const tz = appZone(settings);
+    const w = groupWindow(g, settings, new Date()).current;
+    const phase = this.es(g.id).phase;
+    if (!g.enabled || this.store.runtimeFor(g.id).hold || (phase !== 'show' && phase !== 'rehearsal')) throw new BadRequest('The show is not running');
+    if (!w || !w.end || w.start.getTime() <= 0) throw new BadRequest(this.store.runtimeFor(g.id).forced ? 'A show started by hand runs until you press Stop' : 'The scheduled show is not running');
+    const end = new Date(w.end.getTime() + minutes * 60_000);
+    if (end.getTime() - w.start.getTime() >= 86_400_000) throw new BadRequest('A show can run at most 24 hours');
+    const date = this.nightOf(g, w.start);
+    const t = wallClock(end.getTime(), tz);
+    const stop = `${String(t.h).padStart(2, '0')}:${String(t.mi).padStart(2, '0')}`;
+    const had = g.exceptions?.find((e) => e.date === date);
+    const night: NightException = { date, ...(had?.start ? { start: had.start } : {}), stop };
+    // The stop is saved as a clock time, which can't name every instant (the repeated hour when the
+    // clocks go back) or may land on the wrong day: check that it gives the intended end before saving.
+    const own = nightWindow(g, settings, night, tz);
+    if (!own || own.start.getTime() !== w.start.getTime()) throw new BadRequest("Tonight's show runs on into another night's show: change its times under Next 14 nights instead.");
+    if (!own.end || Math.abs(own.end.getTime() - end.getTime()) >= 60_000) throw new BadRequest("Tonight's show can't be extended that far: the clocks change during it. Try a shorter time.");
+    const until = groupWindow({ ...g, exceptions: [...(g.exceptions ?? []).filter((e) => e.date !== date), night] }, settings, new Date()).current?.end ?? own.end;
+    this.setNight(g.id, date, night);
+    this.log.info(`${g.name}: tonight's show extended until ${fmtTime(until, tz)}`);
+    return until;
+  }
+
   /** Jump `delta` steps forward/back, or to an absolute index. */
   skip(groupId: string, opts: { delta?: number; index?: number }) {
     this.group(groupId); // throws for an unknown group
     const st = this.es(groupId);
     if (st.rehearsal && st.pos) {
-      // Prev / Next / jump move through the rehearsal; each step still gets its full time.
+      // Prev / Next / jump move through the rehearsal; each step still gets its full time. Next on the last step ends it.
       const n = st.rehearsal.steps.length;
       if (opts.index !== undefined && (opts.index < 0 || opts.index >= n)) throw new BadRequest('Unknown step');
       const target = opts.index !== undefined ? opts.index : st.pos.index + (opts.delta ?? 1);
+      if (target >= n) return this.endRehearsalNow(groupId);
       const idx = Math.min(n - 1, Math.max(0, target));
       st.rehearsal.start = Date.now() - idx * st.rehearsal.stepSec * 1000;
       st.lastKey = null;
@@ -780,7 +920,26 @@ export class Conductor extends EventEmitter {
   stepsEdited(groupId: string, ref: { stepId: string; stepStartMs: number } | null) {
     const g = this.group(groupId);
     const st = this.es(groupId);
-    if (st.rehearsal) return; // it plays the steps as they were when it started
+    if (st.rehearsal) {
+      // It plays the edited steps from here (and ends if none are left), so what it shows matches the list.
+      // The rehearsed season's own steps only: if they are all gone, so is the rehearsal.
+      const r = st.rehearsal;
+      const steps = r.seasonId ? (g.seasons?.find((x) => x.id === r.seasonId)?.steps ?? []) : g.steps;
+      const playing = st.step;
+      const stepStart = st.pos?.stepStart.getTime() ?? Date.now();
+      const i = playing ? steps.findIndex((x) => x.id === playing.id) : -1;
+      r.steps = steps.map((x) => ({ ...x }));
+      if (i >= 0) {
+        // The playing step carries on where it was; it is only sent again if its preset changed.
+        r.start = stepStart - i * r.stepSec * 1000;
+        if (steps[i].presetId === playing!.presetId) st.lastKey = `rehearsal|${r.start}|${stepStart}|${playing!.presetId}`;
+      } else {
+        // It was deleted: the step that took its place plays from its start.
+        r.start = Date.now() - Math.min(st.pos?.index ?? 0, r.steps.length) * r.stepSec * 1000;
+      }
+      this.tick();
+      return;
+    }
     const steps = seasonSteps(g, this.seasonFor(g, st.seasonWindow, new Date()));
     const i = ref ? steps.findIndex((s) => s.id === ref.stepId) : -1;
     if (ref && i >= 0 && st.window) {
@@ -831,6 +990,7 @@ export class Conductor extends EventEmitter {
         notes: { ...st.notes },
         hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason, resumesAt: iso(resumesAt(g, rt)) } : null,
         playingManually: !!rt.forced,
+        inShow: st.phase === 'show' || (st.phase === 'rehearsal' && !!st.window && !rt.hold && g.enabled),
         rehearsal: st.rehearsal ? { endsAt: new Date(st.rehearsal.start + st.rehearsal.steps.length * st.rehearsal.stepSec * 1000).toISOString(), stepSec: st.rehearsal.stepSec } : null,
         problem: st.problem ?? null,
       };
@@ -838,6 +998,9 @@ export class Conductor extends EventEmitter {
     return out;
   }
 }
+
+/** Online and the controller it was added as (not another device that took its address). */
+const usable = (conn: { online: boolean; wrongDevice?: string | null } | undefined) => !!conn?.online && !conn.wrongDevice;
 
 /** When a pause ends on its own: the group's resume timer, counted from the last pause or manual change. Not for Stop. */
 function resumesAt(g: Group, rt: { hold: { since: string; lightsOff?: boolean; touched?: string } | null }): number | null {
@@ -848,3 +1011,9 @@ function resumesAt(g: Group, rt: { hold: { since: string; lightsOff?: boolean; t
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
 
 const fmtTime = (d: Date, timeZone: string) => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone });
+
+/** Most one-off dates a group can have. */
+export const MAX_NIGHTS = 100;
+
+/** "2026-12-24" → "Thu, Dec 24". */
+export const fmtDate = (date: string) => new Date(`${date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });

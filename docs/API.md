@@ -15,9 +15,12 @@ For Home Assistant and other home automation, the [MQTT bridge](../README.md#hom
 | GET | `/api/export` | Download the whole setup |
 | POST | `/api/import` | `{content}`: replace the setup with an exported file (the old one is kept in `DATA_DIR`) |
 | POST | `/api/controllers` | Add `{host, name?}` |
-| PATCH/DELETE | `/api/controllers/:id` | Rename / change host / set LED `volts` / remove. Sending `host` re-learns the MAC of the controller at that address |
+| PATCH/DELETE | `/api/controllers/:id` | Rename / change host / set LED `volts` / remove. A new `host` re-learns the MAC of the controller at that address; `acceptDevice: true` makes the controller now answering at its address (another MAC) this one |
 | POST | `/api/controllers/:id/state` | `{on?, bri?, ps?}` (pauses its group's show) |
 | POST | `/api/controllers/:id/refresh-presets` | Re-read presets.json |
+| GET | `/api/controllers/trends` | Each controller's last 7 days, hour by hour: time online, Wi-Fi signal (average and lowest), fps, watts and restarts |
+| POST | `/api/controllers/:id/check-settings` | Read its WLED settings again and return the checks (also in the snapshot under `audit`) |
+| POST | `/api/controllers/:id/fix-settings` | `{checks: ["udp-send", "udp-recv", "timers", "boot", "nightlight"]}`: fix those. Settings changes back up `cfg.json` first and restart the controller |
 | GET/POST | `/api/controllers/:id/backups` | List / take a backup |
 | GET | `/api/controllers/:id/backups/:backupId` | Download a backup |
 | POST | `/api/controllers/:id/restore-presets` | `{backupId}` or `{content}` |
@@ -25,10 +28,11 @@ For Home Assistant and other home automation, the [MQTT bridge](../README.md#hom
 | POST | `/api/controllers/:id/copy-preset` | `{fromControllerId, fromPresetId, toPresetId}` |
 | GET | `/api/controllers/:id/location` | Lat/long from the controller's settings |
 | POST | `/api/groups` | Create `{name}` |
-| PATCH/DELETE | `/api/groups/:id` | Update steps, seasons, schedule, members, presetMap, resumeAfterMin… / delete |
+| PATCH/DELETE | `/api/groups/:id` | Update steps, seasons, schedule, members, presetMap, resumeAfterMin, exceptions… / delete. `exceptions` is the whole list of one-off dates: `[{date: "2026-12-24", off?: true, start?: "17:00", stop?: "01:00"}]` |
+| GET | `/api/groups/:id/upcoming` | The next 14 nights: each day's show start and stop, seasons, one-off change, and why there is no show (`skipped`, `weekday`, `dates`, `none`, `times`) |
 | POST | `/api/groups/:id/import-playlist` | `{controllerId, presetId, seasonId?}` |
 | GET | `/api/groups/:id/compare/:presetId` | A show preset on each controller (after its numbering), side by side |
-| POST | `/api/groups/:id/actions` | `{action: start\|stop\|next\|prev\|jump\|hold\|resume\|preset\|power\|look\|rehearse\|rehearse-end, …}`. `rehearse` takes optional `stepSec` (5-300, default 15) and `seasonId` (`null` = everyday steps) |
+| POST | `/api/groups/:id/actions` | `{action: start\|stop\|next\|prev\|jump\|hold\|resume\|preset\|power\|look\|rehearse\|rehearse-end, …}`. `rehearse` takes optional `stepSec` (5-300, default 15) and `seasonId` (`null` = everyday steps). Also `skip-night` (`date?`, or `start?`: the start time of the show to skip; default the running or next show's night; skipping a skipped night does nothing), `set-night` (`date`, `night`: an object, `{off: true}` or `{start?, stop?}`, or `null` to remove; only for a sun or set-times schedule) and `extend` (`minutes`, 1-720: tonight's running show) |
 | PATCH | `/api/settings` | `{latitude, longitude, timezone, alerts: {url, format, afterMinutes, summary}, mqtt: {url, username, password, prefix, homeAssistant}, energy: {price, currency}, followMac}` |
 | POST | `/api/alerts/test` | Send a test alert with the saved alert settings |
 | POST | `/api/discovery/rescan` · `/api/discovery/scan` | mDNS re-query · subnet scan `{subnet}` |

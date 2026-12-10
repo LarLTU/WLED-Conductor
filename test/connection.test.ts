@@ -228,3 +228,32 @@ test('presets are re-read when the controller says they changed', async () => {
   // Fast polls can overlap, so the event may fire more than once here; once is what matters.
   await wait(() => changed >= 1, 'presets event');
 });
+
+test('another device answering at the address without dropping out is noticed; late answers from an old address are ignored', async () => {
+  timing.poll = 50;
+  fake = await fakeWled({ ws: false });
+  conn = new DeviceConnection('c1', fake.host);
+  let macs = 0;
+  conn.on('mac', () => macs++);
+  conn.start();
+  await wait(() => conn!.online, 'online');
+  fake.info.mac = '112233445566';
+  fake.info.uptime += 1;
+  await wait(() => macs === 1, 'mac event');
+  assert.equal(conn.online, true);
+  // A new address: what the old one says from now on doesn't count.
+  conn.setHost('127.0.0.1:1');
+  await sleep(150);
+  assert.equal(conn.info, null);
+  assert.equal(conn.online, false);
+});
+
+test('a MAC first heard after coming online is checked too', async () => {
+  fake = await fakeWled({ ws: false });
+  conn = new DeviceConnection('c1', fake.host);
+  let macs = 0;
+  conn.on('mac', () => macs++);
+  conn['online'] = true; // as after a socket message with state only
+  conn['applyInfo']({ ...fake.info });
+  assert.equal(macs, 1);
+});

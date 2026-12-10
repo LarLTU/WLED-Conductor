@@ -12,6 +12,7 @@ import { Alerts } from '../server/alerts.js';
 import { registerApi } from '../server/api.js';
 import { Auth, hostAllowed } from '../server/auth.js';
 import { Backups } from '../server/backups.js';
+import { Audit } from '../server/audit.js';
 import { Conductor } from '../server/conductor.js';
 import { Devices } from '../server/devices.js';
 import { Discovery } from '../server/discovery.js';
@@ -45,14 +46,17 @@ async function server(opts: { password?: string; allowedHosts?: string[]; allowe
   await auth.init();
   const app = Fastify();
   await app.register(fastifyWebsocket);
+  const backups = new Backups(path.join(dir, 'backups'));
+  const audit = new Audit(store, devices, backups, log);
   await registerApi(app, {
     store,
     devices,
     conductor,
     discovery: new Discovery(false),
-    backups: new Backups(path.join(dir, 'backups')),
+    backups,
     log,
     alerts,
+    audit,
     version: 'test',
     allowedOrigins: opts.allowedOrigins,
     allowedHosts: opts.allowedHosts,
@@ -60,7 +64,7 @@ async function server(opts: { password?: string; allowedHosts?: string[]; allowe
   });
   apps.push({ app, devices, store });
   conductor.lastTickAt = Date.now();
-  return { app, store, dir, log, conductor, devices };
+  return { app, store, dir, log, conductor, devices, audit, backups };
 }
 
 const HOST = { host: '192.168.1.20:8080' };
@@ -279,7 +283,7 @@ test('copy a preset: look only, backed up first, playlists refused', async () =>
   }
 });
 
-test("a different controller at a known address doesn't replace its MAC until the address is saved again", async () => {
+test("a different controller at a known address is left alone, and only replaces it when accepted", async () => {
   const wled = await fakeWled({ 'json/si': { info: { ver: '0.15.0', name: 'New board', mac: 'aabbcc999999' }, state: { on: false, bri: 128, ps: -1, pl: -1, seg: [] } } });
   try {
     const { app, store, devices, log } = await server();
@@ -290,11 +294,28 @@ test("a different controller at a known address doesn't replace its MAC until th
     const tree = store.data.controllers[0];
     assert.equal(tree.mac, 'aabbcc001122', 'the MAC it was added with is kept');
     assert.ok(log.entries.some((e) => e.level === 'warn' && /different WLED controller \(New board, MAC aabbcc999999\)/.test(e.msg)));
+    assert.match(devices.get('tree')!.status().wrongDevice ?? '', /different WLED controller/);
+    // It isn't sent anything or backed up under the tree's name.
+    const state = await app.inject({ method: 'POST', url: '/api/controllers/tree/state', headers: HOST, payload: { on: true } });
+    assert.match(state.json().error, /left alone/);
+    assert.equal((await app.inject({ method: 'POST', url: '/api/controllers/tree/backups', headers: HOST })).statusCode, 400);
+    // A new address and "use this controller" at once is refused (the MAC would be the old address's).
+    const both = await app.inject({ method: 'PATCH', url: '/api/controllers/tree', headers: HOST, payload: { host: '192.168.1.97', acceptDevice: true } });
+    assert.match(both.json().error, /separately/);
 
-    await app.inject({ method: 'PATCH', url: '/api/controllers/tree', headers: HOST, payload: { name: 'Big tree' } });
-    assert.equal(tree.mac, 'aabbcc001122', 'a rename leaves it alone');
-    await app.inject({ method: 'PATCH', url: '/api/controllers/tree', headers: HOST, payload: { name: 'Big tree', host: wled.host } });
-    assert.equal(tree.mac, 'aabbcc999999', 'saving the same address takes the controller there now');
+    // Saving the Edit dialog (name, the same address, voltage) doesn't accept it.
+    await app.inject({ method: 'PATCH', url: '/api/controllers/tree', headers: HOST, payload: { name: 'Big tree', host: wled.host, volts: 12 } });
+    assert.equal(tree.mac, 'aabbcc001122');
+    // Accepting it does, and the conductor uses it again.
+    const ok = await app.inject({ method: 'PATCH', url: '/api/controllers/tree', headers: HOST, payload: { acceptDevice: true } });
+    assert.equal(ok.statusCode, 200);
+    assert.equal(tree.mac, 'aabbcc999999');
+    assert.equal(devices.get('tree')!.status().wrongDevice, undefined);
+    // Not when another controller already has that MAC.
+    store.update((d) => d.controllers.push({ id: 'other', name: 'Other', host: '192.168.1.98', mac: 'aabbcc999999', addedAt: '' }));
+    const dup = await app.inject({ method: 'PATCH', url: '/api/controllers/tree', headers: HOST, payload: { acceptDevice: true } });
+    assert.equal(dup.statusCode, 400);
+    assert.match(dup.json().error, /already added as Other/);
     await app.inject({ method: 'PATCH', url: '/api/controllers/tree', headers: HOST, payload: { host: '192.168.1.99' } });
     assert.equal(tree.mac, undefined, 'a new address learns its MAC when it connects');
     assert.ok(!('mac' in tree));
@@ -494,4 +515,67 @@ test('rehearse action: seconds per step and season are checked; volts are saved 
   const v = await app.inject({ method: 'PATCH', url: '/api/controllers/tree', headers: HOST, payload: { volts: 12 } });
   assert.equal(v.json().volts, 12);
   assert.equal((await app.inject({ method: 'PATCH', url: '/api/controllers/tree', headers: HOST, payload: { volts: 'x' } })).statusCode, 400);
+});
+
+test('one-off dates: set-night changes one date, upcoming lists the nights, bad input is refused', async () => {
+  const { app, store } = await server();
+  const g = (await app.inject({ method: 'POST', url: '/api/groups', headers: HOST, payload: { name: 'Yard' } })).json();
+  await app.inject({ method: 'PATCH', url: `/api/groups/${g.id}`, headers: HOST, payload: { schedule: { mode: 'times', startTime: '17:00', stopTime: '23:00' } } });
+  const act = (payload: Record<string, unknown>) => app.inject({ method: 'POST', url: `/api/groups/${g.id}/actions`, headers: HOST, payload });
+  const nights = (await app.inject({ url: `/api/groups/${g.id}/upcoming`, headers: HOST })).json().nights;
+  assert.equal(nights.length, 14);
+  const day = nights[3].date;
+  assert.equal((await act({ action: 'set-night', date: day, night: { off: true } })).statusCode, 200);
+  assert.equal((await act({ action: 'set-night', date: nights[5].date, night: { stop: '01:00' } })).statusCode, 200);
+  const grp = () => store.data.groups.find((x) => x.id === g.id)!;
+  assert.deepEqual(grp().exceptions, [{ date: day, off: true }, { date: nights[5].date, stop: '01:00' }]);
+  const after = (await app.inject({ url: `/api/groups/${g.id}/upcoming`, headers: HOST })).json().nights;
+  assert.equal(after[3].reason, 'skipped');
+  assert.equal((await act({ action: 'set-night', date: day, night: null })).statusCode, 200);
+  assert.equal(grp().exceptions!.length, 1);
+  assert.match((await act({ action: 'set-night', date: '2020-01-01', night: { off: true } })).json().error, /passed/);
+  assert.match((await act({ action: 'set-night', date: day, night: { stop: '25:00' } })).json().error, /stop time/);
+  assert.match((await act({ action: 'set-night', date: 'soon' })).json().error, /date like/);
+  for (const night of ['off', true, [1, 2]]) assert.match((await act({ action: 'set-night', date: day, night })).json().error, /night must be an object/);
+  await app.inject({ method: 'PATCH', url: `/api/groups/${g.id}`, headers: HOST, payload: { schedule: { mode: 'always' } } });
+  assert.match((await act({ action: 'set-night', date: day, night: { off: true } })).json().error, /only for a show on a schedule/);
+  assert.match((await act({ action: 'extend', minutes: 0 })).json().error, /1 to 720/);
+});
+
+test('WLED settings check: found on the controller, fixed after a backup, then the controller restarts', async () => {
+  const cfg = { id: { name: 'Tree' }, nw: {}, if: { sync: { recv: { bri: false }, send: { en: true, dir: true } } }, timers: { ins: [{ en: 1, hour: 7, min: 30, macro: 4, dow: 127 }] }, def: { ps: 0, on: false } };
+  const wled = await fakeWled({
+    'json/si': { info: { ver: '0.15.0', name: 'Tree', mac: 'aabbcc001122' }, state: { on: false, bri: 128, ps: -1, pl: -1, seg: [], nl: { on: true, rem: 300 } } },
+    'cfg.json': cfg,
+    'presets.json': { '0': {} },
+  });
+  try {
+    const { app, store, devices, backups } = await server();
+    store.update((d) => d.controllers.push({ id: 'tree', name: 'Tree', host: wled.host, addedAt: '' }));
+    devices.sync();
+    const deadline = Date.now() + 3000;
+    while (!devices.get('tree')?.online && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    const checked = await app.inject({ method: 'POST', url: '/api/controllers/tree/check-settings', headers: HOST });
+    assert.equal(checked.statusCode, 200, checked.body);
+    assert.deepEqual(checked.json().checks.map((c: { id: string }) => c.id).sort(), ['nightlight', 'timers', 'udp-send']);
+    const snap = (await app.inject({ url: '/api/snapshot', headers: HOST })).json();
+    assert.equal(snap.audit.tree.checks.length, 3);
+
+    assert.equal((await app.inject({ method: 'POST', url: '/api/controllers/tree/fix-settings', headers: HOST, payload: { checks: ['bogus'] } })).statusCode, 400);
+    const fixed = await app.inject({ method: 'POST', url: '/api/controllers/tree/fix-settings', headers: HOST, payload: { checks: ['udp-send', 'timers', 'nightlight'] } });
+    assert.equal(fixed.statusCode, 200, fixed.body);
+    assert.equal(fixed.json().restarting, true);
+    const up = wled.uploads.find((u) => u.name === '/cfg.json');
+    assert.ok(up, 'cfg.json uploaded');
+    const sent = JSON.parse(up!.body);
+    assert.equal(sent.if.sync.send.en, false);
+    assert.equal(sent.timers.ins[0].en, 0);
+    // The restart ends the nightlight too.
+    assert.deepEqual(wled.states, [{ rb: true }]);
+    // What was fixed stops showing straight away, before it is read again.
+    assert.equal((await app.inject({ url: '/api/snapshot', headers: HOST })).json().audit.tree.checks.length, 0);
+    assert.ok((await backups.list('tree')).some((b) => b.kind === 'cfg'), 'backed up first');
+  } finally {
+    await wled.close();
+  }
 });

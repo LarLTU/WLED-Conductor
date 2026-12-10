@@ -18,16 +18,14 @@ function Energy({ wh, energy, title }: { wh: number; energy: EnergySettings | un
 
 const DAY = 86_400_000;
 
-/** Energy over the recorded shows: last 7 days, last 30 days, and all of them. */
-function EnergyTotals({ history, energy }: { history: ShowRecord[]; energy: EnergySettings | undefined }) {
-  const now = Date.now();
-  const sum = (since: number) => history.filter((r) => Date.parse(r.start) >= since).reduce((a, r) => a + (showWh(r) ?? 0), 0);
-  const oldest = history.reduce((a, r) => Math.min(a, Date.parse(r.start)), now);
+/** Energy over the recorded shows: last 7 days, last 30 days, and all of them (totals from the server, over every recorded show). */
+function EnergyTotals({ totals, energy }: { totals: Snapshot['energy']; energy: EnergySettings | undefined }) {
   const rows: [string, number][] = [
-    ['Last 7 days', sum(now - 7 * DAY)],
-    ['Last 30 days', sum(now - 30 * DAY)],
+    ['Last 7 days', totals.week],
+    ['Last 30 days', totals.month],
   ];
-  if (oldest < now - 30 * DAY) rows.push([`Since ${new Date(oldest).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}`, sum(0)]);
+  const oldest = totals.since ? Date.parse(totals.since) : Date.now();
+  if (oldest < Date.now() - 30 * DAY) rows.push([`Since ${new Date(oldest).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}`, totals.all]);
   return (
     <div class="row" style={{ padding: '12px 16px 0', gap: 24, flexWrap: 'wrap' }}>
       {rows.map(([label, wh]) => (
@@ -80,7 +78,7 @@ function ShowRow({ r, energy }: { r: ShowRecord; energy: EnergySettings | undefi
 export function ActivityPage({ snap }: { snap: Snapshot }) {
   const entries = [...snap.log].reverse();
   const energy = snap.settings.energy;
-  const hasEnergy = snap.history.some((r) => showWh(r) !== null);
+  const hasEnergy = snap.energy.all > 0 || snap.history.some((r) => showWh(r) !== null);
   return (
     <div class="stack" style={{ gap: 18 }}>
       {snap.history.length > 0 && (
@@ -94,7 +92,7 @@ export function ActivityPage({ snap }: { snap: Snapshot }) {
               </div>
             </div>
           </div>
-          {hasEnergy && <EnergyTotals history={snap.history} energy={energy} />}
+          {hasEnergy && <EnergyTotals totals={snap.energy} energy={energy} />}
           <div class="log">
             {snap.history.map((r) => (
               <ShowRow key={r.id} r={r} energy={energy} />

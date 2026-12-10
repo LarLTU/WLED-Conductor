@@ -665,8 +665,10 @@ test('Prev/Next move through a rehearsal; ending it early or pausing hands back 
   conductor.rehearse('g1', { stepSec: 30 });
   conductor.skip('g1', { delta: 1 });
   assert.equal(rt().stepIndex, 1);
-  conductor.skip('g1', { delta: 5 });
-  assert.equal(rt().stepIndex, 2, 'stays on the last step');
+  conductor.skip('g1', { index: 2 });
+  assert.equal(rt().stepIndex, 2);
+  conductor.skip('g1', { delta: -5 });
+  assert.equal(rt().stepIndex, 0, 'Prev stops at the first step');
   conductor.skip('g1', { index: 0 });
   assert.equal(rt().stepIndex, 0);
   await advance(100);
@@ -716,4 +718,165 @@ test('rehearsal picks the season, and needs steps, controllers and the conductor
   g.enabled = true;
   g.steps = [];
   assert.throws(() => conductor.rehearse('g1', { seasonId: null }), /no steps/);
+});
+
+// ---------------------------------------------------------------- one-off dates
+
+const todayIso = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+test('skipping tonight stops the running show and turns the lights off; undoing it brings the show back', async () => {
+  const a = devices.add('a');
+  addGroup({});
+  conductor.start();
+  await advance(100);
+  assert.equal(rt().phase, 'show');
+  assert.equal(conductor.skipNight('g1'), todayIso());
+  await advance(100);
+  assert.equal(rt().phase, 'off');
+  assert.equal(sentPresets(a).at(-1), 8);
+  assert.deepEqual(store.data.groups[0].exceptions, [{ date: todayIso(), off: true }]);
+  store.data.groups[0].exceptions = [];
+  conductor.tick();
+  await advance(100);
+  assert.equal(rt().phase, 'show');
+});
+
+test('extending tonight moves the end of the running show without restarting it', async () => {
+  devices.add('a');
+  addGroup({});
+  conductor.start();
+  await advance(100);
+  const before = rt().windowEnd!;
+  const step = rt().stepIndex;
+  const until = conductor.extendTonight('g1', 30);
+  assert.equal(until.toISOString(), new Date(Date.parse(before) + 30 * 60_000).toISOString());
+  assert.equal(rt().windowEnd, until.toISOString());
+  assert.equal(rt().stepIndex, step);
+  conductor.extendTonight('g1', 60);
+  assert.equal(rt().windowEnd, new Date(Date.parse(before) + 90 * 60_000).toISOString());
+  assert.deepEqual(store.data.groups[0].exceptions, [{ date: todayIso(), stop: '00:30' }]);
+});
+
+test('skip and extend need a schedule; past one-off dates are dropped', async () => {
+  devices.add('a');
+  addGroup({ schedule: { ...OFF_HOURS }, exceptions: [{ date: '2020-01-01', off: true }] });
+  conductor.start();
+  await advance(100);
+  assert.deepEqual(store.data.groups[0].exceptions, []);
+  assert.throws(() => conductor.extendTonight('g1', 30), /not running/);
+  store.data.groups[0].schedule = { ...OFF_HOURS, mode: 'manual' };
+  assert.throws(() => conductor.skipNight('g1'), /schedule/);
+});
+
+test("extending into the repeated hour when the clocks go back is refused, not turned into an early stop", async () => {
+  devices.add('a');
+  store.data.settings.timezone = 'America/New_York';
+  // 01:30 EDT on Nov 1 2026, half an hour before the clocks go back; the show runs 17:00 → 01:45.
+  mock.timers.setTime(Date.UTC(2026, 10, 1, 5, 30));
+  addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '17:00', stopTime: '01:45', startOffsetMin: 0, stopOffsetMin: 0 } });
+  conductor.start();
+  await advance(100);
+  assert.equal(rt().phase, 'show');
+  assert.throws(() => conductor.extendTonight('g1', 30), /clocks change/);
+  assert.equal(rt().phase, 'show');
+  assert.equal(store.data.groups[0].exceptions, undefined);
+  // 10 minutes still fits before the repeated hour.
+  conductor.extendTonight('g1', 10);
+  assert.equal(rt().windowEnd, new Date(Date.UTC(2026, 10, 1, 5, 55)).toISOString());
+});
+
+test('Next on the last rehearsal step ends it; edited steps play from there', async () => {
+  const a = devices.add('a');
+  const g = addGroup({ schedule: OFF_HOURS });
+  conductor.start();
+  await advance(100);
+  conductor.rehearse('g1', { stepSec: 10 });
+  // Two of the three steps are deleted while it plays: it plays what is left, and the hero's list matches.
+  g.steps = g.steps.slice(0, 1);
+  conductor.stepsEdited('g1', null);
+  await advance(100);
+  assert.equal(rt().phase, 'rehearsal');
+  assert.equal(rt().stepIndex, 0);
+  conductor.skip('g1', { delta: 1 });
+  await advance(100);
+  assert.equal(rt().phase, 'off');
+  assert.equal(sentPresets(a).at(-1), 8);
+});
+
+const AFTERNOON = { ...DEFAULT_SCHEDULE, mode: 'times' as const, startTime: '13:00', stopTime: '14:00', startOffsetMin: 0, stopOffsetMin: 0 };
+
+test('undoing a skip after the start time releases a pause placed before the show, as it would have been', async () => {
+  devices.add('a');
+  addGroup({ schedule: AFTERNOON });
+  conductor.start();
+  await advance(100);
+  conductor.hold('g1', 'Paused by user');
+  conductor.skipNight('g1');
+  mock.timers.setTime(new Date(2026, 11, 7, 13, 1).getTime());
+  conductor.setNight('g1', todayIso(), null);
+  await advance(100);
+  assert.equal(rt().phase, 'show');
+  assert.equal(rt().hold, null);
+});
+
+test('skipping the night a hand-started show was running into ends it when that show would have', async () => {
+  devices.add('a');
+  addGroup({ schedule: AFTERNOON });
+  conductor.start();
+  await advance(100);
+  conductor.startNow('g1');
+  await advance(100);
+  conductor.skipNight('g1');
+  await advance(100);
+  assert.equal(rt().phase, 'show');
+  assert.equal(rt().windowEnd, new Date(2026, 11, 7, 14, 0).toISOString());
+  mock.timers.setTime(new Date(2026, 11, 7, 14, 0, 1).getTime());
+  await advance(1100);
+  assert.equal(rt().phase, 'off');
+  assert.equal(rt().playingManually, false);
+});
+
+test('extend needs the show to be playing; skipping twice skips one night', async () => {
+  devices.add('a');
+  addGroup({});
+  conductor.start();
+  await advance(100);
+  conductor.hold('g1', 'Paused by user');
+  assert.throws(() => conductor.extendTonight('g1', 30), /not running/);
+  conductor.resume('g1');
+  const next = conductor.runtime().g1.windowStart!;
+  conductor.skipNight('g1', undefined, new Date(next));
+  conductor.skipNight('g1', undefined, new Date(next));
+  assert.deepEqual(store.data.groups[0].exceptions, [{ date: todayIso(), off: true }]);
+});
+
+test('"a show at the usual times" on a usual night saves nothing', async () => {
+  devices.add('a');
+  addGroup({});
+  conductor.start();
+  conductor.setNight('g1', todayIso(), { date: todayIso() });
+  assert.deepEqual(store.data.groups[0].exceptions, []);
+});
+
+test('editing another step during a rehearsal keeps the playing step without re-sending it', async () => {
+  const a = devices.add('a');
+  const g = addGroup({ schedule: OFF_HOURS });
+  conductor.start();
+  await advance(100);
+  conductor.rehearse('g1', { stepSec: 10 });
+  await advance(10_100);
+  assert.equal(rt().stepIndex, 1);
+  const sent = sentPresets(a).length;
+  // The step already played is deleted: the playing one (preset 2) carries on, now first.
+  g.steps = g.steps.slice(1);
+  conductor.stepsEdited('g1', null);
+  await advance(100);
+  assert.equal(rt().stepIndex, 0);
+  assert.equal(rt().presetId, 2);
+  assert.equal(sentPresets(a).length, sent);
+  await advance(10_000);
+  assert.equal(rt().presetId, 3);
 });

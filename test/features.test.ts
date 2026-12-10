@@ -14,7 +14,7 @@ import { minutes, ShowHistory, showReport } from '../server/history.js';
 import { EventLog } from '../server/log.js';
 import { Store } from '../server/store.js';
 import { settingsPatch, volts } from '../server/validate.js';
-import { atPowerLimit, fmtCost, fmtEnergy, fmtEnergyCost, watts } from '../shared/power.js';
+import { atPowerLimit, energyTotals, fmtCost, fmtEnergy, fmtEnergyCost, watts } from '../shared/power.js';
 
 const NOON = Date.UTC(2026, 11, 7, 17, 0, 0);
 const MIN = 60_000;
@@ -42,6 +42,7 @@ const runtime = (): GroupRuntime => ({
   notes: {},
   hold: null,
   playingManually: false,
+  inShow: false,
   problem: null,
   seasonId: null,
 });
@@ -667,20 +668,32 @@ test('energy is added up per controller while a show runs, and is in the report'
   h.stop();
 });
 
-test('a rehearsal during a show keeps its record open', async () => {
+test('a rehearsal during a show keeps its record open, without counting its time', async () => {
   addGroup();
   const h = new ShowHistory(store, engine, devices);
   h.start();
   engine.set('g1', { phase: 'show' });
   await tickFor(MIN);
-  engine.set('g1', { phase: 'rehearsal' });
+  devices.online.set('b', false);
   await tickFor(MIN);
+  engine.set('g1', { phase: 'rehearsal' });
+  await tickFor(5 * MIN);
   assert.equal(store.data.history[0].end, null);
+  devices.online.set('b', true);
   engine.set('g1', { phase: 'show' });
   await tickFor(MIN);
   assert.equal(store.data.history.length, 1);
   assert.equal(store.data.history[0].end, null);
+  const off = store.data.history[0].controllers.b.offlineSec;
+  assert.ok(Math.abs(off - 60) <= 2, `offline ${off}: the rehearsal's 5 minutes don't count`);
   h.stop();
+});
+
+test('energy totals cover every recorded show', () => {
+  const now = Date.parse('2026-12-31T12:00:00Z');
+  const rec = (daysAgo: number, wh: number): ShowRecord => ({ id: String(daysAgo), groupId: 'g', group: 'G', start: new Date(now - daysAgo * 86_400_000).toISOString(), end: null, manual: false, controllers: { a: { name: 'A', resyncs: 0, offlineSec: 0, wh } } });
+  const t = energyTotals([rec(1, 100), rec(10, 200), rec(60, 400), { ...rec(2, 0), controllers: {} }], now);
+  assert.deepEqual(t, { week: 100, month: 300, all: 700, since: new Date(now - 60 * 86_400_000).toISOString() });
 });
 
 test('power helpers: watts, power limit, costs', () => {

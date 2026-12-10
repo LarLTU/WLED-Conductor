@@ -91,6 +91,7 @@ const runtime = (over: Partial<GroupRuntime> = {}): GroupRuntime => ({
   notes: {},
   hold: null,
   playingManually: false,
+  inShow: (over.phase ?? 'show') === 'show',
   problem: null,
   seasonId: null,
   ...over,

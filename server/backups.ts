@@ -87,7 +87,7 @@ export class Backups {
 }
 
 interface DeviceSource extends EventEmitter {
-  get(id: string): { online: boolean } | undefined;
+  get(id: string): { online: boolean; wrongDevice?: string | null } | undefined;
 }
 
 /**
@@ -112,6 +112,12 @@ export class AutoBackup {
     private log: EventLog,
     private opts = { checkEveryMs: 3_600_000, maxAgeMs: 86_400_000, afterChangeMs: 60_000, firstCheckMs: 120_000, minChangeGapMs: 3_600_000 },
   ) {}
+
+  /** Online and the controller it was added as: never back up another device under its name. */
+  private usable(id: string) {
+    const conn = this.devices.get(id);
+    return !!conn?.online && !conn.wrongDevice;
+  }
 
   start() {
     this.devices.on('presets', this.onPresets);
@@ -153,7 +159,7 @@ export class AutoBackup {
   async checkAll() {
     const now = Date.now();
     for (const c of this.store.data.controllers) {
-      if (!this.devices.get(c.id)?.online) continue;
+      if (!this.usable(c.id)) continue;
       let last = this.lastRun.get(c.id);
       if (last === undefined) {
         const newest = (await this.backups.list(c.id))[0];
@@ -173,7 +179,7 @@ export class AutoBackup {
 
   private async take(id: string, why: string) {
     const c = this.store.data.controllers.find((x) => x.id === id);
-    if (!c || !this.devices.get(id)?.online) return;
+    if (!c || !this.usable(id)) return;
     this.lastRun.set(id, Date.now());
     try {
       const { saved } = await this.backups.take(c.id, c.host);
