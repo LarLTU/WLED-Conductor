@@ -16,14 +16,16 @@ npm install
 npm run dev:mock  # fake controllers + API on :8080 + UI on http://localhost:5173
 ```
 
-`dev:mock` is safe on a network with real controllers: discovery is off, the API only listens on this computer, the data is in a temporary folder that is removed when you stop it, and the two fake controllers (:9001 and :9002, not advertised) are already added.
+With `dev:mock` the conductor won't find or contact real controllers on its own: discovery is off, the API only listens on this computer, the data is in a temporary folder that is removed when you stop it, and the two fake controllers (:9001 and :9002, not advertised on the network) are already added. It stops if something else is already using the API port. The app itself can still reach any address you give it, so on a network with real controllers don't run a subnet scan, add a controller by its real IP, or import a real setup.
 
-`npm run dev` on its own has discovery on and keeps its data in `./data`, so it can find and control real controllers. If you prefer two terminals, use the fakes and turn discovery off:
+`npm run dev` on its own has discovery on and keeps its data in `./data`, so it can find and control real controllers. If you prefer two terminals, keep the fakes off the network and turn discovery off:
 
 ```bash
-npm run mock                                     # terminal 1: two fake controllers on :9001 and :9002 (also on mDNS)
-DISCOVERY=off DATA_DIR=$(mktemp -d) npm run dev  # terminal 2: API on :8080 (auto-restart) + UI on http://localhost:5173
+MOCK_MDNS=false npm run mock                                    # terminal 1: two fake controllers on :9001 and :9002
+DISCOVERY=off HOST=127.0.0.1 DATA_DIR=$(mktemp -d) npm run dev  # terminal 2: API on :8080 (auto-restart) + UI on http://localhost:5173
 ```
+
+(Plain `npm run mock` announces the fake controllers on the network, where a real conductor could find them.)
 
 To simulate a power cut on a fake controller: `curl -X POST 'http://127.0.0.1:9002/mock/reboot?down=8'`.
 

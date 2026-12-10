@@ -7,6 +7,8 @@ The commands, layout and contribution rules are in `CONTRIBUTING.md`; read it fi
 Assume the network has real WLED controllers on it.
 - For local work, use `npm run dev:mock`: it starts fake controllers (already added, not advertised on mDNS),
   with discovery off, the API on 127.0.0.1 only, and a temporary data folder.
+  It only keeps the app from finding controllers on its own: the subnet scan, add-by-IP, probe and setup import
+  still reach any address. Never point them at anything but the 127.0.0.1 fakes.
 - Don't run plain `npm run dev` or `npm start`: they have mDNS discovery on and keep state in `./data`.
   `npm run mock` on its own announces the fake controllers to the whole network.
 - Never send HTTP or WebSocket commands to a real controller's address, and never point a test at one.
