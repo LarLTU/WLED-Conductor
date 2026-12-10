@@ -120,7 +120,12 @@ export function App() {
           {tab === 'settings' && <SettingsPage snap={snap} passwordRequired={passwordRequired} />}
         </main>
       )}
-      <footer class="foot">WLED Conductor{snap ? ` ${snap.server.version}` : ''} · by Larry Sinkevicius</footer>
+      <footer class="foot">
+        WLED Conductor{snap ? ` ${snap.server.version}` : ''} · by Larry Sinkevicius ·{' '}
+        <a href="https://github.com/LarLTU/WLED-Conductor" target="_blank" rel="noopener noreferrer">
+          GitHub
+        </a>
+      </footer>
       <Toasts />
     </div>
   );
