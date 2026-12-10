@@ -2,6 +2,11 @@
 
 All notable changes to WLED Conductor are listed here. Versions follow [Semantic Versioning](https://semver.org): a new major version (2.0, 3.0…) may need you to change something when you update; minor and patch versions don't.
 
+## 1.1.1 - 2026-12-09
+
+- A new logo: a conductor's baton under a string of lights, in place of the "WC" placeholder (the browser tab, the page header and the README).
+- The page footer links to the GitHub repository.
+
 ## 1.1.0 - 2026-12-09
 
 - The Docker image now runs on Node.js 26 (the current LTS release).
