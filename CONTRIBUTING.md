@@ -9,12 +9,20 @@ Thanks for helping. Bug reports, ideas and pull requests are all welcome.
 
 ## Running it locally
 
-Needs Node.js 22 or newer. You don't need any WLED hardware: `npm run mock` starts fake controllers.
+Needs Node.js 22 or newer. You don't need any WLED hardware.
 
 ```bash
 npm install
-npm run mock      # terminal 1: two fake WLED controllers on :9001 and :9002 (also on mDNS)
-npm run dev       # terminal 2: API on :8080 (auto-restart) + UI on http://localhost:5173
+npm run dev:mock  # fake controllers + API on :8080 + UI on http://localhost:5173
+```
+
+`dev:mock` is safe on a network with real controllers: discovery is off, the API only listens on this computer, the data is in a temporary folder that is removed when you stop it, and the two fake controllers (:9001 and :9002, not advertised) are already added.
+
+`npm run dev` on its own has discovery on and keeps its data in `./data`, so it can find and control real controllers. If you prefer two terminals, use the fakes and turn discovery off:
+
+```bash
+npm run mock                                     # terminal 1: two fake controllers on :9001 and :9002 (also on mDNS)
+DISCOVERY=off DATA_DIR=$(mktemp -d) npm run dev  # terminal 2: API on :8080 (auto-restart) + UI on http://localhost:5173
 ```
 
 To simulate a power cut on a fake controller: `curl -X POST 'http://127.0.0.1:9002/mock/reboot?down=8'`.
