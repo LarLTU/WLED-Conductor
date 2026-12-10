@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'preact/hooks';
-import { post, useLive } from './api';
+import { post, useLive, useNow } from './api';
 import { ActivityPage } from './components/ActivityPage';
 import { ControllersPage } from './components/ControllersPage';
 import { SettingsPage } from './components/SettingsPage';
 import { ShowsPage } from './components/ShowsPage';
-import { appZoneOf, setDisplayZone, Toasts } from './ui';
+import { appZoneOf, setDisplayZone, Toasts, zoneMismatch } from './ui';
 
 const TABS = [
   { id: 'shows', label: 'Shows' },
@@ -56,6 +56,28 @@ function SignIn({ onDone }: { onDone: () => void }) {
   );
 }
 
+/** The current time in the show's time zone, with the zone's short name when the browser is on another zone. */
+function HeaderClock({ zone }: { zone: string }) {
+  const now = useNow(1000);
+  const minute = now - (now % 60_000);
+  const mismatch = zoneMismatch(zone) !== null;
+  let day: string;
+  let time: string;
+  try {
+    const d = new Date(minute);
+    day = d.toLocaleDateString([], { weekday: 'short', timeZone: zone });
+    time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZone: zone, timeZoneName: mismatch ? 'short' : undefined });
+  } catch {
+    return null; // a zone this browser doesn't know
+  }
+  return (
+    <time class="clock" dateTime={new Date(minute).toISOString()} title={`Show time (${zone})`}>
+      <span class="clock-day">{day} </span>
+      {time}
+    </time>
+  );
+}
+
 export function App() {
   const { snap, status, passwordRequired, reconnect } = useLive();
   const [tab, setTab] = useState<TabId>(fromHash());
@@ -92,6 +114,7 @@ export function App() {
             </button>
           ))}
         </nav>
+        {snap && <HeaderClock zone={appZoneOf(snap)} />}
         <div class="live" title={status === 'live' ? 'Connected to the conductor' : 'Reconnecting to the conductor…'}>
           <span class={`dot ${status === 'live' ? 'ok' : status === 'down' ? 'bad pulse' : 'warn pulse'}`} />
           <span class="live-label">{status === 'live' ? 'Live' : status === 'down' ? 'Reconnecting…' : status === 'sign-in' ? 'Signed out' : 'Connecting…'}</span>

@@ -185,6 +185,17 @@ h3 {
   color: var(--text);
   background: var(--panel-3);
 }
+.clock {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.clock + .live {
+  margin-left: 0;
+}
 .live {
   margin-left: auto;
   display: flex;
@@ -195,7 +206,7 @@ h3 {
   white-space: nowrap;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 900px) {
   .topbar {
     flex-wrap: wrap;
     gap: 8px 12px;
@@ -205,6 +216,11 @@ h3 {
     width: 100%;
   }
   .live .live-label {
+    display: none;
+  }
+}
+@media (max-width: 380px) {
+  .clock-day {
     display: none;
   }
 }
