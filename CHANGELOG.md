@@ -4,7 +4,7 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
-- "Lights off" now turns every controller's lights off, even when the show ends with a preset (such as a daytime look), and keeps them off until the next show starts or you press Resume. Stop still ends the show the usual way. With the lights off, the card offers Start show now as well as Resume, and Stop leaves them off. In Home Assistant it is a new Lights off button; over MQTT and the API it is the `lights-off` command.
+- "Lights off" now turns every controller's lights off, even when the show ends with a preset (such as a daytime look), and keeps them off until the next show starts or you press Resume. Stop still ends the show the usual way. With the lights off, the card offers Start show now as well as Resume, and Stop leaves them off. Turning the lights off by hand after Stop keeps them off the same way, also on a controller that restarts. In Home Assistant it is a new Lights off button; over MQTT and the API it is the `lights-off` command.
 - Telegram alerts: choose Telegram under Settings → Alerts, paste a bot token from @BotFather, and press "Find chat ID" to pick the chat (yourself, a group or a channel). Problems and the test alert make a sound; "fixed" messages and show reports arrive silently. Find chat ID shows whose chat it found, since anyone can message a bot. In the API, `format: "telegram"` takes `url: "https://api.telegram.org/bot<token>"` and a `chatId`.
 
 ## 1.1.1 - 2026-12-09

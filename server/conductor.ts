@@ -910,6 +910,12 @@ export class Conductor extends EventEmitter {
     // Turning the lights off after Stop leaves it stopped (untimed, lights kept off).
     const turnsOff = action.type === 'power' && !action.on;
     if (st.phase === 'show' || st.phase === 'off' || st.phase === 'hold' || st.phase === 'rehearsal') this.hold(groupId, 'Manual control', { manual: !turnsOff });
+    // Off by hand after Stop: keep it off, also on controllers that come online later, rather than the end action.
+    const rt = this.store.runtimeFor(groupId);
+    if (turnsOff && rt.hold?.lightsOff && !rt.hold.powerOff) {
+      this.store.update(() => (rt.hold!.powerOff = true));
+      st.lastKey = null;
+    }
     const ids = this.onlineMembers(g);
     if (action.type === 'preset') {
       for (const id of ids) {

@@ -361,6 +361,67 @@ test('Stop after "Lights off" keeps the lights off', async () => {
   assert.equal(a.state.on, true);
 });
 
+test('turning the power off by hand after Stop keeps a rebooted controller off too', async () => {
+  const a = devices.add('a');
+  addGroup({ offAction: { type: 'preset', presetId: 1 } });
+  conductor.start();
+  await advance(500);
+  conductor.stopNow('g1');
+  await advance(500);
+  conductor.manual('g1', { type: 'power', on: false });
+  await advance(500);
+  assert.equal(rt().hold?.powerOff, true);
+  const sent = a.sent.length;
+  devices.setOnline('a', false);
+  a.tamper({ on: true });
+  devices.setOnline('a', true);
+  await advance(1000);
+  assert.deepEqual(a.sent.slice(sent), [{ on: false, udpn: { nn: true } }]);
+});
+
+test('"Lights off" is kept after a restart; Pause changes nothing; a preset by hand ends it', async () => {
+  const a = devices.add('a');
+  addGroup({ offAction: { type: 'preset', presetId: 1 } });
+  conductor.start();
+  await advance(500);
+  conductor.lightsOff('g1');
+  await advance(500);
+  conductor.stop();
+  a.tamper({ on: true }); // switched on while the conductor was down
+  const sent = a.sent.length;
+  // A restart: a new engine on the same saved state.
+  conductor = new Conductor(store, devices as unknown as Devices, new EventLog());
+  conductor.start();
+  await advance(500);
+  assert.equal(rt().hold?.powerOff, true);
+  assert.deepEqual(a.sent.slice(sent), [{ on: false, udpn: { nn: true } }]);
+
+  conductor.hold('g1', 'Paused by user');
+  assert.equal(rt().hold?.reason, 'Lights off');
+
+  conductor.manual('g1', { type: 'preset', presetId: 2 });
+  await advance(30_000);
+  assert.equal(rt().hold?.reason, 'Manual control');
+  assert.equal(rt().hold?.powerOff, false);
+  assert.equal(a.state.on, true, 'the conductor leaves the preset set by hand alone');
+  assert.equal(a.state.ps, 2);
+});
+
+test('a rehearsal during "Lights off" ends with the power off, not the end preset', async () => {
+  const a = devices.add('a');
+  addGroup({ offAction: { type: 'preset', presetId: 1 } });
+  conductor.start();
+  await advance(500);
+  conductor.lightsOff('g1');
+  await advance(500);
+  conductor.rehearse('g1', { stepSec: 5 });
+  await advance(16_000);
+  assert.equal(rt().phase, 'hold');
+  assert.equal(rt().hold?.reason, 'Lights off');
+  assert.equal(a.state.on, false);
+  assert.deepEqual(a.sent.at(-1), { on: false, udpn: { nn: true } });
+});
+
 test('pressing "Lights off" again keeps its start time, so the next show still releases it', async () => {
   devices.add('a');
   addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '13:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
