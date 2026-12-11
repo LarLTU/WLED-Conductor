@@ -704,6 +704,11 @@ export class Conductor extends EventEmitter {
     const rt = this.store.runtimeFor(groupId);
     const st = this.es(groupId);
     this.stopRehearsalFor(groupId);
+    // After "Lights off" there is no show to stop: keep the lights off rather than running the end action.
+    if (rt.hold?.powerOff && g.enabled) {
+      this.tick();
+      return;
+    }
     this.store.update(() => {
       rt.forced = null;
       rt.anchor = null;
@@ -738,17 +743,21 @@ export class Conductor extends EventEmitter {
     const rt = this.store.runtimeFor(groupId);
     const st = this.es(groupId);
     this.stopRehearsalFor(groupId);
-    const keep = g.enabled && g.controllerIds.length > 0;
+    this.log.info(`${g.name}: lights turned off by user`);
+    // A group the conductor leaves alone (turned off, or empty) keeps its state; just turn off what's there now.
+    if (!g.enabled || g.controllerIds.length === 0) {
+      this.sendOff(g, true);
+      return;
+    }
     this.store.update(() => {
       rt.forced = null;
       rt.anchor = null;
-      rt.hold = keep ? { since: new Date().toISOString(), reason: 'Lights off', lightsOff: true, powerOff: true } : null;
+      // Pressed again: keep the original time, so a show that started since still releases it.
+      const since = rt.hold?.powerOff ? rt.hold.since : new Date().toISOString();
+      rt.hold = { since, reason: 'Lights off', lightsOff: true, powerOff: true };
     });
-    this.log.info(`${g.name}: lights turned off by user`);
     st.lastKey = null;
     this.tick();
-    // Paused or empty groups have no hold to keep them off; turn off what's there now.
-    if (!keep) this.sendOff(g, true);
   }
 
   /** One-off dates more than two days old are done with (a show that started on one has ended by then). */

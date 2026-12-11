@@ -176,7 +176,17 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
               Rehearse…
             </button>
           )}
-          {phase === 'hold' && (
+          {phase === 'hold' && rt?.hold?.powerOff && (
+            <>
+              <button class="btn primary big" disabled={busy || !hasAnySteps(group)} onClick={() => act('start')}>
+                <Icon name="play" fill /> Start show now
+              </button>
+              <button class="btn" disabled={busy} onClick={() => act('resume')} title={onSchedule ? 'Let the schedule run the lights again' : 'Let the conductor run the lights again'}>
+                Resume
+              </button>
+            </>
+          )}
+          {phase === 'hold' && !rt?.hold?.powerOff && (
             <>
               <button class="btn primary big" disabled={busy} onClick={() => act('resume')}>
                 <Icon name="play" fill /> Resume

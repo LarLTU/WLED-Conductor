@@ -324,16 +324,52 @@ test('Resume after "Lights off" hands the lights back to the show', async () => 
   assert.equal(a.state.on, true);
 });
 
-test('"Lights off" on a group whose conductor is off turns the power off without a hold', async () => {
+test('"Lights off" on a group whose conductor is off turns the power off and leaves its pause alone', async () => {
   const a = devices.add('a');
   a.state.on = true;
-  addGroup({ enabled: false, offAction: { type: 'preset', presetId: 1 } });
+  const g = addGroup({ offAction: { type: 'preset', presetId: 1 } });
   conductor.start();
+  await advance(500);
+  conductor.hold('g1', 'Paused by user');
+  store.update(() => (g.enabled = false));
+  await advance(1100);
+  const sent = a.sent.length;
+  conductor.lightsOff('g1');
+  await advance(500);
+  assert.equal(rt().hold?.reason, 'Paused by user');
+  assert.deepEqual(a.sent.slice(sent), [{ on: false, udpn: { nn: true } }]);
+});
+
+test('Stop after "Lights off" keeps the lights off', async () => {
+  const a = devices.add('a');
+  addGroup({ offAction: { type: 'preset', presetId: 1 }, schedule: { ...DEFAULT_SCHEDULE, mode: 'manual' } });
+  conductor.start();
+  conductor.startNow('g1');
   await advance(500);
   conductor.lightsOff('g1');
   await advance(500);
-  assert.equal(rt().hold, null);
-  assert.deepEqual(a.sent, [{ on: false, udpn: { nn: true } }]);
+  const sent = a.sent.length;
+  conductor.stopNow('g1');
+  await advance(2000);
+  assert.equal(rt().hold?.reason, 'Lights off');
+  assert.equal(a.state.on, false);
+  assert.equal(a.sent.length, sent, 'the end preset is not sent');
+  // Start show now still works from here.
+  conductor.startNow('g1');
+  await advance(500);
+  assert.equal(rt().phase, 'show');
+  assert.equal(a.state.on, true);
+});
+
+test('pressing "Lights off" again keeps its start time, so the next show still releases it', async () => {
+  devices.add('a');
+  addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '13:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  conductor.start();
+  conductor.lightsOff('g1');
+  const since = rt().hold?.since;
+  await advance(60_000);
+  conductor.lightsOff('g1');
+  assert.equal(rt().hold?.since, since);
 });
 
 test('a preset missing on one controller is not re-sent over and over', async () => {

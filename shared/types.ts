@@ -313,7 +313,7 @@ export interface GroupRuntime {
   /** Per controller: why it can't be synced (e.g. "Preset 4 is missing"). */
   notes: Record<string, string>;
   /** resumesAt: when the pause ends on its own (the group's resume timer), if it does. powerOff: "Lights off" is keeping the power off. */
-  hold: { since: string; reason: string; resumesAt: string | null; powerOff?: boolean } | null;
+  hold: { since: string; reason: string; resumesAt: string | null; powerOff: boolean } | null;
   playingManually: boolean;
   /** The show is on (or would be, under a rehearsal): what MQTT reports as "showing". */
   inShow: boolean;
