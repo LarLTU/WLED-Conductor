@@ -4,6 +4,7 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
+- "Lights off" now turns every controller's lights off, even when the show ends with a preset (such as a daytime look), and keeps them off until the next show starts or you press Resume. Stop still ends the show the usual way. In the API this is the new `lights-off` group action.
 - Telegram alerts: choose Telegram under Settings → Alerts, paste a bot token from @BotFather, and press "Find chat ID" to pick the chat (yourself, a group or a channel). Problems and the test alert make a sound; "fixed" messages and show reports arrive silently. Find chat ID shows whose chat it found, since anyone can message a bot. In the API, `format: "telegram"` takes `url: "https://api.telegram.org/bot<token>"` and a `chatId`.
 
 ## 1.1.1 - 2026-12-09

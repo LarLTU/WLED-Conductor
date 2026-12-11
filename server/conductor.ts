@@ -322,14 +322,17 @@ export class Conductor extends EventEmitter {
       return;
     }
 
-    // "Stopped by user" during show hours: keep the lights off, including on
-    // controllers that come back later, but otherwise hands off.
+    // "Stopped by user" during show hours, or "Lights off": keep the lights off, including on
+    // controllers that come back later, but otherwise hands off. Stop runs the group's end
+    // action; "Lights off" turns the power off whatever that is.
     if (phase === 'hold' && rt.hold?.lightsOff) {
-      if (st.lastKey !== 'hold-off') {
-        st.lastKey = 'hold-off';
+      const powerOff = !!rt.hold.powerOff;
+      const key = powerOff ? 'hold-power-off' : 'hold-off';
+      if (st.lastKey !== key) {
+        st.lastKey = key;
         st.offSent.clear();
       }
-      this.sendOffPending(g, st);
+      this.sendOffPending(g, st, powerOff);
       return;
     }
 
@@ -456,12 +459,12 @@ export class Conductor extends EventEmitter {
    * last came online, including ones that were offline when the show ended or
    * that reboot during the day.
    */
-  private sendOffPending(g: Group, st: EngineState) {
+  private sendOffPending(g: Group, st: EngineState, powerOff = false) {
     for (const id of this.onlineMembers(g)) {
       if (st.offSent.has(id)) continue;
       st.offSent.add(id);
       st.offFailed.delete(id);
-      void this.sendTo(id, this.offBody(g, id), st).then((ok) => {
+      void this.sendTo(id, this.offBody(g, id, powerOff), st).then((ok) => {
         if (ok) return;
         // Not delivered (e.g. it's rebooting): try again in a few seconds.
         st.offFailed.add(id);
@@ -626,16 +629,17 @@ export class Conductor extends EventEmitter {
     }
   }
 
-  private offBody(g: Group, id: string): Record<string, unknown> {
-    const ps = g.offAction.type === 'preset' ? mapPreset(g.presetMap, id, g.offAction.presetId) : null;
+  /** What a show's end sends to a controller; with powerOff ("Lights off") just the power off. */
+  private offBody(g: Group, id: string, powerOff = false): Record<string, unknown> {
+    const ps = !powerOff && g.offAction.type === 'preset' ? mapPreset(g.presetMap, id, g.offAction.presetId) : null;
     // An off preset the numbering pushed out of range: just turn the lights off.
     return ps !== null && validPreset(ps) ? { ps, udpn: { nn: true } } : { on: false, udpn: { nn: true } };
   }
 
   /** One-off "lights off" to the members that are online now. */
-  private sendOff(g: Group) {
+  private sendOff(g: Group, powerOff = false) {
     const st = this.es(g.id);
-    for (const id of this.onlineMembers(g)) void this.sendTo(id, this.offBody(g, id), st);
+    for (const id of this.onlineMembers(g)) void this.sendTo(id, this.offBody(g, id, powerOff), st);
   }
 
   // ------------------------------------------------------------ manual actions
@@ -722,6 +726,29 @@ export class Conductor extends EventEmitter {
     this.tick();
     // Paused or empty groups don't run the off phase; turn off what's there now.
     if (st.phase !== 'off') this.sendOff(g);
+  }
+
+  /**
+   * "Lights off": turn the power off on every controller, whatever the group does
+   * when a show ends (Stop runs that), and keep it off, also on controllers that
+   * come online later, until the next scheduled show starts or Resume or Start is pressed.
+   */
+  lightsOff(groupId: string) {
+    const g = this.group(groupId);
+    const rt = this.store.runtimeFor(groupId);
+    const st = this.es(groupId);
+    this.stopRehearsalFor(groupId);
+    const keep = g.enabled && g.controllerIds.length > 0;
+    this.store.update(() => {
+      rt.forced = null;
+      rt.anchor = null;
+      rt.hold = keep ? { since: new Date().toISOString(), reason: 'Lights off', lightsOff: true, powerOff: true } : null;
+    });
+    this.log.info(`${g.name}: lights turned off by user`);
+    st.lastKey = null;
+    this.tick();
+    // Paused or empty groups have no hold to keep them off; turn off what's there now.
+    if (!keep) this.sendOff(g, true);
   }
 
   /** One-off dates more than two days old are done with (a show that started on one has ended by then). */
@@ -988,7 +1015,7 @@ export class Conductor extends EventEmitter {
         presetId: st.step?.presetId ?? null,
         inSync: { ...st.inSync },
         notes: { ...st.notes },
-        hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason, resumesAt: iso(resumesAt(g, rt)) } : null,
+        hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason, resumesAt: iso(resumesAt(g, rt)), powerOff: !!rt.hold.powerOff } : null,
         playingManually: !!rt.forced,
         inShow: st.phase === 'show' || (st.phase === 'rehearsal' && !!st.window && !rt.hold && g.enabled),
         rehearsal: st.rehearsal ? { endsAt: new Date(st.rehearsal.start + st.rehearsal.steps.length * st.rehearsal.stepSec * 1000).toISOString(), stepSec: st.rehearsal.stepSec } : null,

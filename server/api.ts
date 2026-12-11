@@ -715,6 +715,9 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       case 'stop':
         conductor.stopNow(g.id);
         break;
+      case 'lights-off':
+        conductor.lightsOff(g.id);
+        break;
       case 'next':
         conductor.skip(g.id, { delta: 1 });
         break;

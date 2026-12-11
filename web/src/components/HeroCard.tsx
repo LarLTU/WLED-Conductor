@@ -66,7 +66,9 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
       : autoResume
         ? ', and resumes on its own when the next show starts'
         : ' until you press Resume';
-    sub = `Since ${fmtClock(rt?.hold?.since)}. The conductor isn't touching the lights${ends}.`;
+    sub = rt?.hold?.powerOff
+      ? `Since ${fmtClock(rt.hold.since)}. The lights stay off ${autoResume ? 'until the next show starts' : 'until you press Resume'}.`
+      : `Since ${fmtClock(rt?.hold?.since)}. The conductor isn't touching the lights${ends}.`;
   } else if (phase === 'disabled') {
     title = 'Hands off';
     sub = 'The conductor is leaving these controllers alone. Turn it on when the show is set up.';
@@ -179,7 +181,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
               <button class="btn primary big" disabled={busy} onClick={() => act('resume')}>
                 <Icon name="play" fill /> Resume
               </button>
-              <button class="btn danger" disabled={busy} onClick={() => act('stop')}>
+              <button class="btn danger" disabled={busy} onClick={() => act('lights-off')} title={onSchedule ? 'Turn every controller off until the next show' : 'Turn every controller off until you press Resume'}>
                 <Icon name="stop" /> Lights off
               </button>
             </>

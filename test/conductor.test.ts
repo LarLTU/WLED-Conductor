@@ -233,7 +233,7 @@ test('playlist steps are verified and re-synced', async () => {
   assert.equal(a.state.pl, 6);
 });
 
-test('"Lights off" turns off a manually started show that is on hold', async () => {
+test('Stop on a manually started show that is on hold runs the end action', async () => {
   const a = devices.add('a');
   addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode: 'manual', startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
   conductor.start();
@@ -246,6 +246,94 @@ test('"Lights off" turns off a manually started show that is on hold', async () 
   assert.equal(rt().phase, 'off');
   assert.equal(a.state.ps, 8);
   assert.equal(a.state.on, false);
+});
+
+test('"Lights off" turns the power off even when the show ends with a preset that has the lights on', async () => {
+  const a = devices.add('a');
+  const b = devices.add('b');
+  addGroup({ offAction: { type: 'preset', presetId: 1 } }); // like a "Daytime" preset with the lights on
+  conductor.start();
+  await advance(500);
+  conductor.hold('g1', 'Paused by user');
+  const before = a.sent.length;
+  conductor.lightsOff('g1');
+  await advance(500);
+  assert.equal(rt().phase, 'hold');
+  assert.equal(rt().hold?.reason, 'Lights off');
+  assert.equal(rt().hold?.powerOff, true);
+  assert.equal(rt().hold?.resumesAt, null);
+  for (const c of [a, b]) assert.equal(c.state.on, false);
+  assert.deepEqual(a.sent.slice(before), [{ on: false, udpn: { nn: true } }], 'power off, not the end preset');
+
+  // A controller that reboots is turned off too, not given the end preset.
+  const bBefore = b.sent.length;
+  devices.setOnline('b', false);
+  b.tamper({ on: true });
+  devices.setOnline('b', true);
+  await advance(1000);
+  assert.equal(b.state.on, false);
+  assert.deepEqual(b.sent.slice(bBefore), [{ on: false, udpn: { nn: true } }]);
+});
+
+test('Stop runs the end preset; "Lights off" afterwards switches to power off', async () => {
+  const a = devices.add('a');
+  addGroup({ offAction: { type: 'preset', presetId: 1 } });
+  conductor.start();
+  await advance(500);
+  conductor.stopNow('g1');
+  await advance(500);
+  assert.equal(rt().hold?.reason, 'Stopped by user');
+  assert.equal(rt().hold?.powerOff, false);
+  assert.deepEqual(a.sent.at(-1), { ps: 1, udpn: { nn: true } });
+  assert.equal(a.state.on, true, 'the end preset keeps the lights on');
+  conductor.lightsOff('g1');
+  await advance(500);
+  assert.deepEqual(a.sent.at(-1), { on: false, udpn: { nn: true } });
+  assert.equal(a.state.on, false);
+});
+
+test('"Lights off" outside show hours keeps the lights off until the next show starts', async () => {
+  const a = devices.add('a');
+  addGroup({ offAction: { type: 'preset', presetId: 1 }, schedule: { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '13:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  conductor.start();
+  await advance(500);
+  assert.equal(rt().phase, 'off');
+  assert.deepEqual(a.sent, [{ ps: 1, udpn: { nn: true } }]);
+  conductor.lightsOff('g1');
+  await advance(30 * 60_000);
+  assert.equal(rt().phase, 'hold');
+  assert.equal(a.state.on, false);
+  assert.ok(!a.sent.slice(1).some((x) => x.ps === 1), 'the end preset is not sent again');
+  await advance(31 * 60_000); // past 13:00
+  assert.equal(rt().phase, 'show');
+  assert.equal(rt().hold, null);
+  assert.equal(a.state.on, true);
+});
+
+test('Resume after "Lights off" hands the lights back to the show', async () => {
+  const a = devices.add('a');
+  addGroup({});
+  conductor.start();
+  await advance(500);
+  conductor.lightsOff('g1');
+  await advance(500);
+  assert.equal(a.state.on, false);
+  conductor.resume('g1');
+  await advance(500);
+  assert.equal(rt().phase, 'show');
+  assert.equal(a.state.on, true);
+});
+
+test('"Lights off" on a group whose conductor is off turns the power off without a hold', async () => {
+  const a = devices.add('a');
+  a.state.on = true;
+  addGroup({ enabled: false, offAction: { type: 'preset', presetId: 1 } });
+  conductor.start();
+  await advance(500);
+  conductor.lightsOff('g1');
+  await advance(500);
+  assert.equal(rt().hold, null);
+  assert.deepEqual(a.sent, [{ on: false, udpn: { nn: true } }]);
 });
 
 test('a preset missing on one controller is not re-sent over and over', async () => {

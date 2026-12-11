@@ -456,6 +456,53 @@ test('editing steps through the API: a moved step keeps playing, a removed one h
   }
 });
 
+test('stop runs the end preset; lights-off turns the power off', async () => {
+  const tree = await fakeWled({
+    'json/si': { state: { on: true, bri: 128, ps: 1, seg: [{ id: 0 }] }, info: { ver: '0.15.0', name: 'Tree', uptime: 5 } },
+    'presets.json': { '0': {}, '1': { n: 'Red', on: true }, '9': { n: 'Daytime', on: true } },
+    'json/effects': ['Solid'],
+    'json/palettes': ['Default'],
+  });
+  try {
+    const { app, store, devices } = await server();
+    store.update((d) => d.controllers.push({ id: 'tree', name: 'Tree', host: tree.host, addedAt: '' }));
+    devices.sync();
+    const deadline = Date.now() + 3000;
+    while (!devices.get('tree')?.rawPresets && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(devices.get('tree')?.online, 'fake controller online');
+
+    const g = (await app.inject({ method: 'POST', url: '/api/groups', headers: HOST, payload: { name: 'Front' } })).json();
+    const set = await app.inject({
+      method: 'PATCH',
+      url: `/api/groups/${g.id}`,
+      headers: HOST,
+      payload: { controllerIds: ['tree'], steps: [{ presetId: 1, duration: 600 }], enabled: true, schedule: { mode: 'always' }, offAction: { type: 'preset', presetId: 9 } },
+    });
+    assert.equal(set.statusCode, 200, set.body);
+    const act = (action: string) => app.inject({ method: 'POST', url: `/api/groups/${g.id}/actions`, headers: HOST, payload: { action } });
+    const last = async () => {
+      await new Promise((r) => setTimeout(r, 100));
+      return tree.states.at(-1) as Record<string, unknown>;
+    };
+    const hold = async () => (await app.inject({ url: '/api/snapshot', headers: HOST })).json().runtime[g.id].hold;
+
+    assert.equal((await act('stop')).statusCode, 200);
+    assert.equal((await last()).ps, 9);
+    assert.equal((await hold()).powerOff, false);
+
+    assert.equal((await act('lights-off')).statusCode, 200);
+    const off = await last();
+    assert.equal(off.on, false);
+    assert.equal(off.ps, undefined);
+    const h = await hold();
+    assert.equal(h.reason, 'Lights off');
+    assert.equal(h.powerOff, true);
+    assert.equal(h.resumesAt, null);
+  } finally {
+    await tree.close();
+  }
+});
+
 /** Send a raw HTTP request line, so nothing normalizes the path first. */
 async function raw(app: FastifyInstance, target: string, extra = '', method = 'GET'): Promise<number> {
   const { createConnection } = await import('node:net');

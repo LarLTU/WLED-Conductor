@@ -13,8 +13,9 @@ import { exceptions as checkNights } from './validate.js';
 export interface PersistedRuntime {
   /** windowKey is only present in files written by older versions. */
   /** lightsOff: keep sending "off" to members that come online (Stop pressed during show hours). */
+  /** powerOff: with lightsOff, send "power off" rather than the group's end action ("Lights off" pressed). Absent in older files. */
   /** touched: the last pause or manual change, for the resume timer. */
-  hold: { since: string; reason: string; lightsOff?: boolean; windowKey?: string | null; touched?: string } | null;
+  hold: { since: string; reason: string; lightsOff?: boolean; powerOff?: boolean; windowKey?: string | null; touched?: string } | null;
   /** until: when it ends if the night it would have run into was skipped. */
   forced: { start: string; sawScheduled: boolean; until?: string } | null;
   anchor: { at: string; windowKey: string } | null;

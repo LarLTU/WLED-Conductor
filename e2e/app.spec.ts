@@ -80,6 +80,20 @@ test('pause, resume and stop', async ({ page }) => {
   await expect.poll(async () => (await stateOf(page, GARAGE)).on).toBe(false);
 });
 
+test('lights off from a pause turns both controllers off and keeps the group on hold', async ({ page }) => {
+  await page.goto('/#shows');
+  await page.getByRole('button', { name: /Start show now/ }).click();
+  await expect(page.locator('.phase')).toContainText('Show running');
+  await page.getByRole('button', { name: /Pause/ }).click();
+  await page.getByRole('button', { name: /Lights off/ }).click();
+  await expect(page.locator('.now-playing')).toHaveText('Lights off');
+  await expect(page.locator('.hero .muted').first()).toContainText('The lights stay off until you press Resume');
+  await expect.poll(async () => (await stateOf(page, TREE)).on).toBe(false);
+  await expect.poll(async () => (await stateOf(page, GARAGE)).on).toBe(false);
+  await page.getByRole('button', { name: 'Resume' }).click();
+  await expect(page.locator('.phase')).toContainText('Waiting for showtime');
+});
+
 test('compare a preset on both controllers', async ({ page }) => {
   await page.goto('/#shows');
   await page.getByText('Presets on each controller').click();
