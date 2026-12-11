@@ -19,13 +19,14 @@ import type { Store } from './store.js';
 const HA_PREFIX = 'homeassistant';
 /** A broker that stops answering mustn't hold up a reconnect or shutdown for longer than this. */
 const DISCONNECT_TIMEOUT_MS = 2000;
-const COMMANDS = ['start', 'stop', 'pause', 'resume', 'next', 'prev'] as const;
+const COMMANDS = ['start', 'stop', 'lights-off', 'pause', 'resume', 'next', 'prev'] as const;
 type Command = (typeof COMMANDS)[number];
 
 export interface ShowControl extends EventEmitter {
   runtime(): Record<string, GroupRuntime>;
   startNow(groupId: string): void;
   stopNow(groupId: string): void;
+  lightsOff(groupId: string): void;
   hold(groupId: string, reason: string, opts?: { manual?: boolean }): void;
   resume(groupId: string): void;
   skip(groupId: string, opts: { delta?: number }): void;
@@ -43,6 +44,7 @@ const ENTITIES = [
   { component: 'button', key: 'pause', name: 'Pause', extra: { payload_press: 'pause', icon: 'mdi:pause' } },
   { component: 'button', key: 'resume', name: 'Resume', extra: { payload_press: 'resume', icon: 'mdi:play' } },
   { component: 'button', key: 'next', name: 'Next step', extra: { payload_press: 'next', icon: 'mdi:skip-next' } },
+  { component: 'button', key: 'lights_off', name: 'Lights off', extra: { payload_press: 'lights-off', icon: 'mdi:lightbulb-off' } },
   { component: 'sensor', key: 'phase', name: 'Status', extra: { value_template: '{{ value_json.phase }}', icon: 'mdi:information-outline' } },
   { component: 'sensor', key: 'season', name: 'Season', extra: { value_template: "{{ value_json.season or 'Everyday' }}", icon: 'mdi:calendar-star' } },
   { component: 'sensor', key: 'preset', name: 'Scene', extra: { value_template: "{{ value_json.preset_name or 'none' }}", icon: 'mdi:palette' } },
@@ -223,6 +225,8 @@ export class MqttBridge extends EventEmitter {
         return this.shows.startNow(g.id);
       case 'stop':
         return this.shows.stopNow(g.id);
+      case 'lights-off':
+        return this.shows.lightsOff(g.id);
       case 'pause':
         return this.shows.hold(g.id, 'Paused from MQTT');
       case 'resume':

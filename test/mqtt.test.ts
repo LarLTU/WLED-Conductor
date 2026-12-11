@@ -26,6 +26,9 @@ class FakeShows extends EventEmitter {
   stopNow(id: string) {
     this.calls.push(`stop ${id}`);
   }
+  lightsOff(id: string) {
+    this.calls.push(`lights-off ${id}`);
+  }
   hold(id: string, reason: string) {
     this.calls.push(`hold ${id} ${reason}`);
   }
@@ -132,7 +135,8 @@ function startBridge() {
 test('publishes status, state and Home Assistant discovery', async () => {
   startBridge();
   await wait(() => bridge.connected, 'connect');
-  await wait(() => got.has('wled-conductor/status') && got.has('homeassistant/switch/wledc_g1/show/config'), 'discovery');
+  await wait(() => got.has('wled-conductor/status') && got.has('homeassistant/switch/wledc_g1/show/config') && got.has('homeassistant/button/wledc_g1/lights_off/config'), 'discovery');
+  assert.equal(JSON.parse(got.get('homeassistant/button/wledc_g1/lights_off/config')!).payload_press, 'lights-off');
   assert.equal(got.get('wled-conductor/status'), 'online');
   const sw = JSON.parse(got.get('homeassistant/switch/wledc_g1/show/config')!);
   assert.equal(sw.command_topic, 'wled-conductor/g1/set');
@@ -153,9 +157,9 @@ test('commands from MQTT run the show controls', async () => {
   startBridge();
   await wait(() => bridge.connected, 'connect');
   await new Promise((r) => setTimeout(r, 100));
-  for (const cmd of ['stop', 'start', 'pause', 'resume', 'next', '{"action":"prev"}', 'ON']) await watcher.publishAsync('wled-conductor/g1/set', cmd);
-  await wait(() => shows.calls.length >= 7, 'commands');
-  assert.deepEqual(shows.calls, ['stop g1', 'start g1', 'hold g1 Paused from MQTT', 'resume g1', 'skip g1 1', 'skip g1 -1', 'start g1']);
+  for (const cmd of ['stop', 'start', 'pause', 'resume', 'next', '{"action":"prev"}', 'ON', 'lights-off']) await watcher.publishAsync('wled-conductor/g1/set', cmd);
+  await wait(() => shows.calls.length >= 8, 'commands');
+  assert.deepEqual(shows.calls, ['stop g1', 'start g1', 'hold g1 Paused from MQTT', 'resume g1', 'skip g1 1', 'skip g1 -1', 'start g1', 'lights-off g1']);
 
   shows.rt.g1 = runtime({ phase: 'off' });
   await watcher.publishAsync('wled-conductor/g1/set', 'next');

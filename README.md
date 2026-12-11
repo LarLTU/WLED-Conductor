@@ -65,7 +65,7 @@ It runs on anything that runs Docker or Node.js 22+: a Raspberry Pi, a mini PC, 
 - **Alerts** to your phone through [ntfy](https://ntfy.sh), a Telegram bot, a Discord webhook, or any JSON webhook (Home Assistant and others): when a controller is offline or out of step for a few minutes during a show, when a schedule can't run, and when something goes wrong in the conductor. Each problem is alerted once, also across a restart of the conductor, and again when it's fixed. Optionally a short report when each show ends.
   - **Telegram**: make a bot with [@BotFather](https://t.me/BotFather) (`/newbot`), paste its token under Settings → Alerts → Telegram, press Start in a chat with your new bot (or add it to a group), then press **Find chat ID**. Problems and the test alert make a sound; “fixed” messages and show reports arrive silently.
 - **Energy use**: WLED's own power estimate is added up for each show and controller, with totals and an approximate cost (set a price per kWh in Settings) on the Activity tab. WLED only reports it with its brightness limiter turned on; set each controller's LED voltage under Controllers → Edit.
-- **Home Assistant / MQTT**: each group appears in Home Assistant as a device with a Show switch, Pause / Resume / Next buttons and status sensors (MQTT discovery), so the show can follow presence, a wall switch or an automation. See [Home Assistant / MQTT](#home-assistant--mqtt).
+- **Home Assistant / MQTT**: each group appears in Home Assistant as a device with a Show switch, Pause / Resume / Next / Lights off buttons and status sensors (MQTT discovery), so the show can follow presence, a wall switch or an automation. See [Home Assistant / MQTT](#home-assistant--mqtt).
 - **Setup file**: download your whole setup (controllers, groups, shows, schedules, settings) from Settings and import it on another machine.
 - **Optional password** (`PASSWORD`), and a host allow-list that blocks DNS-rebinding attacks.
 - **Recent shows** on the Activity tab: when each show ran, and per controller how long it was offline, how long it was out of step (e.g. a missing preset) and how often it had to be put back on the show.
@@ -188,7 +188,7 @@ Everything else is set in the UI and stored in the data folder:
 Set the broker address (e.g. `mqtt://192.168.1.10:1883`, or `mqtts://` for TLS), user name and password in **Settings → Home Assistant / MQTT**. With discovery on, each group shows up in Home Assistant as a device called "*group name* lights" with:
 
 - a **Show** switch (on = start the show now, off = stop),
-- **Pause**, **Resume** and **Next step** buttons,
+- **Pause**, **Resume**, **Next step** and **Lights off** buttons (Lights off turns every controller off until the next show, whatever the show does when it ends),
 - **Status**, **Season**, **Scene** and **Controllers online** sensors.
 
 Anything else that speaks MQTT can use the topics directly (the prefix is `wled-conductor` unless you change it):
@@ -197,7 +197,7 @@ Anything else that speaks MQTT can use the topics directly (the prefix is `wled-
 |---|---|
 | `wled-conductor/status` | `online` / `offline` (retained; `offline` is also the last will) |
 | `wled-conductor/<group id>/state` | JSON: `phase`, `showing`, `paused`, `enabled`, `step`, `steps`, `season`, `preset`, `preset_name`, `show_ends`, `next_show`, `online`, `controllers` (retained, sent on change) |
-| `wled-conductor/<group id>/set` | `start`, `stop`, `pause`, `resume`, `next`, `prev` (also `ON` / `OFF`, or JSON `{"action": "pause"}`) |
+| `wled-conductor/<group id>/set` | `start`, `stop`, `lights-off`, `pause`, `resume`, `next`, `prev` (also `ON` / `OFF`, or JSON `{"action": "pause"}`) |
 
 The group id is shown in the help text on the Settings page. Deleting a group removes its device from Home Assistant. There is also an HTTP API; see [docs/API.md](docs/API.md).
 
