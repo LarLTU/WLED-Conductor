@@ -398,7 +398,9 @@ export class Conductor extends EventEmitter {
   /** After a rehearsal, by the group's own phase: a paused group, which otherwise leaves the lights alone, is turned off. */
   private offAfterRehearsal(g: Group, st: EngineState) {
     const rt = this.store.runtimeFor(g.id);
-    if (st.phase !== 'show' && st.phase !== 'off' && !rt.hold?.lightsOff) this.sendOff(g);
+    // A hold that keeps the lights off does it itself; a group turned off meanwhile is turned off here.
+    if (st.phase === 'show' || st.phase === 'off' || (st.phase === 'hold' && rt.hold?.lightsOff)) return;
+    this.sendOff(g, !!rt.hold?.powerOff);
   }
 
   /** Play every step for stepSec seconds on all the group's controllers, then go back to the show or off. */
@@ -684,9 +686,11 @@ export class Conductor extends EventEmitter {
     const rt = this.store.runtimeFor(groupId);
     const st = this.es(groupId);
     this.stopRehearsalFor(groupId);
+    // Without the hold first: Start from a pause or "Lights off" during show hours plays
+    // the scheduled show from step 1, not a show started by hand.
+    this.store.update(() => (rt.hold = null));
     st.phase = this.ownPhase(g);
     this.store.update(() => {
-      rt.hold = null;
       if (st.phase === 'show' && st.window) {
         rt.anchor = { at: new Date().toISOString(), windowKey: st.window.start.toISOString() };
       } else {

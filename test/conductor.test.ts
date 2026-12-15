@@ -294,17 +294,17 @@ test('Stop runs the end preset; "Lights off" afterwards switches to power off', 
 
 test('"Lights off" outside show hours keeps the lights off until the next show starts', async () => {
   const a = devices.add('a');
-  addGroup({ offAction: { type: 'preset', presetId: 1 }, schedule: { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '13:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+  addGroup({ offAction: { type: 'preset', presetId: 1 }, schedule: { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '12:02', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
   conductor.start();
   await advance(500);
   assert.equal(rt().phase, 'off');
   assert.deepEqual(a.sent, [{ ps: 1, udpn: { nn: true } }]);
   conductor.lightsOff('g1');
-  await advance(30 * 60_000);
+  await advance(60_000);
   assert.equal(rt().phase, 'hold');
   assert.equal(a.state.on, false);
   assert.ok(!a.sent.slice(1).some((x) => x.ps === 1), 'the end preset is not sent again');
-  await advance(31 * 60_000); // past 13:00
+  await advance(70_000); // past 12:02
   assert.equal(rt().phase, 'show');
   assert.equal(rt().hold, null);
   assert.equal(a.state.on, true);
@@ -431,6 +431,46 @@ test('pressing "Lights off" again keeps its start time, so the next show still r
   await advance(60_000);
   conductor.lightsOff('g1');
   assert.equal(rt().hold?.since, since);
+});
+
+test('Start show now from a pause or "Lights off" during show hours plays the scheduled show, not one started by hand', async () => {
+  for (const [mode, how] of [['times', 'lights off'], ['always', 'lights off'], ['times', 'pause']] as const) {
+    const a = devices.add('a');
+    const g = addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode, startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
+    conductor.start();
+    await advance(70_000); // on step 2
+    if (how === 'pause') conductor.hold('g1', 'Paused by user');
+    else conductor.lightsOff('g1');
+    await advance(500);
+    conductor.startNow('g1');
+    await advance(500);
+    assert.equal(rt().phase, 'show', `${mode} ${how}`);
+    assert.equal(rt().playingManually, false, `${mode} ${how}`);
+    assert.equal(rt().stepIndex, 0, `${mode} ${how}`);
+    assert.equal(a.state.on, true, `${mode} ${how}`);
+    conductor.stop();
+    store.data.groups = store.data.groups.filter((x) => x !== g);
+    delete store.data.runtime.g1;
+    devices.conns.clear();
+    conductor = new Conductor(store, devices as unknown as Devices, new EventLog());
+  }
+});
+
+test('turning the conductor off during a rehearsal from "Lights off" turns the power off', async () => {
+  const a = devices.add('a');
+  const g = addGroup({ offAction: { type: 'preset', presetId: 1 } });
+  conductor.start();
+  await advance(500);
+  conductor.lightsOff('g1');
+  await advance(500);
+  conductor.rehearse('g1', { stepSec: 10 });
+  await advance(500);
+  assert.equal(a.state.on, true);
+  store.update(() => (g.enabled = false));
+  await advance(1500);
+  assert.equal(rt().phase, 'disabled');
+  assert.equal(a.state.on, false);
+  assert.deepEqual(a.sent.at(-1), { on: false, udpn: { nn: true } });
 });
 
 test('a preset missing on one controller is not re-sent over and over', async () => {
