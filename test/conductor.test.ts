@@ -433,20 +433,21 @@ test('pressing "Lights off" again keeps its start time, so the next show still r
   assert.equal(rt().hold?.since, since);
 });
 
-test('Start show now from "Lights off" during show hours plays the scheduled show, not one started by hand', async () => {
-  for (const mode of ['times', 'always'] as const) {
+test('Start show now from a pause or "Lights off" during show hours plays the scheduled show, not one started by hand', async () => {
+  for (const [mode, how] of [['times', 'lights off'], ['always', 'lights off'], ['times', 'pause']] as const) {
     const a = devices.add('a');
     const g = addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode, startTime: '11:00', stopTime: '23:00', startOffsetMin: 0, stopOffsetMin: 0 } });
     conductor.start();
     await advance(70_000); // on step 2
-    conductor.lightsOff('g1');
+    if (how === 'pause') conductor.hold('g1', 'Paused by user');
+    else conductor.lightsOff('g1');
     await advance(500);
     conductor.startNow('g1');
     await advance(500);
-    assert.equal(rt().phase, 'show', mode);
-    assert.equal(rt().playingManually, false, mode);
-    assert.equal(rt().stepIndex, 0, mode);
-    assert.equal(a.state.on, true, mode);
+    assert.equal(rt().phase, 'show', `${mode} ${how}`);
+    assert.equal(rt().playingManually, false, `${mode} ${how}`);
+    assert.equal(rt().stepIndex, 0, `${mode} ${how}`);
+    assert.equal(a.state.on, true, `${mode} ${how}`);
     conductor.stop();
     store.data.groups = store.data.groups.filter((x) => x !== g);
     delete store.data.runtime.g1;

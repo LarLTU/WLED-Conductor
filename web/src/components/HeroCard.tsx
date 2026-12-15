@@ -191,7 +191,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
               <button class="btn primary big" disabled={busy} onClick={() => act('resume')}>
                 <Icon name="play" fill /> Resume
               </button>
-              <button class="btn danger" disabled={busy} onClick={() => act('lights-off')} title={onSchedule ? 'Turn every controller off until the next show' : 'Turn every controller off until you press Resume'}>
+              <button class="btn danger" disabled={busy} onClick={() => act('lights-off')} title={onSchedule ? 'Turn every controller off until the next show' : 'Turn every controller off until you start the show or press Resume'}>
                 <Icon name="stop" /> Lights off
               </button>
             </>
