@@ -2,10 +2,10 @@
 //
 //   <prefix>/status            "online" / "offline" (retained, offline is the last will)
 //   <prefix>/<group id>/state  JSON state of a group's show (retained, published on change)
-//   <prefix>/<group id>/set    commands: start, stop, pause, resume, next, prev
+//   <prefix>/<group id>/set    commands: start, stop, lights-off, pause, resume, next, prev
 //
 // With Home Assistant discovery on, each group shows up in Home Assistant as a
-// device with a Show switch, Pause/Resume/Next buttons and status sensors.
+// device with a Show switch, Pause/Resume/Next/Lights off buttons and status sensors.
 
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';

@@ -87,7 +87,7 @@ test('lights off from a pause turns both controllers off and keeps the group on 
   await page.getByRole('button', { name: /Pause/ }).click();
   await page.getByRole('button', { name: /Lights off/ }).click();
   await expect(page.locator('.now-playing')).toHaveText('Lights off');
-  await expect(page.locator('.hero .muted').first()).toContainText('The lights stay off until you press Resume');
+  await expect(page.locator('.hero .muted').first()).toContainText('The lights stay off until you start the show or press Resume');
   await expect.poll(async () => (await stateOf(page, TREE)).on).toBe(false);
   await expect.poll(async () => (await stateOf(page, GARAGE)).on).toBe(false);
   await page.getByRole('button', { name: 'Resume' }).click();

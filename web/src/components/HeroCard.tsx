@@ -67,7 +67,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
         ? ', and resumes on its own when the next show starts'
         : ' until you press Resume';
     sub = rt?.hold?.powerOff
-      ? `Since ${fmtClock(rt.hold.since)}. The lights stay off ${autoResume ? 'until the next show starts' : 'until you press Resume'}.`
+      ? `Since ${fmtClock(rt.hold.since)}. The lights stay off ${autoResume ? 'until the next show starts' : 'until you start the show or press Resume'}.`
       : `Since ${fmtClock(rt?.hold?.since)}. The conductor isn't touching the lights${ends}.`;
   } else if (phase === 'disabled') {
     title = 'Hands off';
