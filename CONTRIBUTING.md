@@ -9,7 +9,7 @@ Thanks for helping. Bug reports, ideas and pull requests are all welcome.
 
 ## Running it locally
 
-Needs Node.js 22 or newer. You don't need any WLED hardware.
+Needs Node.js 22.19 or newer (the app itself runs on any 22, but the test MQTT broker needs 22.19). You don't need any WLED hardware.
 
 ```bash
 npm install

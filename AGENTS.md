@@ -17,7 +17,7 @@ Assume the network has real WLED controllers on it.
 ## Checks
 - `npm run typecheck && npm test` is fast; run it on every change. `npm run test:e2e` builds first, then runs Playwright.
 - The e2e tests use fixed ports (app 8790, fakes 9301/9302), so only one checkout can run them at a time.
-- CI tests on Node 22, 24 and 26 (`engines` is `>=22`). Don't use Node APIs or syntax newer than 22.
+- CI tests on Node 22, 24 and 26 (`engines` is `>=22`). Don't use Node APIs or syntax newer than 22. Running the tests needs 22.19 or newer, because the MQTT test broker (aedes 2) does.
 - After a visible UI change, run `npm run screenshots` so the README images in `docs/screenshots/` stay current.
 
 ## Rules that are easy to miss
