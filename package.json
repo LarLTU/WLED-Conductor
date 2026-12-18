@@ -62,5 +62,10 @@
   "allowScripts": {
     "esbuild@0.28.2": true,
     "fsevents": false
+  },
+  "overrides": {
+    "vite-prerender-plugin": {
+      "node-html-parser": "^9.0.22"
+    }
   }
 }
