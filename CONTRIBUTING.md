@@ -74,6 +74,8 @@ The HTTP API is described in [docs/API.md](docs/API.md).
 
 Dependabot opens weekly pull requests for npm packages, GitHub Actions and the Docker base image. Don't merge them on GitHub: apply the update in a commit of your own (on a branch, through a normal pull request) and Dependabot closes its pull request by itself once `main` has the new version. Check the release notes of major updates first. The Docker image build only runs on `main`, so updates to the `docker/*` actions or the base image are only fully tested by the build after merging.
 
+Recent npm versions (the one that comes with current Node.js 24 and 26) only run the install scripts of the package versions approved under `allowScripts` in `package.json`: esbuild is approved, and fsevents (macOS only) is denied because it ships a ready-built binary. npm 10, which comes with Node.js 22, ignores `allowScripts` and runs every install script, so check this with Node.js 24 or 26. When an update brings a new esbuild version, `npm install` ends with a note that its script was blocked, and the e2e job in CI fails (it installs with `--strict-allow-scripts`): check the new version's release notes, run `npm install-scripts approve esbuild`, and commit the updated `allowScripts` with the update.
+
 ## Releasing
 
 1. Move the *Unreleased* notes in `CHANGELOG.md` under a new version heading, and set the same version in `package.json` (`npm version <x.y.z> --no-git-tag-version`).

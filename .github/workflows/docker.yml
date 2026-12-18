@@ -42,7 +42,9 @@ jobs:
         with:
           node-version: 26 # the version in the Docker image
           cache: npm
-      - run: npm ci
+      # Fails if an install script is blocked, for example after an update brings a new esbuild
+      # version that allowScripts in package.json doesn't approve yet (see CONTRIBUTING.md).
+      - run: npm ci --strict-allow-scripts
       # Builds, then runs the browser tests: the built UI against fake controllers in headless Chromium.
       - run: npx playwright install --with-deps --only-shell chromium
       - run: npm run test:e2e
