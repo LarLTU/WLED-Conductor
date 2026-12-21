@@ -2,6 +2,10 @@
 
 All notable changes to WLED Conductor are listed here. Versions follow [Semantic Versioning](https://semver.org): a new major version (2.0, 3.0…) may need you to change something when you update; minor and patch versions don't.
 
+## Unreleased
+
+- Install steps in the README for Synology (Container Manager), Proxmox (an LXC container with the installer), Windows and Mac (Docker Desktop), and for Home Assistant OS users, who run the conductor on another machine and connect it over MQTT.
+
 ## 1.2.0 - 2026-12-21
 
 - Raspberry Pi installer: one command (`curl -fsSL https://raw.githubusercontent.com/LarLTU/WLED-Conductor/main/scripts/install.sh | sudo bash`) installs the conductor on a Raspberry Pi 3, 4, 5 or Zero 2 W with a 64-bit Raspberry Pi OS, or on any 64-bit Debian or Ubuntu machine, with its own Node.js and a service that starts at boot. Run it again to update; `--uninstall` removes it and keeps your setup. Settings go in `/etc/wled-conductor.env`. On a Pi, the conductor waits up to 2 minutes at startup for the clock to be set. The new [Raspberry Pi guide](docs/raspberry-pi.md) lists what you need and walks through it. Each release now comes with `wled-conductor.tar.gz`, the ready-built app the installer uses. A copy you built from source in `/opt/wled-conductor` is moved aside, and its setup kept.
