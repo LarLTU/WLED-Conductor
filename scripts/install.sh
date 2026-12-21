@@ -285,8 +285,9 @@ fetch_release() {
   mkdir -p "$WORK/app"
   tar -xzf "$tarball" -C "$WORK/app" --strip-components=1 --no-same-owner ||
     die "Couldn't unpack $(basename "$tarball"). Is it a WLED Conductor download, and is there space on the SD card?"
-  [ -f "$WORK/app/dist/server/server/index.js" ] && [ -f "$WORK/app/package.json" ] ||
+  if [ ! -f "$WORK/app/dist/server/server/index.js" ] || [ ! -f "$WORK/app/package.json" ]; then
     die "$(basename "$tarball") isn't a WLED Conductor download."
+  fi
   "$NODE_BIN" -p 'require(process.argv[1]).version' "$WORK/app/package.json"
 }
 
@@ -513,9 +514,9 @@ start_service() {
 
 # Waits for the conductor to answer on its port; with a version, it has to be that version.
 wait_until_running() {
-  local port="$1" want="${2:-}" host health="" i
+  local port="$1" want="${2:-}" host health="" _
   host="$(check_host)"
-  for i in $(seq 1 60); do
+  for _ in $(seq 1 60); do
     if health="$(curl -fsS --max-time 2 "http://$host:$port/api/health" 2>/dev/null)"; then
       case "$health" in
         *"\"version\":\"$want"*) return 0 ;;

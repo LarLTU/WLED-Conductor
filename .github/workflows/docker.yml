@@ -83,6 +83,7 @@ jobs:
     # (the arm64 runner) or a PC. There are no WLED controllers on these runners.
     needs: package
     strategy:
+      fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
