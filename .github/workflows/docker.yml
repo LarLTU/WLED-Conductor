@@ -120,6 +120,7 @@ jobs:
           sudo test -d /var/lib/private/wled-conductor
           sudo test "$(stat -c %a /etc/wled-conductor.env)" = 600
       - name: Running it again keeps the same version running
+        shell: bash # with pipefail, so a failing installer isn't hidden by tee
         run: |
           pid="$(systemctl show -p MainPID --value wled-conductor)"
           version="$(node -p "require('./package.json').version")"
@@ -142,6 +143,21 @@ jobs:
           echo "0000000000000000000000000000000000000000000000000000000000000000  wled-conductor.tar.gz" > bad.tar.gz.sha256
           if sudo scripts/install.sh --file bad.tar.gz; then exit 1; fi
           curl -fsS http://127.0.0.1:8091/api/health
+      - name: A release that doesn't start is replaced by the one that ran before
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          mkdir broken
+          tar -xzf release/wled-conductor.tar.gz -C broken
+          dir="$(ls broken)"
+          node -e 'const f = process.argv[1]; const p = require(f); p.version = "99.0.0"; require("fs").writeFileSync(f, JSON.stringify(p))' "$PWD/broken/$dir/package.json"
+          rm -rf "broken/$dir/node_modules/fastify"
+          tar -C broken -czf broken.tar.gz "$dir"
+          sha256sum broken.tar.gz > broken.tar.gz.sha256
+          if sudo scripts/install.sh --file broken.tar.gz 2> err.txt; then exit 1; fi
+          cat err.txt
+          grep -q "is running again" err.txt
+          curl -fsS http://127.0.0.1:8091/api/health | grep -F "\"version\":\"$version\""
+          [ ! -e /opt/wled-conductor/app.old ]
       - name: Uninstall keeps the setup
         run: |
           sudo scripts/install.sh --uninstall
@@ -229,8 +245,10 @@ jobs:
             exit 1
           fi
           printf '\n**Docker image:** `ghcr.io/%s:%s`\n' "${GITHUB_REPOSITORY,,}" "$version" >> notes.md
-          printf '\n**Raspberry Pi or Linux without Docker:** `curl -fsSL https://raw.githubusercontent.com/%s/main/scripts/install.sh | sudo bash` (see [docs/raspberry-pi.md](https://github.com/%s/blob/main/docs/raspberry-pi.md))\n' "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY" >> notes.md
           prerelease=""
-          case "$version" in *-*) prerelease="--prerelease" ;; esac
+          install="curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/scripts/install.sh | sudo bash"
+          # The installer picks the newest release that isn't a pre-release, so name a pre-release.
+          case "$version" in *-*) prerelease="--prerelease"; install="$install -s -- --version $version" ;; esac
+          printf '\n**Raspberry Pi or Linux without Docker:** `%s` (see [docs/raspberry-pi.md](https://github.com/%s/blob/main/docs/raspberry-pi.md))\n' "$install" "$GITHUB_REPOSITORY" >> notes.md
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "v$version" --notes-file notes.md $prerelease \
             release/wled-conductor.tar.gz release/wled-conductor.tar.gz.sha256

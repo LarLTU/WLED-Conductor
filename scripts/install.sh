@@ -43,6 +43,7 @@ RESTART=0
 NODE_BIN=""
 NEW_NODE=0
 NEW_APP=0
+OLD_VERSION=""
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mWarning:\033[0m %s\n' "$*" >&2; }
@@ -110,7 +111,7 @@ too_old_32bit() {
   die "This is a 32-bit system, and WLED Conductor needs a 64-bit one.
 On a Raspberry Pi 3, 4, 5, 400 or Zero 2 W, use Raspberry Pi Imager to put
 \"Raspberry Pi OS Lite (64-bit)\" on the SD card, then run this again.
-The Pi 1, Pi 2 and the first Pi Zero / Zero W can't run it."
+The Pi 1, the first Pi Zero / Zero W and most Pi 2s can't run a 64-bit system."
 }
 
 check_system() {
@@ -163,6 +164,20 @@ is_source_install() {
   [ -e "$PREFIX/.git" ] || [ -f "$PREFIX/package.json" ]
 }
 
+# The installer owns $PREFIX: refuse to mix its files with anything else that is there.
+check_prefix() {
+  [ -d "$PREFIX" ] || return 0
+  is_source_install && return 0
+  local entry
+  for entry in "$PREFIX"/* "$PREFIX"/.[!.]*; do
+    [ -e "$entry" ] || continue
+    case "$(basename "$entry")" in
+      app | node | app.old | node.old) ;;
+      *) die "$PREFIX already has other files in it ($(basename "$entry"), for example), and the installer needs that folder for itself. Move them somewhere else, then run this again." ;;
+    esac
+  done
+}
+
 # Moves such a copy aside. Only called once everything new has been downloaded and checked.
 move_source_install() {
   if is_source_install; then
@@ -212,8 +227,19 @@ prepare_node() {
   tar -xzf "$WORK/$name" -C "$WORK/node" --strip-components=1 --no-same-owner "$folder/bin/node" "$folder/LICENSE" ||
     die "Couldn't unpack Node.js. Is the SD card full?"
   rm -f "$WORK/$name"
-  "$WORK/node/bin/node" --version >/dev/null 2>&1 ||
-    die "Node.js $latest doesn't run on this system, which is probably too old. Use Raspberry Pi OS Bookworm or newer (or Debian 12 / Ubuntu 22.04 or newer)."
+  local out
+  if ! out="$("$WORK/node/bin/node" --version 2>&1)"; then
+    case "$out" in
+      *libatomic*)
+        command -v apt-get >/dev/null || die "Node.js needs libatomic, which is missing: install the libatomic1 package, then run this again."
+        say "Installing libatomic1, which Node.js needs"
+        apt-get install -y -q libatomic1 </dev/null >/dev/null || die "Couldn't install libatomic1. Run: sudo apt update && sudo apt install libatomic1, then run this again."
+        out="$("$WORK/node/bin/node" --version 2>&1)" || true
+        ;;
+    esac
+    "$WORK/node/bin/node" --version >/dev/null 2>&1 ||
+      die "Node.js $latest doesn't run on this system ($out). Use Raspberry Pi OS Bookworm or newer (or Debian 12 / Ubuntu 22.04 or newer)."
+  fi
   NODE_BIN="$WORK/node/bin/node"
   NEW_NODE=1
 }
@@ -287,6 +313,7 @@ version_older() {
 check_app_version() {
   local new_version="$1" old_version
   old_version="$(installed_version)"
+  OLD_VERSION="$old_version"
   if [ "$old_version" = "$new_version" ]; then
     say "WLED Conductor $new_version is already installed"
     return
@@ -299,24 +326,37 @@ check_app_version() {
 }
 
 # Puts everything downloaded into place. Nothing installed is changed before this point.
+# Puts everything downloaded into place. Nothing installed is changed before this point. The copies it
+# replaces are kept as app.old and node.old until the new ones have started.
 put_in_place() {
   move_source_install
   mkdir -p "$PREFIX"
+  rm -rf "$PREFIX/node.old" "$PREFIX/app.old"
   if [ "$NEW_NODE" = 1 ]; then
-    rm -rf "$PREFIX/node.old"
     if [ -d "$PREFIX/node" ]; then mv "$PREFIX/node" "$PREFIX/node.old"; fi
     mv "$WORK/node" "$PREFIX/node"
-    rm -rf "$PREFIX/node.old"
     RESTART=1
   fi
   if [ "$NEW_APP" = 1 ]; then
     chmod -R u=rwX,go=rX "$WORK/app"
-    rm -rf "$PREFIX/app.old"
     if [ -d "$PREFIX/app" ]; then mv "$PREFIX/app" "$PREFIX/app.old"; fi
     mv "$WORK/app" "$PREFIX/app"
-    rm -rf "$PREFIX/app.old"
     RESTART=1
   fi
+}
+
+# Puts back the copies put_in_place replaced and starts them again. Fails if there is nothing to go back to.
+roll_back() {
+  [ -d "$PREFIX/app.old" ] || [ -d "$PREFIX/node.old" ] || return 1
+  systemctl stop wled-conductor 2>/dev/null || true
+  local dir
+  for dir in app node; do
+    if [ -d "$PREFIX/$dir.old" ]; then
+      rm -rf "${PREFIX:?}/$dir"
+      mv "$PREFIX/$dir.old" "$PREFIX/$dir"
+    fi
+  done
+  systemctl restart wled-conductor
 }
 
 write_unit() {
@@ -386,18 +426,22 @@ wait_for_clock() {
   [ -e /proc/device-tree/model ] && grep -qa "Raspberry Pi" /proc/device-tree/model || return 0
   systemctl is-active --quiet systemd-timesyncd 2>/dev/null || return 0
   systemctl cat systemd-time-wait-sync.service >/dev/null 2>&1 || return 0
-  if [ ! -e "$WAIT_SYNC_DROPIN" ]; then
-    if systemctl is-enabled --quiet systemd-time-wait-sync.service 2>/dev/null; then return 0; fi
+  [ ! -e "$WAIT_SYNC_DROPIN" ] || return 0
+  local enabled_here=""
+  if ! systemctl is-enabled --quiet systemd-time-wait-sync.service 2>/dev/null; then
     say "Turning on waiting for the clock at startup (at most 2 minutes)"
-    mkdir -p "$(dirname "$WAIT_SYNC_DROPIN")"
-    printf '%s\n' "# Added by the WLED Conductor installer: wait at most 2 minutes for the clock," \
-      "# so the Pi still starts up on a network without internet." "[Service]" "TimeoutStartSec=2min" >"$WAIT_SYNC_DROPIN"
-    systemctl daemon-reload
-    systemctl enable --quiet systemd-time-wait-sync.service
+    enabled_here="# The installer also turned this service on (and --uninstall turns it off again)."
+  else
+    say "Limiting the wait for the clock at startup to 2 minutes"
   fi
+  mkdir -p "$(dirname "$WAIT_SYNC_DROPIN")"
+  printf '%s\n' "# Added by the WLED Conductor installer: wait at most 2 minutes for the clock," \
+    "# so the Pi still starts up on a network without internet." ${enabled_here:+"$enabled_here"} \
+    "[Service]" "TimeoutStartSec=2min" >"$WAIT_SYNC_DROPIN"
+  systemctl daemon-reload
+  if [ -n "$enabled_here" ]; then systemctl enable --quiet systemd-time-wait-sync.service; fi
 }
 
-# The port from the settings file, then from "systemctl edit" overrides, then the default.
 # A setting from the settings file, then from "systemctl edit" overrides; empty if it isn't set.
 setting() {
   local value
@@ -442,16 +486,21 @@ settings_changed() {
   return 1
 }
 
+# Is the port used by something other than the running conductor?
+port_taken() {
+  command -v ss >/dev/null || return 1
+  local out pid
+  out="$(ss -Hltnp "sport = :$1" 2>/dev/null || true)"
+  [ -n "$out" ] || return 1
+  pid="$(systemctl show -p MainPID --value wled-conductor 2>/dev/null || true)"
+  if [ -n "$pid" ] && [ "$pid" != 0 ] && printf '%s\n' "$out" | grep -q "pid=$pid,"; then return 1; fi
+  return 0
+}
+
 start_service() {
-  local port="$1"
   systemctl daemon-reload
   systemctl enable --quiet wled-conductor
-  if ! systemctl is-active --quiet wled-conductor; then
-    if command -v ss >/dev/null && [ -n "$(ss -Hltn "sport = :$port" 2>/dev/null)" ]; then
-      die "Another program is already using port $port. Pick another port: add PORT=8081 (say) to $ENV_FILE, then run this again."
-    fi
-    RESTART=1
-  fi
+  if ! systemctl is-active --quiet wled-conductor; then RESTART=1; fi
   if [ "$RESTART" = 0 ] && settings_changed; then
     say "Your settings changed since WLED Conductor started"
     RESTART=1
@@ -462,22 +511,19 @@ start_service() {
   fi
 }
 
+# Waits for the conductor to answer on its port; with a version, it has to be that version.
 wait_until_running() {
-  local port="$1" want="$2" host health="" i
+  local port="$1" want="${2:-}" host health="" i
   host="$(check_host)"
   for i in $(seq 1 60); do
-    if health="$(curl -fsS --max-time 2 "http://$host:$port/api/health" 2>/dev/null)"; then break; fi
-    health=""
+    if health="$(curl -fsS --max-time 2 "http://$host:$port/api/health" 2>/dev/null)"; then
+      case "$health" in
+        *"\"version\":\"$want"*) return 0 ;;
+      esac
+    fi
     sleep 1
   done
-  if [ -z "$health" ]; then
-    journalctl -u wled-conductor -n 30 --no-pager >&2 || true
-    die "WLED Conductor didn't start (its last log lines are above). See them all with: journalctl -u wled-conductor"
-  fi
-  case "$health" in
-    *"\"version\":\"$want\""*) ;;
-    *) warn "Something answered on port $port, but it isn't WLED Conductor $want: $health" ;;
-  esac
+  return 1
 }
 
 print_done() {
@@ -505,14 +551,18 @@ uninstall() {
   systemctl disable --now --quiet wled-conductor 2>/dev/null || true
   rm -f "$UNIT"
   if [ -e "$WAIT_SYNC_DROPIN" ]; then
+    if grep -q "also turned this service on" "$WAIT_SYNC_DROPIN"; then
+      systemctl disable --quiet systemd-time-wait-sync.service 2>/dev/null || true
+    fi
     rm -f "$WAIT_SYNC_DROPIN"
     rmdir "$(dirname "$WAIT_SYNC_DROPIN")" 2>/dev/null || true
-    systemctl disable --quiet systemd-time-wait-sync.service 2>/dev/null || true
   fi
   if is_source_install; then
     warn "Left the copy built from source in $PREFIX alone. To delete it: sudo rm -rf $PREFIX"
   else
-    rm -rf "$PREFIX"
+    # Only what the installer put there.
+    rm -rf "$PREFIX/app" "$PREFIX/node" "$PREFIX/app.old" "$PREFIX/node.old"
+    rmdir "$PREFIX" 2>/dev/null || warn "Left $PREFIX in place, because it has other files in it."
   fi
   systemctl daemon-reload
   say "WLED Conductor is removed. Your setup and settings are still here, in case you install it again:"
@@ -532,6 +582,7 @@ main() {
     return
   fi
   check_system
+  check_prefix
   # Next to $PREFIX, on the same disk, so the new files can be moved into place in one step.
   WORK="$(mktemp -d "$(dirname "$PREFIX")/.wled-conductor-install.XXXXXX")"
   trap cleanup EXIT
@@ -539,12 +590,24 @@ main() {
   local version port
   version="$(fetch_release)"
   check_app_version "$version"
+  port="$(configured_port)"
+  if port_taken "$port"; then
+    die "Another program is already using port $port. Pick another port: add PORT=8081 (say) to $ENV_FILE, then run this again."
+  fi
   put_in_place
   write_unit
   wait_for_clock
-  port="$(configured_port)"
-  start_service "$port"
-  wait_until_running "$port" "$version"
+  start_service
+  if ! wait_until_running "$port" "$version"; then
+    journalctl -u wled-conductor -n 30 --no-pager >&2 || true
+    if roll_back && wait_until_running "$port" "$OLD_VERSION"; then
+      rm -rf "$PREFIX/app.old" "$PREFIX/node.old"
+      die "WLED Conductor $version didn't start (its last log lines are above), so ${OLD_VERSION:-the copy that was installed before} is running again."
+    fi
+    die "WLED Conductor didn't start on port $port (its last log lines are above). See them all with: journalctl -u wled-conductor
+To install it again from scratch, run the installer with --uninstall, then without it: your setup is kept."
+  fi
+  rm -rf "$PREFIX/app.old" "$PREFIX/node.old"
   print_done "$port" "$version"
 }
 

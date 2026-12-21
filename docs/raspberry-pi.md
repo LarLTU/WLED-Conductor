@@ -23,7 +23,8 @@ A Raspberry Pi is a good home for the conductor: it's small, quiet, uses very li
 | Raspberry Pi 5, Pi 4, Pi 400 | Yes |
 | Raspberry Pi 3 Model B, B+ or A+ | Yes |
 | Raspberry Pi Zero 2 W | Yes (Wi-Fi only, so keep it close to the router) |
-| Raspberry Pi 1, Pi 2, Zero, Zero W | No: they can only run 32-bit systems |
+| Raspberry Pi 1, Zero, Zero W, and the Pi 2 up to version 1.1 | No: they can only run 32-bit systems |
+| Raspberry Pi 2 version 1.2 | Probably, with a 64-bit system (it has the Pi 3's processor), but it hasn't been tried |
 
 Any amount of memory is enough: the conductor uses about 100 MB, so even the 512 MB of a Zero 2 W or a Pi 3 A+ will do. It doesn't need a fast Pi either, because it only sends small commands to the controllers.
 
@@ -119,7 +120,7 @@ Run the install command again:
 curl -fsSL https://raw.githubusercontent.com/LarLTU/WLED-Conductor/main/scripts/install.sh | sudo bash
 ```
 
-It updates WLED Conductor to the newest release, and Node.js to its newest version, and restarts the conductor if anything changed (the lights stay on the current look for the few seconds that takes). Your setup and settings stay as they are. Read the [changelog](../CHANGELOG.md) before moving to a new major version (2.0 and so on).
+It updates WLED Conductor to the newest release, and Node.js to its newest version, and restarts the conductor if anything changed (the lights stay on the current look for the few seconds that takes). If the new version doesn't start, it puts the one you had back. Your setup and settings stay as they are, and if you changed `/etc/wled-conductor.env` without restarting, this picks up the change. Read the [changelog](../CHANGELOG.md) before moving to a new major version (2.0 and so on).
 
 To install a particular release instead, for example to go back to an earlier one:
 
