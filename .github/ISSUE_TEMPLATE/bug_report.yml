@@ -37,7 +37,8 @@ body:
         - Docker
         - Unraid
         - Synology / other NAS
-        - Raspberry Pi or Linux without Docker
+        - Raspberry Pi or Linux, with the installer
+        - Raspberry Pi or Linux, built from source
         - Other
     validations:
       required: true

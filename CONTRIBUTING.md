@@ -39,6 +39,8 @@ npm test          # unit and API tests (node:test)
 npm run test:e2e  # build, then browser tests of the UI (Playwright)
 ```
 
+CI also packages the app (`npm run build && npm run package`) and runs `scripts/install.sh` on amd64 and arm64 runners: it installs, updates and removes the app there and checks it answers. Don't run the installer on your own computer: it installs a system service with discovery on.
+
 The browser tests start their own fake controllers (on :9301 and :9302, not advertised) and the app (on :8790) with an empty setup in a temporary folder and discovery off, so they never touch real controllers. The first time, install the browser with `npx playwright install --only-shell chromium`.
 
 `npm run screenshots` re-takes the README screenshots in `docs/screenshots/` the same way, against three fake controllers.
@@ -57,7 +59,8 @@ web/               Preact UI (Vite)
 tools/             fake WLED controllers, screenshot script
 test/              unit and API tests (node:test)
 e2e/               browser tests (Playwright)
-deploy/            systemd unit
+deploy/            systemd unit for a copy built from source
+scripts/           dev runner, release packaging (package.sh) and the Linux / Raspberry Pi installer (install.sh)
 docs/              API reference, screenshots
 ```
 
@@ -82,4 +85,4 @@ Recent npm versions (the one that comes with current Node.js 24 and 26) only run
 
 1. Move the *Unreleased* notes in `CHANGELOG.md` under a new version heading, and set the same version in `package.json` (`npm version <x.y.z> --no-git-tag-version`).
 2. Commit, then tag and push: `git tag v<x.y.z> && git push origin main v<x.y.z>`.
-3. The *Docker image* workflow tests, builds and publishes `ghcr.io/larltu/wled-conductor` with the tags `<x.y.z>`, `<x.y>`, `<x>` and `latest`, and creates the GitHub release with the notes from the changelog.
+3. The *Docker image* workflow tests, builds and publishes `ghcr.io/larltu/wled-conductor` with the tags `<x.y.z>`, `<x.y>`, `<x>` and `latest`, and creates the GitHub release with the notes from the changelog. It attaches `wled-conductor.tar.gz` and its `.sha256`, which `scripts/install.sh` downloads (always from the newest release that isn't a pre-release), so the installer only picks up a new version once its release exists.

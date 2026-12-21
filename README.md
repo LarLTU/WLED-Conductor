@@ -25,7 +25,7 @@ It runs on anything that runs Docker or Node.js 22+: a Raspberry Pi, a mini PC, 
 ## Contents
 
 - [Features](#features)
-- [Install](#install): [Docker Compose](#docker-compose) · [Docker](#docker) · [Unraid](#unraid) · [Raspberry Pi / without Docker](#raspberry-pi--without-docker)
+- [Install](#install): [Docker Compose](#docker-compose) · [Docker](#docker) · [Unraid](#unraid) · [Raspberry Pi / Linux without Docker](#raspberry-pi--linux-without-docker) · [Build from source](#build-from-source)
 - [Your first show](#your-first-show)
 - [Updating and backups](#updating-and-backups)
 - [Configuration](#configuration)
@@ -73,7 +73,7 @@ It runs on anything that runs Docker or Node.js 22+: a Raspberry Pi, a mini PC, 
 
 ## Install
 
-You need one or more WLED controllers on your network, and a machine that stays on (the conductor has to be running for the show to run). Images are published for 64-bit machines (`amd64` and `arm64`); on a Raspberry Pi, use a 64-bit OS.
+You need one or more WLED controllers on your network, and a machine that stays on (the conductor has to be running for the show to run). Images are published for 64-bit machines (`amd64` and `arm64`). On a Raspberry Pi, use a 64-bit OS; the [one-line installer](#raspberry-pi--linux-without-docker) is the easiest way to set it up there.
 
 Releases are listed on the [Releases page](https://github.com/LarLTU/WLED-Conductor/releases). The image `ghcr.io/larltu/wled-conductor` has these tags:
 
@@ -124,9 +124,21 @@ docker run -d --name wled-conductor --network host --restart unless-stopped \
 
 Click **Apply**, then open the WebUI from the container's icon.
 
-### Raspberry Pi / without Docker
+### Raspberry Pi / Linux without Docker
 
-Needs Node.js 22 or newer (on Raspberry Pi OS, install it from [NodeSource](https://github.com/nodesource/distributions) or with `nvm`; the `nodejs` package in apt is usually too old) and git.
+On a Raspberry Pi 3, 4, 5 or Zero 2 W with Raspberry Pi OS (64-bit), or any other 64-bit Debian or Ubuntu machine, one command installs the conductor as a service that starts at boot:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LarLTU/WLED-Conductor/main/scripts/install.sh | sudo bash
+```
+
+It installs its own Node.js (from nodejs.org, so it doesn't matter which one the system has), the newest release, and a `wled-conductor` service that runs as an unprivileged user. Then open the address it shows, such as `http://raspberrypi.local:8080`. Run the same command again to update.
+
+The **[Raspberry Pi guide](docs/raspberry-pi.md)** covers what you need, preparing the SD card, settings (in `/etc/wled-conductor.env`), logs, backups and uninstalling.
+
+### Build from source
+
+For development, or a system the installer doesn't cover. Needs Node.js 22 or newer and git. To run it as a service with `deploy/wled-conductor.service`, Node.js has to be installed for the whole system (in `/usr/bin` or `/usr/local/bin`): the service can't use one installed with `nvm`, which lives in your home folder.
 
 ```bash
 sudo git clone https://github.com/LarLTU/WLED-Conductor.git /opt/wled-conductor && cd /opt/wled-conductor
@@ -137,9 +149,9 @@ sudo systemctl daemon-reload && sudo systemctl enable --now wled-conductor
 journalctl -u wled-conductor -f   # logs
 ```
 
-Data goes to `/var/lib/wled-conductor`. The service runs as an unprivileged dynamic user; to set `PASSWORD` or other options, run `sudo systemctl edit wled-conductor` and add `Environment=PASSWORD=…` under `[Service]`.
+Data goes to `/var/lib/wled-conductor`. The service runs as an unprivileged dynamic user; to set `PASSWORD` or other options, run `sudo systemctl edit wled-conductor` and add `Environment=PASSWORD=…` under `[Service]`. If you run the installer later, it moves this copy aside and keeps your setup and settings.
 
-On a Pi without a clock battery, also run `sudo systemctl enable systemd-time-wait-sync` so the conductor only starts once the clock is right. Fixed-time schedules use the machine's time zone (`timedatectl set-timezone America/New_York`) unless you pick one in Settings → Time zone.
+On a Pi without a clock battery, also run `sudo systemctl enable systemd-time-wait-sync` so the conductor only starts once the clock is right (the installer does this for you, with a 2-minute limit). Fixed-time schedules use the machine's time zone (`timedatectl set-timezone America/New_York`) unless you pick one in Settings → Time zone.
 
 ## Your first show
 
@@ -155,7 +167,7 @@ To try something in the WLED app during a show, press **Pause** first, otherwise
 
 ## Updating and backups
 
-**Docker Compose:** `docker compose pull && docker compose up -d`. **Docker / Unraid:** pull the image again and re-create the container (on Unraid: *Check for Updates*, then *Apply Update*). **Without Docker:** in `/opt/wled-conductor`, run `sudo git fetch --tags && sudo git checkout <new tag>`, then the `npm ci` / `build` / `prune` line from the install, then `sudo systemctl restart wled-conductor`.
+**Docker Compose:** `docker compose pull && docker compose up -d`. **Docker / Unraid:** pull the image again and re-create the container (on Unraid: *Check for Updates*, then *Apply Update*). **Raspberry Pi / installer:** run the install command again. **From source:** in `/opt/wled-conductor`, run `sudo git fetch --tags && sudo git checkout <new tag>`, then the `npm ci` / `build` / `prune` line from the install, then `sudo systemctl restart wled-conductor`.
 
 Read the [changelog](CHANGELOG.md) before moving to a new major version (2.0 and so on).
 
@@ -167,7 +179,7 @@ Everything the conductor knows lives in the data folder (`/data` in the containe
 |---|---|---|
 | `PORT` | `8080` | Web UI / API port |
 | `HOST` | `0.0.0.0` | Listen address |
-| `DATA_DIR` | `./data` (`/data` in Docker) | Where `conductor.json` and backups are stored |
+| `DATA_DIR` | `./data` (`/data` in Docker, `/var/lib/wled-conductor` with the installer) | Where `conductor.json` and backups are stored |
 | `DISCOVERY` | `true` | Set to `false` to turn off mDNS discovery |
 | `TZ` | system | Default time zone for fixed-time schedules and the times shown in the app. Settings → Time zone overrides it |
 | `LOG_LEVEL` | `warn` | Web server log level |
@@ -224,7 +236,7 @@ The group id is shown in the help text on the Settings page. Deleting a group re
 
 **"Request from another site refused" or a refused host name behind a reverse proxy.** Set `ALLOWED_HOSTS` to the domain name you use (and `ALLOWED_ORIGINS` if the proxy rewrites the `Host` header). See [Configuration](#configuration).
 
-**Forgot the password.** It's the `PASSWORD` setting of the container or service. Change it and restart; everyone is signed out.
+**Forgot the password.** It's the `PASSWORD` setting of the container or service (in `/etc/wled-conductor.env` if you used the installer). Change it and restart; everyone is signed out.
 
 Still stuck? [Open an issue](https://github.com/LarLTU/WLED-Conductor/issues/new/choose) with your WLED versions, how you installed the conductor, and the relevant part of the Activity tab or `docker logs`.
 

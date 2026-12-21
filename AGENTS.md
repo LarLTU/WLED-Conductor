@@ -10,6 +10,7 @@ Assume the network has real WLED controllers on it.
   It only keeps the app from finding controllers on its own: the subnet scan, add-by-IP, probe and setup import
   still reach any address. Never point them at anything but the 127.0.0.1 fakes.
 - Don't run plain `npm run dev` or `npm start`: they have mDNS discovery on and keep state in `./data`.
+- Don't run `scripts/install.sh` on this machine: it installs a system service with discovery on. CI tests it (the `installer` job).
   `npm run mock` on its own announces the fake controllers to the whole network.
 - Never send HTTP or WebSocket commands to a real controller's address, and never point a test at one.
   Anything that sends commands to controllers needs a test against the fakes (`test/conductor.test.ts`, `test/api.test.ts`).
