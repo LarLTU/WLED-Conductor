@@ -56,6 +56,28 @@ async function waitFor(url: string) {
   }
 }
 
+/** Wait until the app sees every one of these controllers online. */
+async function allOnline(ids: string[]) {
+  const until = Date.now() + 30_000;
+  for (;;) {
+    const snap = await api<{ statuses: Record<string, { online?: boolean }> }>('GET', '/api/snapshot');
+    if (ids.every((id) => snap.statuses[id]?.online)) return;
+    if (Date.now() > until) throw new Error("The fake controllers didn't all come online");
+    await sleep(200);
+  }
+}
+
+/** Wait for a fake controller to restart: stop answering, then answer again. */
+async function restartOf(port: number) {
+  const up = () => fetch(`http://127.0.0.1:${port}/json/info`).then((r) => r.ok, () => false);
+  const until = Date.now() + 15_000;
+  while (await up()) {
+    if (Date.now() > until) throw new Error(`The fake controller on ${port} didn't restart`);
+    await sleep(100);
+  }
+  await waitFor(`http://127.0.0.1:${port}/json/info`);
+}
+
 async function api<T = any>(method: string, p: string, body?: unknown): Promise<T> {
   const res = await fetch(APP + p, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   if (!res.ok) throw new Error(`${method} ${p}: ${res.status} ${await res.text()}`);
@@ -101,12 +123,18 @@ function healthHours(kind: 'good' | 'fair' | 'weak', restartsAt: number[]) {
   return { hours, reboots: restartsAt.map((i) => now - i * HOUR + 20 * 60_000), weak: false };
 }
 
-/** Past shows for the Activity tab: one a night for the last few nights, sunset to sunrise. */
-function pastShows(groupId: string, controllers: { id: string; name: string }[]) {
+/**
+ * Past shows for the Activity tab: one a night for the last six nights that
+ * have ended, at tonight's show times moved back a day at a time (sunset and
+ * sunrise only move a minute or two a day).
+ */
+function pastShows(groupId: string, controllers: { id: string; name: string }[], tonight: { start: string; end: string }) {
   const shows = [];
-  for (let night = 6; night >= 1; night--) {
-    const start = new Date(`${nyDate(-night)}T16:${27 + night}:00-05:00`);
-    const end = new Date(`${nyDate(-night + 1)}T07:0${Math.min(9, 2 + night)}:00-05:00`);
+  const DAY = 24 * HOUR;
+  const nights = [1, 2, 3, 4, 5, 6, 7].filter((n) => Date.parse(tonight.end) - n * DAY < Date.now()).slice(0, 6).reverse();
+  for (const night of nights) {
+    const start = new Date(Date.parse(tonight.start) - night * DAY - night * 60_000);
+    const end = new Date(Date.parse(tonight.end) - night * DAY + night * 30_000);
     const byId: Record<string, { name: string; resyncs: number; offlineSec: number; outOfStepSec?: number; wh?: number }> = {};
     controllers.forEach((c, i) => {
       const trouble = night === 4 && i === 2;
@@ -145,13 +173,19 @@ try {
   for (let i = 0; i < 3; i++) ids.push((await api<{ id: string }>('POST', '/api/controllers', { host: `127.0.0.1:${MOCK_PORT + i}` })).id);
   for (const id of ids) await api('PATCH', `/api/controllers/${id}`, { volts: 12 });
   // The fakes start with WLED settings that would upset a show (UDP sync, a timer); fix them like a user would.
-  await sleep(1500);
+  await allOnline(ids);
+  const restarts: Promise<void>[] = [];
   for (const id of ids) {
     const found = await api<{ checks: { id: string; fix: string | null }[] } | null>('POST', `/api/controllers/${id}/check-settings`);
     const fixable = found?.checks.filter((c) => c.fix && c.id !== 'live').map((c) => c.id) ?? [];
-    if (fixable.length) await api('POST', `/api/controllers/${id}/fix-settings`, { checks: fixable });
+    if (fixable.length) {
+      await api('POST', `/api/controllers/${id}/fix-settings`, { checks: fixable });
+      restarts.push(restartOf(MOCK_PORT + ids.indexOf(id)));
+    }
   }
-  await sleep(4000); // they restart after a settings change
+  // They restart after a settings change: wait for them to go and come back.
+  await Promise.all(restarts);
+  await allOnline(ids);
   const group = await api<{ id: string }>('POST', '/api/groups', { name: 'Front yard' });
   await api('PATCH', `/api/groups/${group.id}`, { controllerIds: ids });
   await api('POST', `/api/groups/${group.id}/import-playlist`, { controllerId: ids[0], presetId: 6 });
@@ -172,6 +206,9 @@ try {
   await api('POST', `/api/groups/${group.id}/actions`, { action: 'next' });
   await sleep(2500); // let every controller report the new step
 
+  const tonight = (await api<{ nights: { start: string | null; end: string | null }[] }>('GET', `/api/groups/${group.id}/upcoming`)).nights[0];
+  if (!tonight?.start || !tonight.end) throw new Error('No show tonight to base the past shows on');
+
   // Stop the app, add a week of history, and start it again.
   const exited = new Promise((r) => app.once('exit', r));
   app.kill('SIGTERM');
@@ -179,7 +216,7 @@ try {
   const names = ['Mega Tree', 'Garage', 'Porch'];
   const file = path.join(data, 'conductor.json');
   const saved = JSON.parse(readFileSync(file, 'utf8'));
-  saved.history = pastShows(group.id, ids.map((id, i) => ({ id, name: saved.controllers.find((c: { id: string }) => c.id === id)?.name ?? names[i] })));
+  saved.history = pastShows(group.id, ids.map((id, i) => ({ id, name: saved.controllers.find((c: { id: string }) => c.id === id)?.name ?? names[i] })), { start: tonight.start, end: tonight.end });
   writeFileSync(file, JSON.stringify(saved, null, 2));
   writeFileSync(
     path.join(data, 'health.json'),
@@ -187,7 +224,8 @@ try {
   );
   app = startApp();
   await waitFor(`${APP}/api/health`);
-  await sleep(4000); // reconnect to the controllers and get back on the show
+  await allOnline(ids);
+  await sleep(2500); // get back on the show
 
   mkdirSync(OUT, { recursive: true });
   const browser = await chromium.launch();
@@ -254,7 +292,10 @@ try {
     await page.close();
   }
   await browser.close();
+} catch (err) {
+  console.error(err);
+  process.exitCode = 1;
 } finally {
   cleanup();
-  process.exit(0);
+  process.exit(process.exitCode ?? 0);
 }

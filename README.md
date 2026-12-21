@@ -4,7 +4,7 @@
   <p><strong>Run one light show across several <a href="https://kno.wled.ge">WLED</a> controllers, in sync, on a schedule.</strong></p>
   <p>
     <a href="https://github.com/LarLTU/WLED-Conductor/releases"><img src="https://img.shields.io/github/v/release/LarLTU/WLED-Conductor?color=f97316" alt="Latest release"></a>
-    <a href="https://github.com/LarLTU/WLED-Conductor/actions/workflows/docker.yml"><img src="https://img.shields.io/github/actions/workflow/status/LarLTU/WLED-Conductor/docker.yml?branch=main&label=tests" alt="Tests"></a>
+    <a href="https://github.com/LarLTU/WLED-Conductor/actions/workflows/docker.yml"><img src="https://img.shields.io/github/actions/workflow/status/LarLTU/WLED-Conductor/docker.yml?branch=main&label=build" alt="Build"></a>
     <a href="https://github.com/LarLTU/WLED-Conductor/pkgs/container/wled-conductor"><img src="https://img.shields.io/badge/docker-ghcr.io-2496ed?logo=docker&logoColor=white" alt="Docker image on ghcr.io"></a>
     <img src="https://img.shields.io/badge/runs%20on-Raspberry%20Pi%20%C2%B7%20Unraid%20%C2%B7%20Synology-c51a4a" alt="Runs on Raspberry Pi, Unraid and Synology">
     <a href="LICENSE"><img src="https://img.shields.io/github/license/LarLTU/WLED-Conductor" alt="MIT license"></a>
