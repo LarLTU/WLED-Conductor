@@ -142,7 +142,8 @@ check_system() {
   esac
 
   local model mem_kb free_kb
-  model="$(tr -d '\0' </proc/device-tree/model 2>/dev/null || true)"
+  model=""
+  if [ -r /proc/device-tree/model ]; then model="$(tr -d '\0' </proc/device-tree/model || true)"; fi
   if [ -n "$model" ]; then say "Found a $model"; fi
   mem_kb="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)"
   if [ "${mem_kb:-0}" -lt 350000 ]; then
@@ -301,13 +302,13 @@ installed_version() {
 version_older() {
   local a="${1%%-*}" b="${2%%-*}"
   if [ "$a" != "$b" ]; then
-    [ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | head -n 1)" = "$a" ]
+    [ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | sed -n 1p)" = "$a" ]
     return
   fi
   [ "$1" != "$2" ] || return 1
   case "$1" in *-*) ;; *) return 1 ;; esac
   case "$2" in *-*) ;; *) return 0 ;; esac
-  [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]
+  [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | sed -n 1p)" = "$1" ]
 }
 
 # Decides whether the downloaded release replaces the installed one.
@@ -445,10 +446,13 @@ wait_for_clock() {
 
 # A setting from the settings file, then from "systemctl edit" overrides; empty if it isn't set.
 setting() {
-  local value
-  value="$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" 2>/dev/null | tail -n 1 | tr -d "\"' \r")"
+  local value="" environment
+  if [ -f "$ENV_FILE" ]; then
+    value="$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" | tail -n 1 | tr -d "\"' \r")"
+  fi
   if [ -z "$value" ]; then
-    value="$(systemctl show wled-conductor -p Environment --value 2>/dev/null | tr ' ' '\n' | sed -n "s/^$1=//p" | tail -n 1)"
+    environment="$(systemctl show wled-conductor -p Environment --value 2>/dev/null || true)"
+    value="$(printf '%s\n' "$environment" | tr ' ' '\n' | sed -n "s/^$1=//p" | tail -n 1)"
   fi
   echo "$value"
 }
@@ -494,7 +498,7 @@ port_taken() {
   out="$(ss -Hltnp "sport = :$1" 2>/dev/null || true)"
   [ -n "$out" ] || return 1
   pid="$(systemctl show -p MainPID --value wled-conductor 2>/dev/null || true)"
-  if [ -n "$pid" ] && [ "$pid" != 0 ] && printf '%s\n' "$out" | grep -q "pid=$pid,"; then return 1; fi
+  if [ -n "$pid" ] && [ "$pid" != 0 ] && grep -q "pid=$pid," <<<"$out"; then return 1; fi
   return 0
 }
 
@@ -530,7 +534,8 @@ wait_until_running() {
 print_done() {
   local port="$1" version="$2" suffix="" ip
   if [ "$port" != 80 ]; then suffix=":$port"; fi
-  ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  ip="$(hostname -I 2>/dev/null || true)"
+  ip="${ip%% *}"
   echo
   say "WLED Conductor $version is running."
   echo
@@ -541,7 +546,9 @@ print_done() {
   echo "  Settings:  sudo nano $ENV_FILE   then: sudo systemctl restart wled-conductor"
   echo "  Logs:      journalctl -u wled-conductor -f"
   echo "  Update:    run the install command again"
-  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+  local firewall=""
+  if command -v ufw >/dev/null; then firewall="$(ufw status 2>/dev/null || true)"; fi
+  if [[ "$firewall" == *"Status: active"* ]]; then
     echo
     warn "The ufw firewall is on. To let other devices open the page: sudo ufw allow $port/tcp"
   fi
