@@ -6,8 +6,3 @@ data/
 test-results/
 playwright-report/
 release/
-
-# Private agent notes (kept in a separate private repo and linked in)
-/AGENTS.md
-/CLAUDE.md
-/TODO.md
