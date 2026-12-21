@@ -4,8 +4,11 @@
 #
 #   push to main      -> :edge and :sha-<commit>
 #   tag v1.2.3        -> :1.2.3, :1.2, :1, :latest, and a GitHub release with
-#                        the notes from CHANGELOG.md
+#                        the notes from CHANGELOG.md and wled-conductor.tar.gz
+#                        (the download scripts/install.sh installs)
 #   tag v1.3.0-rc.1   -> :1.3.0-rc.1 only, and a pre-release
+#
+# Every run also tests scripts/install.sh on amd64 and arm64.
 name: Docker image
 
 on:
@@ -56,6 +59,92 @@ jobs:
             playwright-report/
             test-results/
           retention-days: 7
+
+  package:
+    # The download scripts/install.sh installs: the built app and its runtime packages.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-download
+          path: release/
+          retention-days: 7
+
+  installer:
+    # Installs, updates and removes the app with scripts/install.sh, as on a Raspberry Pi
+    # (the arm64 runner) or a PC. There are no WLED controllers on these runners.
+    needs: package
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-download
+          path: release
+      - run: shellcheck scripts/install.sh scripts/package.sh
+      - name: Serve the download the way GitHub releases do
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          mkdir -p site/latest/download "site/download/v$version"
+          cp release/* site/latest/download/
+          cp release/* "site/download/v$version/"
+          (cd site && python3 -m http.server 8000 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          sleep 1
+      - name: Install the newest release
+        run: sudo WLEDC_RELEASES_URL=http://127.0.0.1:8000 scripts/install.sh
+      - name: Check that it runs, as its own user, and starts at boot
+        run: |
+          # GitHub runs these steps with bash -e, which stops at the first failing line.
+          version="$(node -p "require('./package.json').version")"
+          curl -fsS http://127.0.0.1:8080/api/health | grep -F "\"version\":\"$version\""
+          curl -fsS http://127.0.0.1:8080/ | grep -qi '<!doctype html>'
+          systemctl is-enabled wled-conductor
+          user="$(ps -o user= -p "$(systemctl show -p MainPID --value wled-conductor)")"
+          echo "runs as $user"
+          [ "$user" != root ]
+          sudo test -d /var/lib/private/wled-conductor
+          sudo test "$(stat -c %a /etc/wled-conductor.env)" = 600
+      - name: Running it again keeps the same version running
+        run: |
+          pid="$(systemctl show -p MainPID --value wled-conductor)"
+          version="$(node -p "require('./package.json').version")"
+          sudo WLEDC_RELEASES_URL=http://127.0.0.1:8000 scripts/install.sh --version "$version" | tee out.txt
+          grep -q "is already installed" out.txt
+          grep -q "Node.js .* is up to date" out.txt
+          [ "$(systemctl show -p MainPID --value wled-conductor)" = "$pid" ]
+      - name: Settings from /etc/wled-conductor.env are used
+        run: |
+          echo "PORT=8091" | sudo tee -a /etc/wled-conductor.env
+          sudo systemctl restart wled-conductor
+          sudo scripts/install.sh --file release/wled-conductor.tar.gz
+          curl -fsS http://127.0.0.1:8091/api/health
+      - name: A damaged download is refused
+        run: |
+          cp release/wled-conductor.tar.gz bad.tar.gz
+          echo "0000000000000000000000000000000000000000000000000000000000000000  wled-conductor.tar.gz" > bad.tar.gz.sha256
+          if sudo scripts/install.sh --file bad.tar.gz; then exit 1; fi
+          curl -fsS http://127.0.0.1:8091/api/health
+      - name: Uninstall keeps the setup
+        run: |
+          sudo scripts/install.sh --uninstall
+          if systemctl cat wled-conductor >/dev/null 2>&1; then exit 1; fi
+          [ ! -e /opt/wled-conductor ]
+          if curl -fsS --max-time 2 http://127.0.0.1:8091/api/health; then exit 1; fi
+          sudo test -s /var/lib/private/wled-conductor/activity.jsonl
+          sudo test -f /etc/wled-conductor.env
+      - if: failure()
+        run: sudo journalctl -u wled-conductor --no-pager -n 100 || true
 
   build:
     # Only publish an image (which auto-updating installs pull) when the tests pass.
@@ -108,14 +197,19 @@ jobs:
           cache-to: type=gha,mode=max
 
   release:
-    # A GitHub release for each version tag, once its image is published.
-    needs: build
+    # A GitHub release for each version tag, once its image is published, with the
+    # download for scripts/install.sh attached.
+    needs: [build, package, installer]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          name: release-download
+          path: release
       - name: Create the release from CHANGELOG.md
         env:
           GH_TOKEN: ${{ github.token }}
@@ -128,6 +222,8 @@ jobs:
             exit 1
           fi
           printf '\n**Docker image:** `ghcr.io/%s:%s`\n' "${GITHUB_REPOSITORY,,}" "$version" >> notes.md
+          printf '\n**Raspberry Pi or Linux without Docker:** `curl -fsSL https://raw.githubusercontent.com/%s/main/scripts/install.sh | sudo bash` (see [docs/raspberry-pi.md](https://github.com/%s/blob/main/docs/raspberry-pi.md))\n' "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY" >> notes.md
           prerelease=""
           case "$version" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "v$version" --notes-file notes.md $prerelease
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "v$version" --notes-file notes.md $prerelease \
+            release/wled-conductor.tar.gz release/wled-conductor.tar.gz.sha256
