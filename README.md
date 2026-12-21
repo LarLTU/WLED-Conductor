@@ -1,8 +1,15 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
-
-# WLED Conductor
-
-**Run one light show across several [WLED](https://kno.wled.ge) controllers, in sync, on a schedule.**
+<div align="center">
+  <img src="assets/icon.svg" width="128" height="128" alt="WLED Conductor logo: a conductor's baton and five colored lights">
+  <h1>WLED Conductor</h1>
+  <p><strong>Run one light show across several <a href="https://kno.wled.ge">WLED</a> controllers, in sync, on a schedule.</strong></p>
+  <p>
+    <a href="https://github.com/LarLTU/WLED-Conductor/releases"><img src="https://img.shields.io/github/v/release/LarLTU/WLED-Conductor?color=f97316" alt="Latest release"></a>
+    <a href="https://github.com/LarLTU/WLED-Conductor/actions/workflows/docker.yml"><img src="https://img.shields.io/github/actions/workflow/status/LarLTU/WLED-Conductor/docker.yml?branch=main&label=tests" alt="Tests"></a>
+    <a href="https://github.com/LarLTU/WLED-Conductor/pkgs/container/wled-conductor"><img src="https://img.shields.io/badge/docker-ghcr.io-2496ed?logo=docker&logoColor=white" alt="Docker image on ghcr.io"></a>
+    <img src="https://img.shields.io/badge/runs%20on-Raspberry%20Pi%20%C2%B7%20Unraid%20%C2%B7%20Synology-c51a4a" alt="Runs on Raspberry Pi, Unraid and Synology">
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/LarLTU/WLED-Conductor" alt="MIT license"></a>
+  </p>
+</div>
 
 You add your controllers, put them in a **show group**, and give the group a list of steps (a preset number and how long to show it). On a schedule, for example sunset to sunrise, the conductor sends every controller the same preset number at the same moment. If one of them reboots, loses power, or someone changes it in the WLED app, the conductor puts it back on the current step as soon as it reconnects.
 
@@ -16,7 +23,7 @@ It runs on anything that runs Docker or Node.js 22+: a Raspberry Pi, a mini PC, 
 </picture>
 
 <p>
-  <img src="docs/screenshots/controllers.png" width="68%" alt="The Controllers tab: each controller's live preset, colors, effect, brightness and firmware">
+  <img src="docs/screenshots/controllers.png" width="68%" alt="The Controllers tab: each controller's live preset, colors, effect, power use, firmware and Wi-Fi signal over the last 7 days">
   <img src="docs/screenshots/phone.png" width="27%" alt="The show on a phone">
 </p>
 
@@ -37,9 +44,9 @@ It runs on anything that runs Docker or Node.js 22+: a Raspberry Pi, a mini PC, 
 
 ## Features
 
-- **Add controllers** by IP or hostname, from mDNS auto-discovery, or with a subnet scan. A controller added by IP that turns up at a new address (a router change, an expired DHCP lease) is found again by its MAC address and followed there. If a different controller answers at its address, the conductor leaves that one alone until you say it's the replacement.
-- **Live status** for every controller over WLED's WebSocket: online/offline, current preset, effect, colors, brightness, firmware, LED count and estimated power use (with a note when WLED's brightness limiter is holding the lights back). It falls back to HTTP polling if the socket is unavailable.
-- **Shows**:
+- 🔌 **Add controllers** by IP or hostname, from mDNS auto-discovery, or with a subnet scan. A controller added by IP that turns up at a new address (a router change, an expired DHCP lease) is found again by its MAC address and followed there. If a different controller answers at its address, the conductor leaves that one alone until you say it's the replacement.
+- 📡 **Live status** for every controller over WLED's WebSocket: online/offline, current preset, effect, colors, brightness, firmware, LED count and estimated power use (with a note when WLED's brightness limiter is holding the lights back). It falls back to HTTP polling if the socket is unavailable.
+- 🎄 **Shows**:
   - Ordered steps (preset + duration), built by hand or **imported from an existing WLED playlist preset**.
   - **Seasons**: give a group its own steps for Halloween, Christmas or any other yearly date range. On other dates it plays the everyday steps. A season can also have its **own show times** (for example, later nights on Christmas Eve), with or without its own steps; a season with only times keeps the steps that would play anyway (another season's, or the everyday steps). A show that runs past midnight keeps the steps it started with.
   - Schedules: sunset → sunrise with minute offsets, sunset → a set stop time (a curfew such as 23:00), fixed daily times (runs past midnight), always on, or manual only.
@@ -49,27 +56,34 @@ It runs on anything that runs Docker or Node.js 22+: a Raspberry Pi, a mini PC, 
   - A **time zone** setting for set times, in case the server's own zone is wrong.
   - When the show ends, turn everything off or run a preset (e.g. your "Off" preset).
   - Positions are computed from the show's start time, so restarting the conductor resumes on the right step instead of starting over.
-- **Automatic re-sync**: a controller that drifts (rebooted, turned off, changed by hand) is put back on the current step. Each controller is re-synced at most once every *N* seconds (default 10).
-- **Transport controls**: Prev, Next, jump to a step, Restart, Pause, Stop, and Start show now.
-- **Rehearsal**: play every step of the show (or of a season) for a few seconds each on all controllers, to check each preset on every prop in daylight. Afterwards the show carries on where it would have been, or the lights go off.
-- **Pause for testing**: any manual change puts the group **on hold**, so the conductor won't undo it while you test. Hold ends when you press Resume, or by itself when the next scheduled show starts, so a forgotten pause never costs a night. You can also have a pause end on its own after 15 minutes to 8 hours, counted from the last change; this is the way to do it with the *Always* or *Manual* schedules, which have no next show.
-- **Master brightness** for the whole group, applied on top of every preset.
-- **Preset matrix** listing which preset numbers exist on which controller. Steps flag presets that are missing on a controller.
+
+  <img src="docs/screenshots/nights.png" width="400" alt="The next 14 nights: each night's start and stop time, a season with its own times, a skipped night and a night that runs later">
+- 🔁 **Automatic re-sync**: a controller that drifts (rebooted, turned off, changed by hand) is put back on the current step. Each controller is re-synced at most once every *N* seconds (default 10).
+- ⏯️ **Transport controls**: Prev, Next, jump to a step, Restart, Pause, Stop, and Start show now.
+- 🎭 **Rehearsal**: play every step of the show (or of a season) for a few seconds each on all controllers, to check each preset on every prop in daylight. Afterwards the show carries on where it would have been, or the lights go off.
+- ⏸️ **Pause for testing**: any manual change puts the group **on hold**, so the conductor won't undo it while you test. Hold ends when you press Resume, or by itself when the next scheduled show starts, so a forgotten pause never costs a night. You can also have a pause end on its own after 15 minutes to 8 hours, counted from the last change; this is the way to do it with the *Always* or *Manual* schedules, which have no next show.
+- 🔆 **Master brightness** for the whole group, applied on top of every preset.
+- 🧮 **Preset matrix** listing which preset numbers exist on which controller. Steps flag presets that are missing on a controller.
   - **Copy a preset** from one controller to another (its look only; the target's segment layout is kept). The target's presets are backed up first.
   - **Compare a preset** across the group's controllers: effect, palette, colors, speed and segments side by side, with the differences marked.
   - **Preset numbering per controller**, for a controller whose presets are numbered differently: an offset (the roofline uses the show's number + 10) and single overrides (the show's 4 is the roofline's 17).
-- **Quick look**: push one effect, palette and colors to every segment of every controller in a group, for checking wiring.
-- **Controller health**: each controller card shows its Wi-Fi signal over the last 7 days, with restarts marked, its time online and frame rate (hover for each hour). A signal that stays weak, or a controller that restarts three times in 12 hours (often the power supply, a loose connection or water in a connector), is reported in the activity log and as an alert.
-- **WLED settings check**: each controller's own settings are read when it comes online and every few hours, and its card says when one can upset the show: UDP sync sending its changes to other controllers or following theirs, WLED's own timers switching presets, a running nightlight, realtime data (E1.31, DDP…) taking over, or lights that come on after a power cut. Most have a one-click fix; settings changes back up `cfg.json` first and restart the controller.
-- **Backups**: the conductor keeps copies of each controller's `presets.json` and `cfg.json`. It takes one when you add a controller, before every restore, once a day, and about a minute after presets are saved on the controller (at most once an hour). Unchanged files aren't stored again, and up to 30 of each are kept. You can download any copy, restore presets from it or from a file, or restore a controller's settings (`cfg.json`), which restarts it.
-- **Alerts** to your phone through [ntfy](https://ntfy.sh), a Telegram bot, a Discord webhook, or any JSON webhook (Home Assistant and others): when a controller is offline or out of step for a few minutes during a show, when a schedule can't run, and when something goes wrong in the conductor. Each problem is alerted once, also across a restart of the conductor, and again when it's fixed. Optionally a short report when each show ends.
+
+  <img src="docs/screenshots/presets.png" width="56%" alt="The preset matrix: each preset number and its name on every controller">
+  <img src="docs/screenshots/compare.png" width="40%" alt="Comparing preset 1 across three controllers, with the one different setting marked">
+- 👀 **Quick look**: push one effect, palette and colors to every segment of every controller in a group, for checking wiring.
+- 📶 **Controller health**: each controller card shows its Wi-Fi signal over the last 7 days, with restarts marked, its time online and frame rate (hover for each hour). A signal that stays weak, or a controller that restarts three times in 12 hours (often the power supply, a loose connection or water in a connector), is reported in the activity log and as an alert.
+- 🩺 **WLED settings check**: each controller's own settings are read when it comes online and every few hours, and its card says when one can upset the show: UDP sync sending its changes to other controllers or following theirs, WLED's own timers switching presets, a running nightlight, realtime data (E1.31, DDP…) taking over, or lights that come on after a power cut. Most have a one-click fix; settings changes back up `cfg.json` first and restart the controller.
+- 💾 **Backups**: the conductor keeps copies of each controller's `presets.json` and `cfg.json`. It takes one when you add a controller, before every restore, once a day, and about a minute after presets are saved on the controller (at most once an hour). Unchanged files aren't stored again, and up to 30 of each are kept. You can download any copy, restore presets from it or from a file, or restore a controller's settings (`cfg.json`), which restarts it.
+- 🔔 **Alerts** to your phone through [ntfy](https://ntfy.sh), a Telegram bot, a Discord webhook, or any JSON webhook (Home Assistant and others): when a controller is offline or out of step for a few minutes during a show, when a schedule can't run, and when something goes wrong in the conductor. Each problem is alerted once, also across a restart of the conductor, and again when it's fixed. Optionally a short report when each show ends.
   - **Telegram**: make a bot with [@BotFather](https://t.me/BotFather) (`/newbot`), paste its token under Settings → Alerts → Telegram, press Start in a chat with your new bot (or add it to a group), then press **Find chat ID**. Problems and the test alert make a sound; “fixed” messages and show reports arrive silently.
-- **Energy use**: WLED's own power estimate is added up for each show and controller, with totals and an approximate cost (set a price per kWh in Settings) on the Activity tab. WLED only reports it with its brightness limiter turned on; set each controller's LED voltage under Controllers → Edit.
-- **Home Assistant / MQTT**: each group appears in Home Assistant as a device with a Show switch, Pause / Resume / Next / Lights off buttons and status sensors (MQTT discovery), so the show can follow presence, a wall switch or an automation. See [Home Assistant / MQTT](#home-assistant--mqtt).
-- **Setup file**: download your whole setup (controllers, groups, shows, schedules, settings) from Settings and import it on another machine.
-- **Optional password** (`PASSWORD`), and a host allow-list that blocks DNS-rebinding attacks.
-- **Recent shows** on the Activity tab: when each show ran, and per controller how long it was offline, how long it was out of step (e.g. a missing preset) and how often it had to be put back on the show.
-- **Activity log** of scene changes, re-syncs and connection events, kept across restarts.
+- ⚡ **Energy use**: WLED's own power estimate is added up for each show and controller, with totals and an approximate cost (set a price per kWh in Settings) on the Activity tab. WLED only reports it with its brightness limiter turned on; set each controller's LED voltage under Controllers → Edit.
+- 🏠 **Home Assistant / MQTT**: each group appears in Home Assistant as a device with a Show switch, Pause / Resume / Next / Lights off buttons and status sensors (MQTT discovery), so the show can follow presence, a wall switch or an automation. See [Home Assistant / MQTT](#home-assistant--mqtt).
+- 📦 **Setup file**: download your whole setup (controllers, groups, shows, schedules, settings) from Settings and import it on another machine.
+- 🔒 **Optional password** (`PASSWORD`), and a host allow-list that blocks DNS-rebinding attacks.
+- 📊 **Recent shows** on the Activity tab: when each show ran, and per controller how long it was offline, how long it was out of step (e.g. a missing preset) and how often it had to be put back on the show.
+
+  <img src="docs/screenshots/activity.png" width="720" alt="Recent shows on the Activity tab, with energy use and cost per night and a night when one controller was offline">
+- 📝 **Activity log** of scene changes, re-syncs and connection events, kept across restarts.
 
 ## Install
 
@@ -316,10 +330,6 @@ Still stuck? [Open an issue](https://github.com/LarLTU/WLED-Conductor/issues/new
 ## Contributing
 
 Bug reports, ideas and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to run it locally with fake controllers, and [SECURITY.md](SECURITY.md) to report a security problem privately.
-
-## Credits
-
-WLED Conductor is made by Larry Sinkevicius.
 
 ## License
 
