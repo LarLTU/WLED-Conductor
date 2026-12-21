@@ -3,7 +3,7 @@
 Thanks for helping. Bug reports, ideas and pull requests are all welcome.
 
 - **Bugs**: [open an issue](https://github.com/LarLTU/WLED-Conductor/issues/new/choose) with your WLED versions, how you run the conductor (Docker, Unraid, Pi…) and the relevant part of the Activity tab or the logs.
-- **Ideas and questions**: start a [discussion](https://github.com/LarLTU/WLED-Conductor/discussions).
+- **Ideas and questions**: start a [discussion](https://github.com/LarLTU/WLED-Conductor/discussions). Ideas already on the list are in [TODO.md](TODO.md).
 - **Security problems**: see [SECURITY.md](SECURITY.md); please don't open a public issue.
 - **Pull requests**: for anything larger than a small fix, open an issue first so we can agree on the approach.
 

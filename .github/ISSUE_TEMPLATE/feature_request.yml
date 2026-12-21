@@ -4,7 +4,7 @@ labels: [enhancement]
 body:
   - type: markdown
     attributes:
-      value: Please check the [open feature requests](https://github.com/LarLTU/WLED-Conductor/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement) and [discussions](https://github.com/LarLTU/WLED-Conductor/discussions) first, in case your idea is already there.
+      value: Ideas already planned are listed in [TODO.md](https://github.com/LarLTU/WLED-Conductor/blob/main/TODO.md). Please also check the [open feature requests](https://github.com/LarLTU/WLED-Conductor/issues?q=is%3Aissue+is%3Aopen+label%3Aenhancement) and [discussions](https://github.com/LarLTU/WLED-Conductor/discussions), in case your idea is already there.
   - type: textarea
     id: problem
     attributes:
