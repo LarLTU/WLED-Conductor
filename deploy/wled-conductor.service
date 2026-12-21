@@ -1,5 +1,6 @@
 # systemd unit for running WLED Conductor directly on a small Linux machine
-# (Raspberry Pi, mini PC, ...). See README.md "Run without Docker".
+# from a copy built from source. See README.md "Build from source".
+# (scripts/install.sh writes its own unit, for the ready-built release.)
 [Unit]
 Description=WLED Conductor
 # Wait for the network and, where available, for the clock to be synced: a Pi
