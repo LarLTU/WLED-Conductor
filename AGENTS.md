@@ -35,5 +35,5 @@ Assume the network has real WLED controllers on it.
   ("Add Telegram as an alert format"). No Co-Authored-By trailers or other AI attribution.
 - Don't merge Dependabot PRs on GitHub. Apply the update in your own commit (see CONTRIBUTING.md).
 - A push to `main` publishes `ghcr.io/larltu/wled-conductor:edge`, which gives a new image **without** a release.
-  A `v*` tag publishes `:latest` and a public GitHub release, so tag only when the maintainer explicitly asks for a release
+  A `v*` tag publishes `:latest` and a public GitHub release (a pre-release tag such as `v1.3.0-rc.1` gets only its own tag and a pre-release), so tag only when the maintainer explicitly asks for a release
   (CONTRIBUTING.md § Releasing).
