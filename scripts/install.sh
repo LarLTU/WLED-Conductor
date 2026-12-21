@@ -21,6 +21,8 @@
 #
 # Everything runs from main() on the last line, so a download cut off halfway does nothing.
 set -euo pipefail
+# Also stop on errors inside $(...).
+shopt -s inherit_errexit
 
 REPO="LarLTU/WLED-Conductor"
 NODE_MAJOR=26
@@ -38,6 +40,9 @@ UNINSTALL=0
 WORK=""
 NODE_ARCH=""
 RESTART=0
+NODE_BIN=""
+NEW_NODE=0
+NEW_APP=0
 
 say() { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mWarning:\033[0m %s\n' "$*" >&2; }
@@ -59,6 +64,13 @@ Installs or updates WLED Conductor. Run it again to update.
 When piping it from curl, put the options after "bash -s --":
   curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | sudo bash -s -- --version 1.2.0
 EOF
+}
+
+# Downloads $1 to $2; fails unless the server answered 200. Sets FETCH_CODE (000: no answer).
+fetch() {
+  local rc=0
+  FETCH_CODE="$(curl -L --retry 3 --connect-timeout 20 "${3:--sS}" -w '%{http_code}' -o "$2" "$1")" || rc=$?
+  [ "$rc" -eq 0 ] && [ "$FETCH_CODE" = 200 ]
 }
 
 cleanup() {
@@ -122,9 +134,11 @@ check_system() {
   case "$(dpkg --print-architecture 2>/dev/null || true)" in
     armhf | armel | i386) too_old_32bit ;;
   esac
-  if ldd --version 2>&1 | grep -qi musl; then
-    die "This system uses musl (Alpine?), which the Node.js from nodejs.org doesn't run on. Use Docker instead."
-  fi
+  local libc
+  libc="$(ldd --version 2>&1 || true)"
+  case "$libc" in
+    *musl* | *MUSL*) die "This system uses musl (Alpine?), which the Node.js from nodejs.org doesn't run on. Use Docker instead." ;;
+  esac
 
   local model mem_kb free_kb
   model="$(tr -d '\0' </proc/device-tree/model 2>/dev/null || true)"
@@ -133,39 +147,52 @@ check_system() {
   if [ "${mem_kb:-0}" -lt 350000 ]; then
     warn "This machine has only $((mem_kb / 1024)) MB of memory. WLED Conductor needs about 100 MB; close other programs if it runs slowly."
   fi
-  mkdir -p "$PREFIX"
-  free_kb="$(df -Pk "$PREFIX" | awk 'NR == 2 {print $4}')"
+  mkdir -p "$(dirname "$PREFIX")"
+  free_kb="$(df -Pk "$(dirname "$PREFIX")" | awk 'NR == 2 {print $4}')"
   if [ "${free_kb:-0}" -lt 400000 ]; then
-    die "Not enough free space: the installer needs about 400 MB in $PREFIX, and there is $((free_kb / 1024)) MB."
+    if [ -x "$PREFIX/node/bin/node" ]; then
+      warn "Only $((free_kb / 1024)) MB of space is free. An update with a new Node.js needs about 400 MB."
+    else
+      die "Not enough free space: the installer needs about 400 MB in $(dirname "$PREFIX"), and there is $((free_kb / 1024)) MB."
+    fi
   fi
 }
 
 # Earlier versions of the README had you clone the repository into /opt/wled-conductor and build it there.
+is_source_install() {
+  [ -e "$PREFIX/.git" ] || [ -f "$PREFIX/package.json" ]
+}
+
+# Moves such a copy aside. Only called once everything new has been downloaded and checked.
 move_source_install() {
-  if [ -e "$PREFIX/.git" ] || [ -f "$PREFIX/package.json" ]; then
+  if is_source_install; then
     local backup
     backup="$PREFIX.source-$(date +%Y%m%d-%H%M%S)"
     say "Moving the copy built from source in $PREFIX to $backup (your setup in /var/lib/wled-conductor stays where it is)"
     systemctl stop wled-conductor 2>/dev/null || true
     mv "$PREFIX" "$backup"
-    mkdir -p "$PREFIX"
     RESTART=1
   fi
 }
 
-install_node() {
+# Downloads Node.js into $WORK/node if this machine doesn't have the newest one yet; sets NODE_BIN to
+# the node program to use for the rest of the install.
+prepare_node() {
   local base="$NODE_DIST_URL/latest-v$NODE_MAJOR.x"
-  local current="" sums line name hash latest folder
-  if [ -x "$PREFIX/node/bin/node" ]; then current="$("$PREFIX/node/bin/node" --version 2>/dev/null || true)"; fi
+  local current="" line name hash latest folder
+  if [ -x "$PREFIX/node/bin/node" ]; then
+    current="$("$PREFIX/node/bin/node" --version 2>/dev/null || true)"
+    if [ -n "$current" ]; then NODE_BIN="$PREFIX/node/bin/node"; fi
+  fi
 
-  if ! sums="$(curl -fsSL --retry 3 "$base/SHASUMS256.txt")"; then
+  if ! fetch "$base/SHASUMS256.txt" "$WORK/SHASUMS256.txt"; then
     if [ -n "$current" ]; then
       warn "Couldn't reach nodejs.org to check for a Node.js update; keeping Node.js $current."
       return
     fi
-    die "Couldn't reach nodejs.org to download Node.js. Is this machine online?"
+    die "Couldn't reach nodejs.org to download Node.js (HTTP $FETCH_CODE). Is this machine online?"
   fi
-  line="$(printf '%s\n' "$sums" | grep -E "  node-v[0-9]+\.[0-9]+\.[0-9]+-linux-$NODE_ARCH\.tar\.gz\$" | head -n 1 || true)"
+  line="$(grep -E "  node-v[0-9]+\.[0-9]+\.[0-9]+-linux-$NODE_ARCH\.tar\.gz\$" "$WORK/SHASUMS256.txt" | head -n 1 || true)"
   [ -n "$line" ] || die "nodejs.org has no Node.js $NODE_MAJOR for linux-$NODE_ARCH."
   name="${line##* }"
   hash="${line%% *}"
@@ -178,23 +205,21 @@ install_node() {
     return
   fi
   say "Downloading Node.js $latest"
-  curl -fL --retry 3 --progress-bar -o "$WORK/$name" "$base/$name" || die "Couldn't download Node.js from $base/$name"
+  fetch "$base/$name" "$WORK/$name" --progress-bar || die "Couldn't download Node.js from $base/$name (HTTP $FETCH_CODE)"
   [ "$(sha256sum "$WORK/$name" | cut -d ' ' -f 1)" = "$hash" ] || die "The Node.js download is damaged (its checksum doesn't match). Try again."
   mkdir -p "$WORK/node"
   # Only the node program itself (and its license): the app brings its own packages, so npm isn't needed.
-  tar -xzf "$WORK/$name" -C "$WORK/node" --strip-components=1 --no-same-owner "$folder/bin/node" "$folder/LICENSE"
+  tar -xzf "$WORK/$name" -C "$WORK/node" --strip-components=1 --no-same-owner "$folder/bin/node" "$folder/LICENSE" ||
+    die "Couldn't unpack Node.js. Is the SD card full?"
   rm -f "$WORK/$name"
   "$WORK/node/bin/node" --version >/dev/null 2>&1 ||
     die "Node.js $latest doesn't run on this system, which is probably too old. Use Raspberry Pi OS Bookworm or newer (or Debian 12 / Ubuntu 22.04 or newer)."
-
-  rm -rf "$PREFIX/node.old"
-  if [ -d "$PREFIX/node" ]; then mv "$PREFIX/node" "$PREFIX/node.old"; fi
-  mv "$WORK/node" "$PREFIX/node"
-  rm -rf "$PREFIX/node.old"
-  RESTART=1
+  NODE_BIN="$WORK/node/bin/node"
+  NEW_NODE=1
 }
 
 # Prints the version of the release it unpacked into $WORK/app.
+# Downloads (or takes the --file), checks and unpacks the release into $WORK/app, and prints its version.
 fetch_release() {
   local tarball sumfile url expected
   if [ -n "$FILE" ]; then
@@ -213,9 +238,18 @@ fetch_release() {
     say "Downloading WLED Conductor ${VERSION:-(newest release)}" >&2
     tarball="$WORK/wled-conductor.tar.gz"
     sumfile="$WORK/wled-conductor.tar.gz.sha256"
-    curl -fL --retry 3 --progress-bar -o "$tarball" "$url" ||
-      die "Couldn't download $url. Check that this machine is online${VERSION:+ and that version $VERSION exists on $RELEASES_URL}."
-    curl -fsSL --retry 3 -o "$sumfile" "$url.sha256" || die "Couldn't download $url.sha256"
+    if ! fetch "$url" "$tarball" --progress-bar || ! fetch "$url.sha256" "$sumfile"; then
+      case "$FETCH_CODE" in
+        000) die "Couldn't reach GitHub to download WLED Conductor. Is this machine online?" ;;
+        404)
+          if [ -n "$VERSION" ]; then
+            die "Release $VERSION has no download for this installer. Only releases made since the installer was added have one: see $RELEASES_URL"
+          fi
+          die "The newest release has no download for this installer yet. See $RELEASES_URL"
+          ;;
+        *) die "Couldn't download $url (HTTP $FETCH_CODE). Try again later." ;;
+      esac
+    fi
   fi
   if [ -n "$sumfile" ]; then
     expected="$(cut -d ' ' -f 1 "$sumfile")"
@@ -223,35 +257,66 @@ fetch_release() {
       die "The WLED Conductor download is damaged (its checksum doesn't match). Try again."
   fi
   mkdir -p "$WORK/app"
-  tar -xzf "$tarball" -C "$WORK/app" --strip-components=1 --no-same-owner
+  tar -xzf "$tarball" -C "$WORK/app" --strip-components=1 --no-same-owner ||
+    die "Couldn't unpack $(basename "$tarball"). Is it a WLED Conductor download, and is there space on the SD card?"
   [ -f "$WORK/app/dist/server/server/index.js" ] && [ -f "$WORK/app/package.json" ] ||
     die "$(basename "$tarball") isn't a WLED Conductor download."
-  "$PREFIX/node/bin/node" -p 'require(process.argv[1]).version' "$WORK/app/package.json"
+  "$NODE_BIN" -p 'require(process.argv[1]).version' "$WORK/app/package.json"
 }
 
 installed_version() {
   if [ -f "$PREFIX/app/package.json" ]; then
-    "$PREFIX/node/bin/node" -p 'require(process.argv[1]).version' "$PREFIX/app/package.json" 2>/dev/null || true
+    "$NODE_BIN" -p 'require(process.argv[1]).version' "$PREFIX/app/package.json" 2>/dev/null || true
   fi
 }
 
-install_app() {
+# Is version $1 older than version $2? A pre-release (1.3.0-rc.1) is older than its release (1.3.0).
+version_older() {
+  local a="${1%%-*}" b="${2%%-*}"
+  if [ "$a" != "$b" ]; then
+    [ "$(printf '%s\n%s\n' "$a" "$b" | sort -V | head -n 1)" = "$a" ]
+    return
+  fi
+  [ "$1" != "$2" ] || return 1
+  case "$1" in *-*) ;; *) return 1 ;; esac
+  case "$2" in *-*) ;; *) return 0 ;; esac
+  [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]
+}
+
+# Decides whether the downloaded release replaces the installed one.
+check_app_version() {
   local new_version="$1" old_version
   old_version="$(installed_version)"
   if [ "$old_version" = "$new_version" ]; then
     say "WLED Conductor $new_version is already installed"
     return
   fi
-  if [ -n "$old_version" ] && [ "$(printf '%s\n%s\n' "$old_version" "$new_version" | sort -V | tail -n 1)" = "$old_version" ]; then
+  if [ -n "$old_version" ] && version_older "$new_version" "$old_version"; then
     warn "Going back from $old_version to $new_version. An older version may not understand everything a newer one saved; if something looks wrong, install $old_version again with --version $old_version."
   fi
   say "Installing WLED Conductor $new_version${old_version:+ (replacing $old_version)}"
-  chmod -R u=rwX,go=rX "$WORK/app"
-  rm -rf "$PREFIX/app.old"
-  if [ -d "$PREFIX/app" ]; then mv "$PREFIX/app" "$PREFIX/app.old"; fi
-  mv "$WORK/app" "$PREFIX/app"
-  rm -rf "$PREFIX/app.old"
-  RESTART=1
+  NEW_APP=1
+}
+
+# Puts everything downloaded into place. Nothing installed is changed before this point.
+put_in_place() {
+  move_source_install
+  mkdir -p "$PREFIX"
+  if [ "$NEW_NODE" = 1 ]; then
+    rm -rf "$PREFIX/node.old"
+    if [ -d "$PREFIX/node" ]; then mv "$PREFIX/node" "$PREFIX/node.old"; fi
+    mv "$WORK/node" "$PREFIX/node"
+    rm -rf "$PREFIX/node.old"
+    RESTART=1
+  fi
+  if [ "$NEW_APP" = 1 ]; then
+    chmod -R u=rwX,go=rX "$WORK/app"
+    rm -rf "$PREFIX/app.old"
+    if [ -d "$PREFIX/app" ]; then mv "$PREFIX/app" "$PREFIX/app.old"; fi
+    mv "$WORK/app" "$PREFIX/app"
+    rm -rf "$PREFIX/app.old"
+    RESTART=1
+  fi
 }
 
 write_unit() {
@@ -333,13 +398,48 @@ wait_for_clock() {
 }
 
 # The port from the settings file, then from "systemctl edit" overrides, then the default.
+# A setting from the settings file, then from "systemctl edit" overrides; empty if it isn't set.
+setting() {
+  local value
+  value="$(sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*//p" "$ENV_FILE" 2>/dev/null | tail -n 1 | tr -d "\"' \r")"
+  if [ -z "$value" ]; then
+    value="$(systemctl show wled-conductor -p Environment --value 2>/dev/null | tr ' ' '\n' | sed -n "s/^$1=//p" | tail -n 1)"
+  fi
+  echo "$value"
+}
+
 configured_port() {
   local port
-  port="$(sed -n 's/^[[:space:]]*PORT[[:space:]]*=[[:space:]]*["'\'']\{0,1\}\([0-9]*\).*/\1/p' "$ENV_FILE" 2>/dev/null | tail -n 1)"
-  if [ -z "$port" ]; then
-    port="$(systemctl show wled-conductor -p Environment --value 2>/dev/null | tr ' ' '\n' | sed -n 's/^PORT=\([0-9]*\).*/\1/p' | tail -n 1)"
-  fi
-  echo "${port:-8080}"
+  port="$(setting PORT)"
+  case "$port" in
+    '' | *[!0-9]*) echo 8080 ;;
+    *) echo "$port" ;;
+  esac
+}
+
+# The address to check the conductor on: HOST if it only listens on one address.
+check_host() {
+  local host
+  host="$(setting HOST)"
+  case "$host" in
+    '' | 0.0.0.0 | :: | '[::]') echo 127.0.0.1 ;;
+    \[*) echo "$host" ;;
+    *:*) echo "[$host]" ;;
+    *) echo "$host" ;;
+  esac
+}
+
+# Were the settings changed after the running conductor started? Then a restart picks them up.
+settings_changed() {
+  local started file
+  systemctl is-active --quiet wled-conductor || return 1
+  started="$(systemctl show wled-conductor -p ActiveEnterTimestamp --value 2>/dev/null || true)"
+  [ -n "$started" ] || return 1
+  started="$(date -d "$started" +%s 2>/dev/null)" || return 1
+  for file in "$ENV_FILE" /etc/systemd/system/wled-conductor.service.d/*.conf; do
+    if [ -e "$file" ] && [ "$(stat -c %Y "$file")" -gt "$started" ]; then return 0; fi
+  done
+  return 1
 }
 
 start_service() {
@@ -352,6 +452,10 @@ start_service() {
     fi
     RESTART=1
   fi
+  if [ "$RESTART" = 0 ] && settings_changed; then
+    say "Your settings changed since WLED Conductor started"
+    RESTART=1
+  fi
   if [ "$RESTART" = 1 ]; then
     say "Starting WLED Conductor"
     systemctl restart wled-conductor
@@ -359,9 +463,10 @@ start_service() {
 }
 
 wait_until_running() {
-  local port="$1" want="$2" health="" i
+  local port="$1" want="$2" host health="" i
+  host="$(check_host)"
   for i in $(seq 1 60); do
-    if health="$(curl -fsS --max-time 2 "http://127.0.0.1:$port/api/health" 2>/dev/null)"; then break; fi
+    if health="$(curl -fsS --max-time 2 "http://$host:$port/api/health" 2>/dev/null)"; then break; fi
     health=""
     sleep 1
   done
@@ -404,7 +509,11 @@ uninstall() {
     rmdir "$(dirname "$WAIT_SYNC_DROPIN")" 2>/dev/null || true
     systemctl disable --quiet systemd-time-wait-sync.service 2>/dev/null || true
   fi
-  rm -rf "$PREFIX"
+  if is_source_install; then
+    warn "Left the copy built from source in $PREFIX alone. To delete it: sudo rm -rf $PREFIX"
+  else
+    rm -rf "$PREFIX"
+  fi
   systemctl daemon-reload
   say "WLED Conductor is removed. Your setup and settings are still here, in case you install it again:"
   echo "    /var/lib/wled-conductor (your controllers, shows and backups)"
@@ -423,13 +532,14 @@ main() {
     return
   fi
   check_system
-  move_source_install
-  WORK="$(mktemp -d "$PREFIX/.install.XXXXXX")"
+  # Next to $PREFIX, on the same disk, so the new files can be moved into place in one step.
+  WORK="$(mktemp -d "$(dirname "$PREFIX")/.wled-conductor-install.XXXXXX")"
   trap cleanup EXIT
-  install_node
+  prepare_node
   local version port
   version="$(fetch_release)"
-  install_app "$version"
+  check_app_version "$version"
+  put_in_place
   write_unit
   wait_for_clock
   port="$(configured_port)"

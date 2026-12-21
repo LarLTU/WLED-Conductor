@@ -101,8 +101,12 @@ jobs:
           cp release/* "site/download/v$version/"
           (cd site && python3 -m http.server 8000 --bind 127.0.0.1 >/dev/null 2>&1 &)
           sleep 1
-      - name: Install the newest release
-        run: sudo WLEDC_RELEASES_URL=http://127.0.0.1:8000 scripts/install.sh
+      - name: Install the newest release, over a copy built from source the old way
+        run: |
+          sudo mkdir -p /opt/wled-conductor/.git
+          echo '{}' | sudo tee /opt/wled-conductor/package.json
+          sudo WLEDC_RELEASES_URL=http://127.0.0.1:8000 scripts/install.sh
+          ls -d /opt/wled-conductor.source-*/.git
       - name: Check that it runs, as its own user, and starts at boot
         run: |
           # GitHub runs these steps with bash -e, which stops at the first failing line.
@@ -123,14 +127,17 @@ jobs:
           grep -q "is already installed" out.txt
           grep -q "Node.js .* is up to date" out.txt
           [ "$(systemctl show -p MainPID --value wled-conductor)" = "$pid" ]
-      - name: Settings from /etc/wled-conductor.env are used
+      - name: Running it again after changing a setting restarts the conductor with it
         run: |
+          sleep 1
           echo "PORT=8091" | sudo tee -a /etc/wled-conductor.env
-          sudo systemctl restart wled-conductor
           sudo scripts/install.sh --file release/wled-conductor.tar.gz
           curl -fsS http://127.0.0.1:8091/api/health
-      - name: A damaged download is refused
+      - name: A missing release or a damaged download is refused, and the conductor keeps running
         run: |
+          if sudo WLEDC_RELEASES_URL=http://127.0.0.1:8000 scripts/install.sh --version 0.0.1 2> err.txt; then exit 1; fi
+          cat err.txt
+          grep -q "Release 0.0.1 has no download" err.txt
           cp release/wled-conductor.tar.gz bad.tar.gz
           echo "0000000000000000000000000000000000000000000000000000000000000000  wled-conductor.tar.gz" > bad.tar.gz.sha256
           if sudo scripts/install.sh --file bad.tar.gz; then exit 1; fi
