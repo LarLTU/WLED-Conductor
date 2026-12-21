@@ -8,7 +8,7 @@ You add your controllers, put them in a **show group**, and give the group a lis
 
 Each controller keeps **its own presets**. Preset 1 can be "Peppermint" on the tree and a matching red/white chase on the roofline. The conductor only decides *which number* plays *when*, so controllers with different props and segments stay in step without copying settings onto each other.
 
-It runs on anything that runs Docker or Node.js 22+: a Raspberry Pi, a mini PC, or an Unraid or Synology box.
+It runs on anything that runs Docker or Node.js 22+: a Raspberry Pi, a mini PC, an Unraid or Synology box, or a Proxmox container.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/show-light.png">
@@ -25,7 +25,7 @@ It runs on anything that runs Docker or Node.js 22+: a Raspberry Pi, a mini PC, 
 ## Contents
 
 - [Features](#features)
-- [Install](#install): [Docker Compose](#docker-compose) · [Docker](#docker) · [Unraid](#unraid) · [Raspberry Pi / Linux without Docker](#raspberry-pi--linux-without-docker) · [Build from source](#build-from-source)
+- [Install](#install): [Docker Compose](#docker-compose) · [Docker](#docker) · [Unraid](#unraid) · [Synology](#synology) · [Raspberry Pi / Linux without Docker](#raspberry-pi--linux-without-docker) · [Proxmox](#proxmox) · [Windows and Mac](#windows-and-mac) · [Home Assistant OS](#home-assistant-os) · [Build from source](#build-from-source)
 - [Your first show](#your-first-show)
 - [Updating and backups](#updating-and-backups)
 - [Configuration](#configuration)
@@ -124,6 +124,25 @@ docker run -d --name wled-conductor --network host --restart unless-stopped \
 
 Click **Apply**, then open the WebUI from the container's icon.
 
+### Synology
+
+Needs DSM 7.2 or newer and a model that can run **Container Manager**. If Package Center doesn't offer Container Manager, your model can't run containers; Synology lists the models that can on the [Container Manager page](https://www.synology.com/dsm/packages/ContainerManager).
+
+1. In **Package Center**, install **Container Manager**. It creates a shared folder called `docker`.
+2. In **File Station**, make a folder `wled-conductor` inside `docker`, and a folder `data` inside that.
+3. In **Container Manager → Project → Create**:
+   - Project name: `wled-conductor`
+   - Path: `/docker/wled-conductor`
+   - Source: *Create docker-compose.yml*, and paste in [docker-compose.yml](docker-compose.yml). Change `TZ` to your time zone (and add `PASSWORD` if you like).
+4. Press **Next** until you reach **Done**. It downloads the image and starts the conductor.
+
+Open `http://<nas-ip>:8080`, then follow [Your first show](#your-first-show).
+
+- If something else on the NAS already uses port 8080, change `PORT` in the project's YAML to a free port.
+- If the DSM firewall is on (Control Panel → Security → Firewall), allow the port.
+- If your controllers don't show up under *Found on your network*, add them by IP or with a subnet scan.
+- To update, turn on SSH (Control Panel → Terminal & SNMP), connect to the NAS, go to the project folder (usually `/volume1/docker/wled-conductor`; File Station → Properties shows where it is) and run `sudo docker-compose pull && sudo docker-compose up -d`.
+
 ### Raspberry Pi / Linux without Docker
 
 On a Raspberry Pi 3, 4, 5 or Zero 2 W with Raspberry Pi OS (64-bit), or any other 64-bit Debian or Ubuntu machine, one command installs the conductor as a service that starts at boot:
@@ -135,6 +154,45 @@ curl -fsSL https://raw.githubusercontent.com/LarLTU/WLED-Conductor/main/scripts/
 It installs its own Node.js (from nodejs.org, so it doesn't matter which one the system has), the newest release, and a `wled-conductor` service that runs as an unprivileged user. Then open the address it shows, such as `http://raspberrypi.local:8080`. Run the same command again to update.
 
 The **[Raspberry Pi guide](docs/raspberry-pi.md)** covers what you need, preparing the SD card, settings (in `/etc/wled-conductor.env`), logs, backups and uninstalling.
+
+### Proxmox
+
+Run the installer in a Debian LXC container:
+
+1. **Create CT** from the Debian 12 or 13 template. On the first page, leave **Unprivileged container** and **Nesting** ticked. 1 core, 512 MB of memory and a 4 GB disk are plenty. Put it on the bridge that connects to your home network (usually `vmbr0`), with DHCP and a reservation in your router, or a fixed address.
+2. Start it, open its **Console** and log in as `root`. Set its time zone first (the template starts on UTC; the clock itself comes from the Proxmox host). The template has no `sudo` and no `curl`, so run:
+
+   ```bash
+   timedatectl set-timezone America/New_York
+   apt update && apt install -y curl
+   curl -fsSL https://raw.githubusercontent.com/LarLTU/WLED-Conductor/main/scripts/install.sh | bash
+   ```
+
+Open the address the installer shows. Updating, settings and logs work as in the [Raspberry Pi guide](docs/raspberry-pi.md), without `sudo`.
+
+If the service doesn't start and `journalctl -u wled-conductor` shows `226/NAMESPACE`, Nesting is off: turn it on in Options → Features and restart the container. A Debian or Ubuntu VM works too: use the installer as on any other Linux machine.
+
+### Windows and Mac
+
+Install [Docker Desktop](https://www.docker.com/products/docker-desktop/). On Windows and Mac, host networking doesn't reach your home network the way it does on Linux, so map the port instead:
+
+```
+docker run -d --name wled-conductor -p 8080:8080 --restart unless-stopped -e TZ=America/New_York -v wled-conductor-data:/data ghcr.io/larltu/wled-conductor:1
+```
+
+Open `http://localhost:8080`. Your setup is kept in a Docker volume, not a folder you can see, so back it up with Settings → **Download setup**.
+
+- Controllers won't show up under *Found on your network*. Add each one by IP address, or scan your home subnet: type it in, for example `192.168.1.0/24`.
+- The show only runs while the computer is awake and Docker Desktop is running. Turn off sleep, and turn on *Start Docker Desktop when you sign in* (Docker Desktop → Settings → General). A machine that is always on, such as a Raspberry Pi, is a better home for it.
+
+### Home Assistant OS
+
+Home Assistant OS (also on Home Assistant Green and Yellow) only runs add-ons, so the conductor can't run on it. Run it on another machine that stays on, such as a Raspberry Pi, a NAS or a mini PC, and connect it to Home Assistant over MQTT:
+
+1. In Home Assistant, install the **Mosquitto broker** add-on and the **MQTT** integration, if you don't have them yet.
+2. In the conductor's **Settings → Home Assistant / MQTT**, enter `mqtt://<home-assistant-ip>:1883` and the user name and password of a Home Assistant user. Use the IP address: the conductor may not find `homeassistant.local`.
+
+Each show group then shows up as a device in Home Assistant (see [Home Assistant / MQTT](#home-assistant--mqtt)). If Home Assistant runs in Docker on a Linux machine, you can run the conductor next to it with [Docker Compose](#docker-compose).
 
 ### Build from source
 
@@ -167,7 +225,7 @@ To try something in the WLED app during a show, press **Pause** first, otherwise
 
 ## Updating and backups
 
-**Docker Compose:** `docker compose pull && docker compose up -d`. **Docker / Unraid:** pull the image again and re-create the container (on Unraid: *Check for Updates*, then *Apply Update*). **Raspberry Pi / installer:** run the install command again. **From source:** in `/opt/wled-conductor`, run `sudo git fetch --tags && sudo git checkout <new tag>`, then the `npm ci` / `build` / `prune` line from the install, then `sudo systemctl restart wled-conductor`.
+**Docker Compose:** `docker compose pull && docker compose up -d`. **Docker / Unraid:** pull the image again and re-create the container (on Unraid: *Check for Updates*, then *Apply Update*). **Synology:** see [Synology](#synology). **Raspberry Pi / Proxmox / installer:** run the install command again. **From source:** in `/opt/wled-conductor`, run `sudo git fetch --tags && sudo git checkout <new tag>`, then the `npm ci` / `build` / `prune` line from the install, then `sudo systemctl restart wled-conductor`.
 
 Read the [changelog](CHANGELOG.md) before moving to a new major version (2.0 and so on).
 
@@ -224,7 +282,7 @@ The group id is shown in the help text on the Settings page. Deleting a group re
 
 ## Troubleshooting
 
-**A controller isn't found on the network.** Discovery uses mDNS, which needs host networking in Docker and doesn't cross VLANs or subnets. Add it by IP address, or use the subnet scan, instead.
+**A controller isn't found on the network.** Discovery uses mDNS, which needs host networking in Docker (and doesn't work in Docker Desktop on Windows or Mac) and doesn't cross VLANs or subnets. Add it by IP address, or use the subnet scan, instead.
 
 **A controller says *polling* instead of *live*.** WLED allows only a few WebSocket clients at a time, and the conductor uses one per controller. Close WLED browser tabs or apps that are open on it. Polling still works, just with a little more delay.
 
