@@ -46,18 +46,18 @@
     "@fastify/websocket": "^11.3.8",
     "bonjour-service": "^1.4.4",
     "fastify": "^5.12.10",
-    "mqtt": "^5.17.0",
-    "ws": "^8.23.3"
+    "mqtt": "^5.18.0",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
-    "@playwright/test": "1.66.0",
+    "@playwright/test": "1.66.1",
     "@preact/preset-vite": "^2.10.6",
     "@types/node": "^26.6.12",
     "@types/ws": "^8.18.2",
     "aedes": "^2.1.0",
     "preact": "^11.3.0",
     "tsx": "^4.23.16",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vite": "^8.4.4"
   },
   "allowScripts": {
