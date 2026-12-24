@@ -243,3 +243,13 @@ test('a broker that stops answering does not hold up switching MQTT off', async 
   assert.ok(Date.now() - t < 3500, 'gave up waiting');
   assert.ok(stuck.forced, 'dropped the connection');
 });
+
+test('the log line on connecting leaves out the user name, password and query of the address', async () => {
+  store.data.settings.mqtt = { ...DEFAULT_MQTT, url: `${url.replace('mqtt://', 'mqtt://ha:s3cret@')}/?token=s3cret` };
+  bridge = new MqttBridge(store, shows, devices, log);
+  bridge.start();
+  await wait(() => bridge.connected, 'connect');
+  const line = log.entries.find((e) => e.msg.startsWith('Connected to the MQTT broker'))?.msg;
+  assert.ok(line?.includes('127.0.0.1'), line);
+  assert.doesNotMatch(line!, /s3cret|ha:/);
+});
