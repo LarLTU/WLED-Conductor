@@ -631,6 +631,9 @@ input[type='color'] {
 }
 
 .badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -798,6 +801,8 @@ input[type='color'] {
   align-items: center;
 }
 .pill {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -996,6 +1001,10 @@ input[type='color'] {
   gap: 12px;
   padding: 7px 14px;
   border-bottom: 1px solid var(--border);
+}
+.log-row > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .log-row:last-child {
   border-bottom: 0;

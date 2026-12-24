@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useLayoutEffect, useState } from 'preact/hooks';
 import { curfewEnd } from '../../../shared/curfew';
 import type { Group, GroupRuntime, OffAction, Schedule, Snapshot } from '../../../shared/types';
 import { patch } from '../api';
@@ -17,11 +17,12 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
   const [sched, setSched] = useState<Schedule>(group.schedule);
   const [off, setOff] = useState<OffAction>(group.offAction);
   const [interval, setInterval_] = useState(group.checkInterval);
-  const [dirty, setDirty] = useEdited([sched, off, interval], [group.schedule, group.offAction, group.checkInterval]);
+  const [dirty, setDirty, saveDraft] = useEdited([sched, off, interval], [group.schedule, group.offAction, group.checkInterval]);
   useUnsaved(dirty, 'the schedule');
   const { busy, run } = useAction();
 
-  useEffect(() => {
+  // Before the paint: an edit made right after a live update must not be overwritten by it.
+  useLayoutEffect(() => {
     if (!dirty) {
       setSched(group.schedule);
       setOff(group.offAction);
@@ -57,10 +58,7 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
               class="btn primary sm"
               disabled={busy}
               onClick={() =>
-                run(async () => {
-                  await patch(`/api/groups/${group.id}`, { schedule: sched, offAction: off, checkInterval: interval });
-                  setDirty(false);
-                }, 'Schedule saved')
+                run(() => saveDraft(() => patch(`/api/groups/${group.id}`, { schedule: sched, offAction: off, checkInterval: interval })), 'Schedule saved')
               }
             >
               Save
