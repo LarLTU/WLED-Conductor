@@ -373,6 +373,7 @@ test('a saved bot token is hidden, kept when something else changes, and replace
   // A bot and its chat belong together: when they change elsewhere, a chat picked here for the old bot goes.
   const chat = alerts.getByRole('textbox', { name: 'Chat ID' });
   await chat.fill('99');
+  await expect(save).toBeEnabled();
   await page.request.patch('/api/settings', { data: { alerts: { ...(await saved()), chatId: '44' } } });
   await expect(chat).toHaveValue('44');
   await expect(save).toBeDisabled();
@@ -418,7 +419,6 @@ test('settings are locked while they are saved, and follow changes made elsewher
   // It is saved, and the currency changed elsewhere, before the answer is here: the newer one counts.
   const response = await request.fetch();
   await elsewhere({ energy: { price: 0.2, currency: 'EUR' } });
-  await expect(energy.getByText('Not saved')).toBeVisible();
   await page.waitForTimeout(500); // for the live updates
   await request.fulfill({ response });
   await expect(energy.getByText('0.2 EUR per kWh')).toBeVisible();
@@ -428,8 +428,6 @@ test('settings are locked while they are saved, and follow changes made elsewher
   // A save that fails keeps what was typed.
   await price.fill('0.4');
   request = await hold(savePrice, price);
-  await elsewhere({ energy: { price: 0.3, currency: 'EUR' } });
-  await page.waitForTimeout(500);
   await request.abort();
   await expect(price).toBeEnabled();
   await expect(price).toHaveValue('0.4');
@@ -441,8 +439,9 @@ test('settings are locked while they are saved, and follow changes made elsewher
   await price.fill('0.5');
   await expect(energy.getByText('Not saved')).toBeVisible();
   await expect.poll(async () => (await saved()).energy.price).toBe(0.4);
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(1500); // the live update, and the second the card waits before it takes a change over
   await expect(price).toHaveValue('0.5');
+  await expect(energy.getByText('Not saved')).toBeVisible();
 
   // Locked from the check whether a show would start.
   const where = card(page, 'Location');
@@ -476,13 +475,10 @@ test('settings are locked while they are saved, and follow changes made elsewher
     expect((await saved()).mqtt.password).toBe(password);
   }
   await expect(mqtt.getByText('Not connected')).toBeVisible();
-  // A field changed elsewhere follows, and one that was edited here keeps its edit...
+  // Changed elsewhere: a password typed for one broker never goes to another, and the page says it was replaced.
   await field('Password').fill('third');
-  await elsewhere({ mqtt: { ...(await saved()).mqtt, prefix: 'elsewhere' } });
-  await expect(field('Topic prefix')).toHaveValue('elsewhere');
-  await expect(field('Password')).toHaveValue('third');
-  // ...but a password typed for one broker never goes to another.
   await elsewhere({ mqtt: { ...(await saved()).mqtt, url: 'mqtt://127.0.0.1:2' } });
+  await expect(page.getByText('These settings were changed elsewhere.')).toBeVisible();
   await expect(field('Broker address')).toHaveValue('mqtt://127.0.0.1:2');
   await expect(field('Password')).toHaveValue('********');
   await expect(saveMqtt).toBeDisabled();

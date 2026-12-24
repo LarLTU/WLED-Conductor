@@ -3,7 +3,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Snapshot } from '../../shared/types';
-import { differs, rebase, type Draft } from '../../shared/rebase';
 import { localZone, wallClock, zoneOffsetMs } from '../../shared/tz';
 import { Icon } from './icons';
 
@@ -126,64 +125,64 @@ export function useEdited(draft: unknown, saved: unknown): [boolean, (touched: b
   return [edited, setTouched, save];
 }
 
-/**
- * The fields of a settings card. Lock them while saving (`busy`), so nothing typed meanwhile can be lost;
- * otherwise they follow the live updates, keeping edits (see rebase). What is saved can look different from
- * what was sent (a hidden password, a rounded number), so the answer to a save goes in the fields.
- *
- * `saved` must keep the order of its keys, `update` changes with every live update, and `fill` puts values in the fields.
- * Returns whether there are edits, and a function to save: `send` returns what was saved, or null if it wasn't.
- */
-export function useFields<T extends object>(
-  saved: T,
-  update: unknown,
-  draft: Draft<T>,
-  fill: (to: Draft<T>) => void,
-  together: (keyof T)[] = [],
-): [boolean, (send: () => Promise<T | null>) => Promise<boolean>] {
-  /** What the fields would show without edits. */
-  const [base, setBase] = useState(saved);
-  const latest = useRef({ saved, base, draft });
-  latest.current = { saved, base, draft };
-  const saving = useRef(false);
-  const missed = useRef(false);
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-  const follow = (from: { base: T; draft: Draft<T> }) => {
-    const next = rebase(from.draft, from.base, latest.current.saved, together);
-    setBase(latest.current.saved);
-    if (differs(next, from.draft)) fill(next);
+/**
+ * The fields of a settings card. Lock them while saving (`busy`), so nothing typed meanwhile can be lost. The
+ * answer goes in the fields: it can look different from what was sent (a hidden password, a rounded number).
+ *
+ * When the settings are changed elsewhere, the whole card takes them over and says so if that replaced edits:
+ * its fields belong together (a broker and its password, a bot and its chat). It waits a second first, because
+ * a live update from just before a save can come in after it.
+ *
+ * `update` changes with every live update, `draft` is what the fields mean, in the shape of `saved`, and
+ * `fill` puts values in the fields. Returns whether there are edits, and a function to save: `send` returns
+ * what was saved, or null if it wasn't.
+ */
+export function useFields<T>(saved: T, update: unknown, draft: unknown, fill: (to: T) => void): [boolean, (send: () => Promise<T | null>) => Promise<boolean>] {
+  /** What the fields show without edits. */
+  const [base, setBase] = useState(saved);
+  const now = useRef({ saved, base, draft, fill });
+  now.current = { saved, base, draft, fill };
+  const saving = useRef(false);
+  /** A live update came in during the save. */
+  const missed = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const compareSoon = () => {
+    timer.current ??= setTimeout(() => {
+      timer.current = null;
+      const c = now.current;
+      if (saving.current) missed.current = true;
+      else if (!same(c.saved, c.base)) {
+        if (!same(c.draft, c.base)) toast('These settings were changed elsewhere. Your unsaved changes to them were replaced.');
+        setBase(c.saved);
+        c.fill(c.saved);
+      }
+    }, 1000);
   };
-  // Before the paint: an edit made right after a live update must not be overwritten by it.
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (saving.current) missed.current = true;
-    else follow(latest.current);
+    else if (!same(saved, base)) compareSoon();
   }, [update]);
+  useEffect(() => () => clearTimeout(timer.current ?? undefined), []);
 
   const save = async (send: () => Promise<T | null>) => {
     saving.current = true;
-    missed.current = false;
-    let result: T | null = null;
     try {
-      result = await send();
-      if (result) {
-        setBase(result);
-        fill(result);
-      }
-      return !!result;
+      const result = await send();
+      if (!result) return false;
+      setBase(result);
+      now.current.fill(result);
+      return true;
     } finally {
       saving.current = false;
-      // A live update that came in meanwhile can be newer than the answer. (If it is older, the next one is on its way.)
-      if (missed.current) follow(result ? { base: result, draft: result } : latest.current);
+      if (missed.current) compareSoon();
+      missed.current = false;
     }
   };
-  return [differs(draft, base), save];
+  return [!same(draft, base), save];
 }
-
-/** For `fill`: a new text for a field, unless what is typed already means that value ("10." while typing 10.5). */
-export const fillText =
-  <V,>(value: V, read: (text: string) => V) =>
-  (text: string) =>
-    read(text) === value ? text : String(value ?? '');
 
 /** useUnsaved for a dialog, whose fields start from what is saved: unsaved once they differ from that. */
 export function useUnsavedFields(fields: unknown, what: string) {

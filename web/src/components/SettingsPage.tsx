@@ -1,6 +1,6 @@
 import { Icon } from '../icons';
 import type { ComponentChildren } from 'preact';
-import { useState } from 'preact/hooks';
+import { useRef, useState } from 'preact/hooks';
 import type { AlertSettings, EnergySettings, MqttSettings, Settings, Snapshot } from '../../../shared/types';
 
 interface TelegramChat {
@@ -12,7 +12,7 @@ import { DEFAULT_ENERGY } from '../../../shared/power';
 import { MASKED } from '../../../shared/mask';
 import { TELEGRAM_TOKEN, telegramUrl } from '../../../shared/telegram';
 import { get, patch, post } from '../api';
-import { appZoneOf, Collapse, fillText, fmtWhen, IntInput, okToLeave, reloadNow, Switch, toast, useAction, useFields, useUnsaved, zoneMismatch } from '../ui';
+import { appZoneOf, Collapse, fmtWhen, IntInput, okToLeave, reloadNow, Switch, toast, useAction, useFields, useUnsaved, zoneMismatch } from '../ui';
 
 const patchSettings = (body: Partial<Settings>) => patch<Settings>('/api/settings', body);
 
@@ -117,8 +117,6 @@ const selectHidden = (e: Event) => {
   if (input.value.includes(MASKED)) input.select();
 };
 
-const tokenUrl = (token: string) => (token.trim() ? telegramUrl(token.trim()) : null);
-
 /** The alert settings, always in the same order, to compare them. */
 const alertFields = ({ url, format, chatId, afterMinutes, summary }: AlertSettings): AlertSettings => ({ url, format, chatId, afterMinutes, summary });
 const mqttFields = ({ url, username, password, prefix, homeAssistant }: MqttSettings): MqttSettings => ({ url, username, password, prefix, homeAssistant });
@@ -134,18 +132,21 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
   const [chats, setChats] = useState<TelegramChat[] | null>(null);
   const { busy, run } = useAction();
 
+  /** Goes up when the card gets another bot, so the answer to an older Find chat ID isn't used for it. */
+  const lookup = useRef(0);
   const fill = (to: AlertSettings) => {
     setA(to);
     setUrl(to.format === 'telegram' ? '' : (to.url ?? ''));
-    setToken((cur) => (to.format !== 'telegram' || !to.url ? '' : to.url === tokenUrl(cur) ? cur : MASKED));
+    setToken(to.format === 'telegram' && to.url ? MASKED : '');
     // Chats found for another bot (an imported setup, a save in another tab) don't belong to this one.
     setChats(null);
+    lookup.current++;
   };
   const telegram = a.format === 'telegram';
   const tok = token.trim();
   // The chat ID only counts for Telegram; a half-typed one left behind on another format isn't saved.
-  const next: AlertSettings = telegram ? { ...a, url: tokenUrl(token), chatId: a.chatId.trim() } : { ...a, url: url.trim() || null, chatId: saved.chatId };
-  const [dirty, saveFields] = useFields(alertFields(saved), snap.settings, alertFields(next), (to) => fill(to as AlertSettings), ['url', 'format', 'chatId']);
+  const next: AlertSettings = telegram ? { ...a, url: tok ? telegramUrl(tok) : null, chatId: a.chatId.trim() } : { ...a, url: url.trim() || null, chatId: saved.chatId };
+  const [dirty, saveFields] = useFields(alertFields(saved), snap.settings, alertFields(next), fill);
   useUnsaved(dirty, 'the alerts');
   // Switching format and saving with nothing filled in would quietly drop the old address and turn alerts off.
   const switchedEmpty = !next.url && !!saved.url && next.format !== saved.format;
@@ -154,7 +155,9 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
 
   const findChats = () =>
     run(async () => {
+      const started = lookup.current;
       const r = await post<{ chats: TelegramChat[] }>('/api/alerts/telegram/chats', tok === MASKED ? {} : { token: tok });
+      if (started !== lookup.current) return;
       setChats(r.chats);
       if (r.chats.length === 1) setA((cur) => ({ ...cur, chatId: r.chats[0].id }));
     });
@@ -286,7 +289,7 @@ function MqttCard({ snap }: { snap: Snapshot }) {
   const saved = snap.settings.mqtt;
   const [m, setM] = useState<MqttSettings>(saved);
   const { busy, run } = useAction();
-  const [dirty, saveFields] = useFields(mqttFields(saved), snap.settings, mqttFields(m), (to) => setM(to as MqttSettings), ['url', 'username', 'password']);
+  const [dirty, saveFields] = useFields(mqttFields(saved), snap.settings, mqttFields(m), setM);
   useUnsaved(dirty, 'the MQTT settings');
   const status = snap.mqtt;
   const example = snap.groups[0] ? `${m.prefix}/${snap.groups[0].id}/set` : `${m.prefix}/<group id>/set`;
@@ -375,7 +378,7 @@ function EnergyCard({ snap }: { snap: Snapshot }) {
   const priceN = readNumber(price, 0, Infinity);
   const valid = typeof priceN !== 'string';
   const [dirty, saveFields] = useFields(saved, snap.settings, { price: priceN, currency: currency.trim().toUpperCase() }, (to) => {
-    setPrice(fillText(to.price, (t) => readNumber(t, 0, Infinity)));
+    setPrice(to.price?.toString() ?? '');
     setCurrency(to.currency);
   });
   useUnsaved(dirty, 'the energy price');
@@ -488,9 +491,6 @@ function SetupFileCard() {
 
 const locationFields = ({ latitude, longitude }: Settings) => ({ latitude, longitude });
 
-const readLat = (text: string) => readNumber(text, -90, 90);
-const readLon = (text: string) => readNumber(text, -180, 180);
-
 function LocationCard({ snap }: { snap: Snapshot }) {
   const saved = locationFields(snap.settings);
   const [lat, setLat] = useState(saved.latitude?.toString() ?? '');
@@ -498,8 +498,8 @@ function LocationCard({ snap }: { snap: Snapshot }) {
   const [from, setFrom] = useState(snap.controllers[0]?.id ?? '');
   const { busy, run } = useAction();
 
-  const latN = readLat(lat);
-  const lonN = readLon(lon);
+  const latN = readNumber(lat, -90, 90);
+  const lonN = readNumber(lon, -180, 180);
   const error =
     typeof latN === 'string'
       ? 'Latitude must be a number from -90 to 90.'
@@ -509,8 +509,8 @@ function LocationCard({ snap }: { snap: Snapshot }) {
           ? 'Enter both latitude and longitude.'
           : '';
   const [dirty, saveFields] = useFields(saved, snap.settings, { latitude: latN, longitude: lonN }, (to) => {
-    setLat(fillText(to.latitude, readLat));
-    setLon(fillText(to.longitude, readLon));
+    setLat(to.latitude?.toString() ?? '');
+    setLon(to.longitude?.toString() ?? '');
   });
   useUnsaved(dirty, 'the location');
   const save = () =>
