@@ -8,7 +8,8 @@ interface TelegramChat {
   type: string;
 }
 import { DEFAULT_ENERGY } from '../../../shared/power';
-import { TELEGRAM_TOKEN, telegramToken, telegramUrl } from '../../../shared/telegram';
+import { MASKED } from '../../../shared/mask';
+import { TELEGRAM_TOKEN, telegramUrl } from '../../../shared/telegram';
 import { get, patch, post } from '../api';
 import { appZoneOf, fmtWhen, IntInput, Switch, toast, useAction, zoneMismatch } from '../ui';
 
@@ -90,23 +91,31 @@ const FORMATS: { id: AlertSettings['format']; label: string; hint: string; place
 
 const CHAT_KIND: Record<string, string> = { private: 'private chat', group: 'group', supergroup: 'group', channel: 'channel' };
 
+/** Typing replaces a hidden value as a whole; part of it can't be edited. */
+const selectHidden = (e: Event) => {
+  const input = e.target as HTMLInputElement;
+  if (input.value.includes(MASKED)) input.select();
+};
+
 function AlertsCard({ snap }: { snap: Snapshot }) {
   const saved = snap.settings.alerts;
   const savedTelegram = saved.format === 'telegram';
   const [a, setA] = useState<AlertSettings>(saved);
   // Kept apart, so switching formats back and forth doesn't mix up a webhook address and a bot token.
   const [url, setUrl] = useState(savedTelegram ? '' : (saved.url ?? ''));
-  const [token, setToken] = useState(savedTelegram ? telegramToken(saved.url) : '');
+  // The browser never gets the saved token, only that there is one.
+  const [token, setToken] = useState(savedTelegram && saved.url ? MASKED : '');
   const [chats, setChats] = useState<TelegramChat[] | null>(null);
   const { busy, run } = useAction();
 
-  useEffect(() => {
-    setA(saved);
-    setUrl(saved.format === 'telegram' ? '' : (saved.url ?? ''));
-    setToken(saved.format === 'telegram' ? telegramToken(saved.url) : '');
+  const reset = (to: AlertSettings) => {
+    setA(to);
+    setUrl(to.format === 'telegram' ? '' : (to.url ?? ''));
+    setToken(to.format === 'telegram' && to.url ? MASKED : '');
     // Chats found for another bot (an imported setup, a save in another tab) don't belong to this one.
     setChats(null);
-  }, [saved.url, saved.format, saved.chatId, saved.afterMinutes, saved.summary]);
+  };
+  useEffect(() => reset(saved), [saved.url, saved.format, saved.chatId, saved.afterMinutes, saved.summary]);
 
   const telegram = a.format === 'telegram';
   const tok = token.trim();
@@ -116,12 +125,12 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
     next.url !== saved.url || next.format !== saved.format || next.chatId !== saved.chatId || next.afterMinutes !== saved.afterMinutes || next.summary !== saved.summary;
   // Switching format and saving with nothing filled in would quietly drop the old address and turn alerts off.
   const switchedEmpty = !next.url && !!saved.url && next.format !== saved.format;
-  const badToken = !!tok && !TELEGRAM_TOKEN.test(tok);
+  const badToken = !!tok && tok !== MASKED && !TELEGRAM_TOKEN.test(tok);
   const fmt = FORMATS.find((f) => f.id === a.format) ?? FORMATS[0];
 
   const findChats = () =>
     run(async () => {
-      const r = await post<{ chats: TelegramChat[] }>('/api/alerts/telegram/chats', { token: tok });
+      const r = await post<{ chats: TelegramChat[] }>('/api/alerts/telegram/chats', tok === MASKED ? {} : { token: tok });
       setChats(r.chats);
       if (r.chats.length === 1) setA((cur) => ({ ...cur, chatId: r.chats[0].id }));
     });
@@ -153,6 +162,7 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
                 class="mono"
                 placeholder="123456789:AAH…"
                 value={token}
+                onFocus={selectHidden}
                 onInput={(e) => {
                   setToken((e.target as HTMLInputElement).value);
                   setChats(null);
@@ -177,7 +187,7 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
                   value={a.chatId}
                   onInput={(e) => setA((cur) => ({ ...cur, chatId: (e.target as HTMLInputElement).value }))}
                 />
-                <button class="btn" disabled={busy || !TELEGRAM_TOKEN.test(tok)} title={tok ? undefined : 'Enter the bot token first'} onClick={findChats}>
+                <button class="btn" disabled={busy || !tok || badToken} title={tok ? undefined : 'Enter the bot token first'} onClick={findChats}>
                   Find chat ID
                 </button>
               </div>
@@ -208,7 +218,7 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
           <>
             <label class="field">
               Address
-              <input type="url" placeholder={fmt.placeholder} value={url} onInput={(e) => setUrl((e.target as HTMLInputElement).value)} />
+              <input type="url" placeholder={fmt.placeholder} value={url} onFocus={selectHidden} onInput={(e) => setUrl((e.target as HTMLInputElement).value)} />
             </label>
             <div class="muted small">
               {fmt.hint} For a protected server, put the user name and password in the address (https://user:password@…). Leave the address empty to
@@ -229,7 +239,13 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
             class="btn primary"
             disabled={busy || !dirty || switchedEmpty || (telegram && badToken)}
             title={switchedEmpty ? (telegram ? 'Enter the bot token first' : 'Enter the address first') : undefined}
-            onClick={() => run(() => patch('/api/settings', { alerts: next }), next.url ? 'Alerts saved' : 'Alerts turned off')}>
+            onClick={() =>
+              run(async () => {
+                // Reset from what was saved: a new address or token comes back hidden, maybe looking the same as before.
+                const s = await patch<Settings>('/api/settings', { alerts: next });
+                reset(s.alerts);
+              }, next.url ? 'Alerts saved' : 'Alerts turned off')
+            }>
             Save
           </button>
           <button class="btn" disabled={busy || dirty || !saved.url} title={dirty ? 'Save first' : undefined} onClick={() => run(() => post('/api/alerts/test', {}), 'Test alert sent')}>
@@ -266,6 +282,7 @@ function MqttCard({ snap }: { snap: Snapshot }) {
             type="text"
             placeholder="mqtt://192.168.1.10:1883"
             value={m.url ?? ''}
+            onFocus={selectHidden}
             onInput={(e) => setM((cur) => ({ ...cur, url: (e.target as HTMLInputElement).value.trim() || null }))}
           />
         </label>
@@ -280,7 +297,7 @@ function MqttCard({ snap }: { snap: Snapshot }) {
               type="password"
               autoComplete="new-password"
               value={m.password}
-              onFocus={(e) => m.password === '********' && (e.target as HTMLInputElement).select()}
+              onFocus={selectHidden}
               onInput={(e) => setM((cur) => ({ ...cur, password: (e.target as HTMLInputElement).value }))}
             />
           </label>

@@ -8,6 +8,7 @@ import { sanitizePatch } from '../shared/look.js';
 import { mapPreset, validPreset } from '../shared/presets.js';
 import { DEFAULT_SCHEDULE, type Catalog, type Controller, type Group, type LiveMessage, type Snapshot, type UpcomingNight, type ConfigCheck } from '../shared/types.js';
 import { localZone } from '../shared/tz.js';
+import { maskAlerts, maskMqtt } from '../shared/mask.js';
 import { telegramToken } from '../shared/telegram.js';
 import { type Alerts, findTelegramChats } from './alerts.js';
 import { type Auth, hostAllowed, hostName, SESSION_COOKIE } from './auth.js';
@@ -86,8 +87,8 @@ export function buildSnapshot(ctx: Ctx): Snapshot {
     groups: store.data.groups,
     runtime: conductor.runtime(),
     discovered: discovery.list(store.data.controllers),
-    // The MQTT password never goes to the browser.
-    settings: { ...store.data.settings, mqtt: { ...store.data.settings.mqtt, password: store.data.settings.mqtt.password ? v.MASKED : '' } },
+    // Alert and MQTT secrets never go to the browser.
+    settings: { ...store.data.settings, alerts: maskAlerts(store.data.settings.alerts), mqtt: maskMqtt(store.data.settings.mqtt) },
     sun: sunInfo(store),
     log: log.entries.slice(-150),
     history: store.data.history.slice(-30).reverse(),

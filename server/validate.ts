@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type MqttSettings, type AlertFormat, type AlertSettings, type EnergySettings, type Group, type NightException, type OffAction, type PresetMapping, type Schedule, type Season, type Settings, type ShowStep } from '../shared/types.js';
+import { MASKED, maskAlertUrl, maskMqtt } from '../shared/mask.js';
 import { TELEGRAM_CHAT, telegramToken } from '../shared/telegram.js';
 import { canonicalZone } from '../shared/tz.js';
 import { DEFAULT_ENERGY } from '../shared/power.js';
@@ -268,18 +269,26 @@ export function volts(v: unknown): number {
   return Math.round(v * 10) / 10;
 }
 
-/** The placeholder the UI gets instead of the saved MQTT password. */
-export const MASKED = '********';
+/**
+ * The new address, or the saved one when the browser sends back the masked version it was given.
+ * A masked address that was edited is refused: filling in the saved secret could send it to another server.
+ */
+function unmask(url: unknown, masked: string | null, saved: string | null): unknown {
+  if (typeof url !== 'string' || !url.includes(MASKED)) return url;
+  if (url.trim() === masked) return saved;
+  throw new BadRequest(`Part of the saved address is hidden (${MASKED}). To change it, enter the whole address again.`);
+}
 
 function mqtt(v: unknown, current: MqttSettings): MqttSettings {
   if (!isObj(v)) throw new BadRequest('mqtt must be an object');
   const out = { ...current };
   if (v.url !== undefined) {
-    if (v.url === null || v.url === '') out.url = null;
+    const url = unmask(v.url, maskMqtt(current).url, current.url);
+    if (url === null || url === '') out.url = null;
     else {
       let u: URL | null = null;
       try {
-        u = typeof v.url === 'string' && v.url.length <= 300 ? new URL(v.url.trim()) : null;
+        u = typeof url === 'string' && url.length <= 300 ? new URL(url.trim()) : null;
       } catch {
         // handled below
       }
@@ -311,11 +320,12 @@ function alerts(v: unknown, current: AlertSettings): AlertSettings {
   if (!isObj(v)) throw new BadRequest('alerts must be an object');
   const out = { ...current };
   if (v.url !== undefined) {
-    if (v.url === null || v.url === '') out.url = null;
+    const url = unmask(v.url, maskAlertUrl(current), current.url);
+    if (url === null || url === '') out.url = null;
     else {
       let u: URL | null = null;
       try {
-        u = typeof v.url === 'string' && v.url.length <= 500 ? new URL(v.url.trim()) : null;
+        u = typeof url === 'string' && url.length <= 500 ? new URL(url.trim()) : null;
       } catch {
         // handled below
       }

@@ -167,7 +167,7 @@ export interface PresetMapping {
 export type AlertFormat = 'ntfy' | 'discord' | 'json' | 'telegram';
 
 export interface AlertSettings {
-  /** Where alerts are posted; null = alerts off. For Telegram, the bot's API address: https://api.telegram.org/bot<token>. */
+  /** Where alerts are posted; null = alerts off. For Telegram, the bot's API address: https://api.telegram.org/bot<token>. The browser gets it with the secret part hidden (shared/mask.ts). */
   url: string | null;
   /** ntfy topic URL, Discord webhook, Telegram bot, or plain JSON (Home Assistant webhooks and others). */
   format: AlertFormat;
@@ -182,7 +182,7 @@ export interface AlertSettings {
 export const DEFAULT_ALERTS: AlertSettings = { url: null, format: 'ntfy', chatId: '', afterMinutes: 5, summary: false };
 
 export interface MqttSettings {
-  /** Broker address, e.g. mqtt://192.168.1.10:1883 or mqtts://…; null = MQTT off. */
+  /** Broker address, e.g. mqtt://192.168.1.10:1883 or mqtts://…; null = MQTT off. A password in it is hidden from the browser. */
   url: string | null;
   username: string;
   /** Never sent to the browser; the snapshot shows "********" when one is set. */

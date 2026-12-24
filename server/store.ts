@@ -4,7 +4,7 @@
 // ever unreadable (e.g. damaged by a power cut or a failing disk).
 
 import { EventEmitter } from 'node:events';
-import { copyFile, mkdir, open, readFile, rename, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, open, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_ENERGY } from '../shared/power.js';
 import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Controller, type Group, type NightException, type Settings, type ShowRecord } from '../shared/types.js';
@@ -70,6 +70,9 @@ function validAlerted(x: unknown): Data['alerted'] {
   return out;
 }
 
+/** Readable and writable by this user only, where the disk supports it (some network shares don't). */
+const privately = (file: string) => chmod(file, 0o600).catch(() => {});
+
 type ReadResult = { ok: true; data: Data } | { ok: false; missing: boolean; error: string };
 
 async function readData(file: string): Promise<ReadResult> {
@@ -112,6 +115,7 @@ export class Store extends EventEmitter {
 
   async load(): Promise<void> {
     await mkdir(this.dataDir, { recursive: true });
+    await this.lockDown();
     const main = await readData(this.file);
     if (main.ok) {
       this.data = main.data;
@@ -140,6 +144,12 @@ export class Store extends EventEmitter {
     if (bak.ok) await this.writeNow().catch((e) => console.error('Save failed:', e));
   }
 
+  /** Setup files hold alert and MQTT secrets: make the ones older versions wrote readable by this user only. */
+  private async lockDown() {
+    const names = await readdir(this.dataDir).catch(() => []);
+    for (const n of names) if (/^conductor\..*json/.test(n)) await privately(path.join(this.dataDir, n));
+  }
+
   /** Apply a change, emit 'change', and schedule a save. */
   update<T>(fn: (d: Data) => T): T {
     const result = fn(this.data);
@@ -151,7 +161,7 @@ export class Store extends EventEmitter {
   /** Write the current setup to a side file in DATA_DIR (e.g. before an import); returns its name. */
   async saveCopy(label: string): Promise<string> {
     const name = `conductor.${label}-${new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')}.json`;
-    await writeFile(path.join(this.dataDir, name), JSON.stringify(this.data, null, 2));
+    await writeFile(path.join(this.dataDir, name), JSON.stringify(this.data, null, 2), { mode: 0o600 });
     return name;
   }
 
@@ -170,8 +180,9 @@ export class Store extends EventEmitter {
 
   private async writeNow() {
     const tmp = `${this.file}.tmp`;
-    const fh = await open(tmp, 'w');
+    const fh = await open(tmp, 'w', 0o600);
     try {
+      await fh.chmod(0o600).catch(() => {}); // a leftover .tmp keeps its old mode
       await fh.writeFile(JSON.stringify(this.data, null, 2));
       await fh.sync(); // make sure the bytes are on disk before the rename makes them live
     } finally {
@@ -180,6 +191,7 @@ export class Store extends EventEmitter {
     await rename(tmp, this.file);
     // Second copy of the version just written, used if conductor.json is ever unreadable.
     await copyFile(this.file, this.bak).catch(() => {});
+    await privately(this.bak);
   }
 
   private saveFailed(e: unknown) {
