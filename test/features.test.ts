@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, mock, test } from 'node:test';
-import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Group, type GroupRuntime, type ShowRecord } from '../shared/types.js';
+import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Group, type GroupRuntime, type ShowNight, type ShowRecord } from '../shared/types.js';
 import { type AlertMessage, Alerts, findTelegramChats, postAlert } from '../server/alerts.js';
 import { AutoBackup, type Backups } from '../server/backups.js';
 import { minutes, ShowHistory, showReport } from '../server/history.js';
@@ -242,6 +242,108 @@ test('a night that was paused is shown as one show, with its breaks', async () =
   nights = showNights(store.data.history);
   assert.equal(nights.length, 2);
   assert.ok(nights[0].end);
+  h.stop();
+});
+
+test('a pause does not end a show: one report when it is over, about the whole night', async () => {
+  const g = addGroup();
+  const night = '2026-12-07T16:00:00.000Z';
+  let ended: ShowNight[] = [];
+  const begin = () => {
+    const h = new ShowHistory(store, engine, devices);
+    h.on('ended', (n: ShowNight) => ended.push(n));
+    h.start();
+    return h;
+  };
+  /** The shows told about in the meantime. */
+  const told = async (over: Partial<GroupRuntime>, ms = MIN) => {
+    ended = [];
+    engine.set('g1', over);
+    await tickFor(ms);
+    return ended;
+  };
+  const hold = (stopped = false) => ({ since: '', reason: stopped ? 'Stopped by user' : 'Paused by user', resumesAt: null, endsAt: null, stopped, powerOff: false, endPreset: null });
+  const paused = { phase: 'hold' as const, hold: hold() };
+  const playing = { phase: 'show' as const, hold: null };
+  let h = begin();
+
+  // Paused twice, once through a short restart, and over at its usual time.
+  await told({ ...playing, windowStart: night }, 30 * MIN);
+  assert.deepEqual(await told(paused, 10 * MIN), []);
+  h.stop();
+  h = begin();
+  assert.deepEqual(await told({}, 5 * MIN), [], 'still paused after a restart');
+  assert.deepEqual(await told(playing, 20 * MIN), []);
+  assert.deepEqual(await told(paused, 5 * MIN), []);
+  assert.deepEqual(await told({ phase: 'rehearsal' }), []);
+  let [n, ...more] = await told({ phase: 'off', hold: null, windowStart: null });
+  assert.equal(more.length, 0);
+  assert.equal(n.start, store.data.history[0].start);
+  assert.equal(n.endedBy, 'Paused by user');
+  assert.equal(n.breaks.length, 1);
+  assert.equal(minutes(playedSec(n)), '50 min');
+  assert.ok(store.data.history.every((r) => !r.unfinished));
+  assert.deepEqual(await told({}), [], 'told once');
+  const text = showReport({ ...n, start: '2026-12-07T17:00:00Z', end: '2026-12-07T18:05:00Z', breaks: [{ from: '2026-12-07T17:30:00Z', to: '2026-12-07T17:45:00Z', reason: 'Paused by user' }] }, 'UTC').message;
+  assert.match(text, /^5:00 PM – 6:05 PM \(played 50 min\)\.\nBreak: 5:30 PM – 5:45 PM \(Paused by user\)\.\nEnded early: Paused by user\.\n/);
+
+  // Stop ends it. Started again, the report at the end is about the whole night.
+  const next = '2026-12-08T16:00:00.000Z';
+  await told({ ...playing, windowStart: next }, 10 * MIN);
+  [n, ...more] = await told({ phase: 'hold', hold: hold(true) });
+  assert.deepEqual([n.endedBy, n.breaks.length, more.length], ['Stopped by user', 0, 0]);
+  assert.deepEqual(await told(playing, 10 * MIN), []);
+  [n, ...more] = await told({ phase: 'off', windowStart: null });
+  assert.deepEqual([n.endedBy, n.breaks.length, more.length], [undefined, 1, 0]);
+
+  // Released from a pause by the next show, and that one runs on.
+  await told({ ...playing, windowStart: '2026-12-09T16:00:00.000Z' });
+  await told(paused);
+  [n, ...more] = await told({ ...playing, windowStart: '2026-12-10T16:00:00.000Z' });
+  assert.deepEqual([n.window, more.length], ['2026-12-09T16:00:00.000Z', 0]);
+  assert.equal((await told({ phase: 'off', windowStart: null })).length, 1);
+
+  // A show that is always on has no window: a pause doesn't end it, Stop does.
+  await told(playing, 10 * MIN);
+  assert.deepEqual(await told(paused), []);
+  assert.deepEqual(await told(playing, 10 * MIN), []);
+  [n, ...more] = await told({ phase: 'hold', hold: hold(true) });
+  assert.deepEqual([n.breaks.length, more.length], [1, 0]);
+
+  // Resumed without steps to play, it is still on. Paused and then stopped, it was stopped.
+  await told({ ...playing, windowStart: '2026-12-11T16:00:00.000Z' });
+  await told(paused);
+  const steps = g.steps.splice(0);
+  assert.deepEqual(await told(playing), []);
+  g.steps.push(...steps);
+  assert.deepEqual(await told(playing), []);
+  assert.deepEqual(await told(paused), []);
+  [n, ...more] = await told({ hold: hold(true) });
+  assert.deepEqual([n.endedBy, n.breaks.length, more.length], ['Stopped by user', 1, 0]);
+
+  // The clock is wrong after a restart, so no show seems to be on: still paused.
+  await told({ ...playing, windowStart: '2026-12-12T16:00:00.000Z' });
+  await told(paused);
+  h.stop();
+  h = begin();
+  assert.deepEqual(await told({ windowStart: null, hold: { ...hold(), endsAt: new Date(Date.now() + 60 * MIN).toISOString() } }), []);
+  // Over during a restart: told then, unless it is more than a day ago.
+  h.stop();
+  h = begin();
+  assert.equal((await told({ phase: 'off', hold: null })).length, 1);
+  await told({ ...playing, windowStart: '2026-12-13T16:00:00.000Z' });
+  await told(paused);
+  h.stop();
+  mock.timers.tick(25 * 60 * MIN);
+  h = begin();
+  assert.deepEqual(await told({ phase: 'off', hold: null, windowStart: null }), []);
+
+  // A group deleted while paused.
+  await told({ ...playing, windowStart: '2026-12-14T16:00:00.000Z' });
+  await told(paused);
+  store.data.groups.splice(store.data.groups.indexOf(g), 1);
+  assert.deepEqual(await told({}), []);
+  assert.ok(store.data.history.every((r) => r.end && !r.unfinished));
   h.stop();
 });
 

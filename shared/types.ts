@@ -233,6 +233,8 @@ export interface ShowRecord {
   seen?: string;
   /** Start of the scheduled window it belongs to, so back-to-back windows (a 24 h set-time show) get one record each. */
   window?: string | null;
+  /** It has ended, but its show can still go on (a pause): set until the show is over. */
+  unfinished?: true;
   /** Per controller: re-syncs, time offline, and time online but not showing the show (e.g. a missing preset). */
   /** wh: estimated energy (watt-hours), only for controllers that reported their power use. */
   controllers: Record<string, { name: string; resyncs: number; offlineSec: number; outOfStepSec?: number; wh?: number }>;
