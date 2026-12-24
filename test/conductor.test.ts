@@ -878,6 +878,48 @@ test('Stop and "Lights off" still last past the end of the show', async () => {
   assert.equal(rt().hold?.reason, 'Stopped by user');
 });
 
+// ------------------------------------------------------------- would saving a location start a show?
+
+test('startsWith lists only the shows that new settings would start now', () => {
+  mock.timers.setTime(Date.UTC(2026, 11, 7, 23, 0)); // evening in New York, midnight in Vilnius
+  store.data.settings = { ...store.data.settings, latitude: null, longitude: null, timezone: 'UTC' };
+  devices.add('a');
+  const NYC = { latitude: 40.71, longitude: -74.01 };
+  const g = addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode: 'sun' } });
+  const names = (patch: Parameters<Conductor['startsWith']>[0]) => conductor.startsWith(patch).map((x) => x.name);
+
+  assert.deepEqual(names(NYC), ['Test']);
+  assert.equal(store.data.settings.latitude, null, 'nothing is saved');
+  assert.deepEqual(names({ latitude: 0, longitude: 180 }), [], 'daytime there');
+  assert.deepEqual(names({ latitude: null, longitude: null }), []);
+
+  for (const over of [{ enabled: false }, { controllerIds: [] }, { steps: [] }] as Partial<Group>[]) {
+    const was = { ...g };
+    Object.assign(g, over);
+    assert.deepEqual(names(NYC), [], JSON.stringify(over));
+    Object.assign(g, was);
+  }
+
+  conductor.hold('g1', 'Paused by user');
+  assert.deepEqual(names(NYC), [], 'on hold it stays on hold');
+  store.runtimeFor('g1').hold = null;
+
+  Object.assign(store.data.settings, NYC);
+  assert.deepEqual(names({ latitude: 40.8 }), [], 'the show is already on');
+
+  // Set times follow the time zone.
+  g.schedule = { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '18:00', stopTime: '22:00', startOffsetMin: 0, stopOffsetMin: 0 };
+  assert.deepEqual(names({ timezone: 'America/New_York' }), ['Test']);
+  assert.deepEqual(names({ timezone: 'Europe/Vilnius' }), []);
+
+  // "Always on", but steps only in a season: a zone where the season has begun starts it.
+  g.schedule = { ...DEFAULT_SCHEDULE, mode: 'always' };
+  g.seasons = [{ id: 'x', name: 'From the 8th', dateFrom: '12-08', dateTo: '12-25', steps: g.steps, schedule: null }];
+  g.steps = [];
+  assert.deepEqual(names({ timezone: 'Europe/Vilnius' }), ['Test'], 'already the 8th there');
+  assert.deepEqual(names({ timezone: 'America/New_York' }), []);
+});
+
 // ------------------------------------------------------------- review fixes
 
 test('Pause after Stop keeps it stopped; a manual change after Stop ends "lights off" and starts the timer', async () => {
