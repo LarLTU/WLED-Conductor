@@ -70,7 +70,7 @@ export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: TabId) =
             const rt = snap.runtime[g.id];
             return (
               <button key={g.id} class={`pill ${g.id === group.id ? 'active' : ''}`} onClick={() => g.id !== group.id && okToLeave() && setSelected(g.id)}>
-                <span class={`dot ${rt?.phase === 'show' ? 'ok' : rt?.phase === 'rehearsal' ? 'accent' : rt?.phase === 'hold' ? 'warn' : ''}`} />
+                <span class={`dot ${rt?.phase === 'show' ? 'ok' : rt?.phase === 'rehearsal' ? 'accent' : rt?.phase === 'hold' && !rt.hold?.stopped ? 'warn' : ''}`} />
                 {g.name}
               </button>
             );

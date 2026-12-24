@@ -207,11 +207,6 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
               </button>
             </>
           )}
-          {canRehearse && (
-            <button class="btn" disabled={busy} onClick={() => setRehearsing(true)} title="Play every step for a few seconds to check each preset on every controller">
-              Rehearse…
-            </button>
-          )}
           {phase === 'hold' && rt?.hold?.stopped && (
             <>
               <button class="btn primary big" disabled={busy || !hasAnySteps(group)} onClick={() => act('start')}>
@@ -230,6 +225,11 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
               </button>
               {lightsOffButton}
             </>
+          )}
+          {canRehearse && (
+            <button class="btn" disabled={busy} onClick={() => setRehearsing(true)} title="Play every step for a few seconds to check each preset on every controller">
+              Rehearse…
+            </button>
           )}
         </div>
       )}

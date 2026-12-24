@@ -154,7 +154,11 @@ test('a controller that stops answering stays online through the grace time, the
   await wait(() => !conn!.online, 'offline', 2000);
   assert.ok(Date.now() - failedAt >= timing.onlineGrace - 60, 'not before the grace time');
   assert.equal(conn.state, null);
-  assert.match(conn.error ?? '', /HTTP 500/);
+  // Refused socket retries in the meantime don't replace the reason with their own.
+  const attempts = fake.wsAttempts.length;
+  const reasons = new Set<string | undefined>();
+  await wait(() => (reasons.add(conn!.error ?? undefined), fake!.wsAttempts.length >= attempts + 2), 'socket retries', 5000);
+  assert.deepEqual([...reasons], ['HTTP 500 on /json/si']);
 
   fake.failing = false;
   await wait(() => conn!.online, 'back online');
