@@ -115,7 +115,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
       </div>
 
       {rt?.problem && (
-        <div class="notice warn" style={{ marginTop: 12, position: 'relative' }}>
+        <div class="notice warn" style={{ marginTop: '12px', position: 'relative' }}>
           <Icon name="warn" /> {rt.problem}
         </div>
       )}
@@ -232,7 +232,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
             </div>
           );
         })}
-        <button class="member btn" style={{ justifyContent: 'center', minHeight: 54 }} onClick={props.onEditMembers}>
+        <button class="member btn" style={{ justifyContent: 'center', minHeight: '54px' }} onClick={props.onEditMembers}>
           {group.controllerIds.length ? 'Edit controllers' : '+ Add controllers'}
         </button>
       </div>

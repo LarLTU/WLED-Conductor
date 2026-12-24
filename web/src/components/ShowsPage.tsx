@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { Group, Snapshot } from '../../../shared/types';
 import { del, patch, post } from '../api';
 import { groupPresets } from '../model';
-import { Dialog, useAction } from '../ui';
+import type { TabId } from '../app';
+import { Dialog, okToLeave, useAction, useUnsaved, useUnsavedFields } from '../ui';
 import { BrightnessCard } from './BrightnessCard';
 import { HeroCard } from './HeroCard';
 import { ManualControls } from './ManualControls';
@@ -27,7 +28,7 @@ const writeLS = (v: string) => {
   }
 };
 
-export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: string) => void }) {
+export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: TabId) => void }) {
   const [selected, setSelected] = useState<string | null>(readLS());
   const [creating, setCreating] = useState(false);
   const group = snap.groups.find((g) => g.id === selected) ?? snap.groups[0];
@@ -42,7 +43,7 @@ export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: string) 
         <div class="card empty">
           <div class="big">🎄</div>
           <h2>Create your first show</h2>
-          <p class="muted" style={{ maxWidth: 520, margin: '8px auto 18px' }}>
+          <p class="muted" style={{ maxWidth: '520px', margin: '8px auto 18px' }}>
             A show group is a set of WLED controllers that always run the same preset number at the same moment. Each controller keeps its own presets, so
             preset 1 can look different on the tree and the roofline.
           </p>
@@ -68,7 +69,7 @@ export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: string) 
           {snap.groups.map((g) => {
             const rt = snap.runtime[g.id];
             return (
-              <button key={g.id} class={`pill ${g.id === group.id ? 'active' : ''}`} onClick={() => setSelected(g.id)}>
+              <button key={g.id} class={`pill ${g.id === group.id ? 'active' : ''}`} onClick={() => g.id !== group.id && okToLeave() && setSelected(g.id)}>
                 <span class={`dot ${rt?.phase === 'show' ? 'ok' : rt?.phase === 'rehearsal' ? 'accent' : rt?.phase === 'hold' ? 'warn' : ''}`} />
                 {g.name}
               </button>
@@ -79,24 +80,24 @@ export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: string) 
           </button>
         </div>
       )}
-      <GroupView key={group.id} group={group} snap={snap} goto={goto} />
-      {creating && <NewGroupDialog onClose={() => setCreating(false)} onCreated={(id) => setSelected(id)} />}
+      <GroupView key={group.id} group={group} snap={snap} />
+      {creating && <NewGroupDialog onClose={() => setCreating(false)} onCreated={(id) => okToLeave() && setSelected(id)} />}
     </>
   );
 }
 
-function GroupView({ group, snap, goto }: { group: Group; snap: Snapshot; goto: (tab: string) => void }) {
+function GroupView({ group, snap }: { group: Group; snap: Snapshot }) {
   const rt = snap.runtime[group.id];
   const presets = useMemo(() => groupPresets(group, snap), [group, snap.statuses]);
   const [editingMembers, setEditingMembers] = useState(false);
 
   return (
-    <div class="stack" style={{ gap: 18 }}>
+    <div class="stack" style={{ gap: '18px' }}>
       <HeroCard group={group} rt={rt} snap={snap} presets={presets} onEditMembers={() => setEditingMembers(true)} />
       <div class="grid-2">
         <StepsEditor group={group} rt={rt} snap={snap} presets={presets} />
-        <div class="stack" style={{ gap: 18 }}>
-          <ScheduleCard group={group} rt={rt} snap={snap} presets={presets} goto={goto} />
+        <div class="stack" style={{ gap: '18px' }}>
+          <ScheduleCard group={group} rt={rt} snap={snap} presets={presets} />
           {(group.schedule.mode === 'sun' || group.schedule.mode === 'times') && <NightsCard key={group.id} group={group} snap={snap} />}
           <BrightnessCard group={group} />
         </div>
@@ -145,6 +146,7 @@ function NewGroupDialog({ onClose, onCreated }: { onClose: () => void; onCreated
 
 function MembersDialog({ group, snap, onClose }: { group: Group; snap: Snapshot; onClose: () => void }) {
   const [ids, setIds] = useState<string[]>(group.controllerIds);
+  useUnsavedFields([...ids].sort(), 'the group’s controllers');
   const { busy, run } = useAction();
   const toggle = (id: string) => setIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   return (
@@ -158,7 +160,7 @@ function MembersDialog({ group, snap, onClose }: { group: Group; snap: Snapshot;
             const st = snap.statuses[c.id];
             return (
               <label key={c.id} class="list-item" style={{ cursor: 'pointer' }}>
-                <input type="checkbox" checked={ids.includes(c.id)} onChange={() => toggle(c.id)} style={{ width: 18, height: 18 }} />
+                <input type="checkbox" checked={ids.includes(c.id)} onChange={() => toggle(c.id)} style={{ width: '18px', height: '18px' }} />
                 <span class={`dot ${st?.online ? 'ok' : 'bad'}`} />
                 <div class="grow">
                   <div style={{ fontWeight: 600 }}>{c.name}</div>
@@ -172,7 +174,7 @@ function MembersDialog({ group, snap, onClose }: { group: Group; snap: Snapshot;
           })}
         </div>
       )}
-      <div class="row" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
+      <div class="row" style={{ justifyContent: 'flex-end', marginTop: '16px' }}>
         <button class="btn ghost" onClick={onClose}>
           Cancel
         </button>
@@ -204,16 +206,17 @@ function GroupSettings({ group }: { group: Group }) {
   const [name, setName] = useState(group.name);
   const { busy, run } = useAction();
   useEffect(() => setName(group.name), [group.name]);
+  useUnsaved(name.trim() !== group.name, 'the group name');
   const scheduled = group.schedule.mode === 'sun' || group.schedule.mode === 'times';
   const choices = RESUME_CHOICES.some(([m]) => m === group.resumeAfterMin)
     ? RESUME_CHOICES
     : [...RESUME_CHOICES, [group.resumeAfterMin, `After ${group.resumeAfterMin} minutes`] as [number | null, string]];
   return (
     <div class="card">
-      <label class="field" style={{ marginBottom: 16 }}>
+      <label class="field" style={{ marginBottom: '16px' }}>
         Resume a paused show
         <select
-          style={{ maxWidth: 320 }}
+          style={{ maxWidth: '320px' }}
           value={group.resumeAfterMin ?? ''}
           disabled={busy}
           onChange={(e) => {

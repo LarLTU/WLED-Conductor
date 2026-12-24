@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { Group, NightException, Snapshot, UpcomingNight } from '../../../shared/types';
 import { wallClock } from '../../../shared/tz';
 import { get, post, useNow } from '../api';
-import { appZoneOf, Collapse, Dialog, fmtClock, useAction } from '../ui';
+import { appZoneOf, Collapse, Dialog, fmtClock, useAction, useUnsavedFields } from '../ui';
 
 const REASON: Record<NonNullable<UpcomingNight['reason']>, string> = {
   skipped: 'Skipped',
@@ -68,7 +68,7 @@ export function NightsCard(props: { group: Group; snap: Snapshot }) {
 
   return (
     <Collapse title="Next 14 nights" right={count > 0 ? <span class="badge accent">{count} one-off date{count === 1 ? '' : 's'}</span> : undefined}>
-      <div class="stack" style={{ marginTop: 12 }}>
+      <div class="stack">
         <div class="muted small">When each show starts and stops, and which steps play. Skip a night, add one, or give one night other times; the schedule itself stays as it is.</div>
         {failed && !nights ? (
           <div class="row">
@@ -177,6 +177,7 @@ function NightDialog(props: { group: Group; date: string; fixed: boolean; today:
   const [off, setOff] = useState(!!had?.off && !props.fixed);
   const [start, setStart] = useState(had?.start ?? '');
   const [stop, setStop] = useState(had?.stop ?? '');
+  useUnsavedFields([date, off, start, stop], 'the one-off date');
   const { busy, run } = useAction();
   const submit = async (ev: Event) => {
     ev.preventDefault();

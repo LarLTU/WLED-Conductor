@@ -8,7 +8,7 @@ export function BrightnessCard({ group }: { group: Group }) {
   const set = (brightness: number | null) => run(() => patch(`/api/groups/${group.id}`, { brightness }));
   return (
     <div class="card">
-      <div class="card-head" style={{ marginBottom: on ? 10 : 4 }}>
+      <div class="card-head" style={{ marginBottom: on ? '10px' : '4px' }}>
         <h2>Master brightness</h2>
         <Switch checked={on} disabled={busy} onChange={(v) => set(v ? 180 : null)} />
       </div>
