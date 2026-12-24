@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { curfewEnd } from '../shared/curfew.js';
 import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Schedule, type Settings } from '../shared/types.js';
 import { computeWindow, stepAt, stepOffsetMs, sunEventUtc } from '../server/schedule.js';
 
@@ -39,6 +40,13 @@ test('far-east longitude still pairs each sunset with the next sunrise', () => {
   assert.ok(r.current, 'should be inside the night window');
   assert.ok(r.current.end! > r.current.start);
   assert.ok(r.current.end!.getTime() - r.current.start.getTime() < 12 * 3600_000);
+});
+
+test('curfewEnd: same evening, next morning, or no show when the start is too late', () => {
+  const start = new Date('2026-06-21T20:30:00Z');
+  assert.equal(curfewEnd(start, [23, 0], 'UTC')?.toISOString(), '2026-06-21T23:00:00.000Z');
+  assert.equal(curfewEnd(start, [1, 0], 'UTC')?.toISOString(), '2026-06-22T01:00:00.000Z');
+  assert.equal(curfewEnd(start, [20, 0], 'UTC'), null);
 });
 
 test('sun mode without location reports a problem', () => {

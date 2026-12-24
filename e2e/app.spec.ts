@@ -122,6 +122,46 @@ test('a show that can\'t start says why, and Stop during show hours says Stopped
   await expect(page.locator('.now-playing')).toHaveText('Starts when you press Start');
 });
 
+test('sunset times are set in words, and saved as minutes from sunset and sunrise', async ({ page }) => {
+  await page.goto('/#shows');
+  const schedule = card(page, 'Schedule');
+  await schedule.getByRole('radio', { name: 'Sunset' }).click();
+  const start = schedule.getByRole('group', { name: 'Start time' });
+  const stop = schedule.getByRole('group', { name: 'Stop time' });
+  await start.getByRole('combobox').selectOption('before');
+  await start.getByRole('spinbutton').fill('1');
+  await expect(start.locator('option:checked')).toHaveText('minute before sunset');
+  // From "at sunrise", choosing before or after starts at 15 minutes.
+  await stop.getByRole('combobox').selectOption('at');
+  await expect(stop.getByRole('spinbutton')).toBeHidden();
+  await stop.getByRole('combobox').selectOption('after');
+  await expect(stop.getByRole('spinbutton')).toHaveValue('15');
+  await stop.getByRole('combobox').selectOption('before');
+  await expect(schedule.getByText('Re-sync a controller')).toBeHidden();
+  await schedule.getByText('Advanced').click();
+  await expect(schedule.getByText('Re-sync a controller')).toBeVisible();
+
+  const saved = async () => {
+    await schedule.getByRole('button', { name: 'Save' }).click();
+    await expect(schedule.getByRole('button', { name: 'Save' })).toBeHidden();
+    const s = (await (await page.request.get('/api/snapshot')).json()).groups[0].schedule;
+    return [s.mode, s.startOffsetMin, s.stopOffsetMin];
+  };
+  expect(await saved()).toEqual(['sun', -1, -15]);
+  // Typed the old way: a minus sign means before, and 0 means at sunset.
+  await start.getByRole('combobox').selectOption('after');
+  await start.getByRole('spinbutton').fill('-20');
+  await expect(start.locator('option:checked')).toHaveText('minutes before sunset');
+  expect(await saved()).toEqual(['sun', -20, -15]);
+  await start.getByRole('spinbutton').fill('0');
+  await expect(start.locator('option:checked')).toHaveText('At sunset');
+  await start.getByRole('combobox').selectOption('at');
+  await expect(start.getByRole('spinbutton')).toBeHidden();
+  await stop.getByRole('combobox').selectOption('at');
+  await schedule.getByRole('radio', { name: 'Manual' }).click();
+  expect(await saved()).toEqual(['manual', 0, 0]);
+});
+
 test('compare a preset on both controllers', async ({ page }) => {
   await page.goto('/#shows');
   await page.getByText('Presets on each controller').click();
