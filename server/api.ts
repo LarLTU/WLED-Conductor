@@ -275,7 +275,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     try {
       info = await getJson(host, '/json/info', 4000);
     } catch (err) {
-      throw new BadRequest(`Couldn't reach a WLED controller at ${host} (${(err as Error).message.replace(`${host}: `, '')})`);
+      throw new BadRequest(`Couldn't reach a WLED controller at ${host}. ${(err as Error).message.replace(`${host}: `, '')}`);
     }
     if (!info || typeof info.ver !== 'string') throw new BadRequest(`${host} answered, but it doesn't look like WLED`);
     if (info.mac && store.data.controllers.some((c) => c.mac === info.mac)) {
@@ -585,7 +585,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       offAction: { type: 'power-off' },
       brightness: null,
       checkInterval: 10,
-      // New groups start paused so adding controllers never switches lights off unexpectedly.
+      // New groups start with the conductor off so adding controllers never switches lights off unexpectedly.
       enabled: false,
       createdAt: new Date().toISOString(),
       presetMap: {},
@@ -619,7 +619,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
         }
       }
     });
-    if (enabledChanged) log.info(`${g.name}: conductor ${g.enabled ? 'enabled' : 'paused (hands off)'}`);
+    if (enabledChanged) log.info(`${g.name}: conductor ${g.enabled ? 'turned on' : 'turned off'}`);
     // Before anything ticks, so the schedule edit itself can't release a hold (seasons can have show times too).
     if (patch.schedule || patch.seasons || patch.exceptions) conductor.scheduleEdited([g.id], { tick: false });
     if (briChanged) conductor.brightnessChanged(g.id);

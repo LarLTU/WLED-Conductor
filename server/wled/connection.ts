@@ -9,7 +9,7 @@ import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
 import { lookFromWled } from '../../shared/look.js';
 import type { ControllerInfo, ControllerLiveState, ControllerStatus, PresetSummary } from '../../shared/types.js';
-import { getJson, postState, summarizePresets, type RawPresets } from './client.js';
+import { connectionProblem, getJson, postState, summarizePresets, type RawPresets } from './client.js';
 
 /** Timings, in ms. Only tests change them. */
 export const timing = {
@@ -245,7 +245,7 @@ export class DeviceConnection extends EventEmitter {
         void this.poll();
       }
     };
-    ws.on('error', (err: Error & { code?: string }) => onDown(err.code ?? err.message));
+    ws.on('error', (err: Error & { code?: string }) => onDown(err.code ? connectionProblem(err.code) : err.message));
     ws.on('close', () => onDown());
   }
 

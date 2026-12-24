@@ -22,9 +22,17 @@ export class WledHttpError extends Error {
   constructor(
     message: string,
     public status?: number,
+    /** The network error behind it (e.g. "ECONNREFUSED"), for code that has to tell them apart. */
+    public code?: string,
   ) {
     super(message);
   }
+}
+
+/** What a failed connection means to someone setting up lights, in place of a code like "UND_ERR_SOCKET". */
+export function connectionProblem(code: string): string {
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return "Can't find it on the network. Check its address.";
+  return 'Not responding. Check its power and Wi-Fi.';
 }
 
 async function request(host: string, path: string, init: RequestInit = {}, timeoutMs = 3000): Promise<Response> {
@@ -33,8 +41,8 @@ async function request(host: string, path: string, init: RequestInit = {}, timeo
     res = await fetch(baseUrl(host) + path, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
     const e = err as Error & { cause?: { code?: string } };
-    const why = e.name === 'TimeoutError' ? 'timed out' : (e.cause?.code ?? e.message);
-    throw new WledHttpError(`${host}: ${why}`);
+    const code = e.name === 'TimeoutError' ? 'timeout' : (e.cause?.code ?? e.message);
+    throw new WledHttpError(`${host}: ${connectionProblem(code)}`, undefined, code);
   }
   if (!res.ok) throw new WledHttpError(`${host}: HTTP ${res.status} on ${path}`, res.status);
   return res;

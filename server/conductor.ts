@@ -225,7 +225,7 @@ export class Conductor extends EventEmitter {
     const resumeAt = resumesAt(g, rt);
     if (resumeAt !== null && now.getTime() >= resumeAt) {
       this.store.update(() => (rt.hold = null));
-      this.log.info(`${g.name}: resumed after ${g.resumeAfterMin} min on hold`);
+      this.log.info(`${g.name}: resumed after a ${g.resumeAfterMin} min pause`);
       if (!st.rehearsal) st.lastKey = null; // a rehearsal's step isn't sent again; the show takes over after it
     }
 
@@ -687,7 +687,7 @@ export class Conductor extends EventEmitter {
     const rt = this.store.runtimeFor(groupId);
     this.stopRehearsalFor(groupId);
     if (rt.hold?.lightsOff && !opts.manual) return;
-    if (!rt.hold) this.log.info(`${g.name}: on hold (${reason})`);
+    if (!rt.hold) this.log.info(`${g.name}: show paused (${reason})`);
     // Keep the original start time if already on hold, so the release rule still applies.
     // "touched" restarts the resume timer on every pause or manual change.
     const now = new Date().toISOString();
@@ -1075,7 +1075,7 @@ export class Conductor extends EventEmitter {
         presetId: st.step?.presetId ?? null,
         inSync: { ...st.inSync },
         notes: { ...st.notes },
-        hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason, resumesAt: iso(resumesAt(g, rt)), endsAt: rt.hold.lightsOff ? null : (st.window?.end?.toISOString() ?? rt.hold.showEnd ?? null), powerOff: !!rt.hold.powerOff } : null,
+        hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason, resumesAt: iso(resumesAt(g, rt)), endsAt: rt.hold.lightsOff ? null : (st.window?.end?.toISOString() ?? rt.hold.showEnd ?? null), stopped: !!rt.hold.lightsOff, powerOff: !!rt.hold.powerOff } : null,
         playingManually: !!rt.forced,
         inShow: st.phase === 'show' || (st.phase === 'rehearsal' && !!st.window && !rt.hold && g.enabled),
         rehearsal: st.rehearsal ? { endsAt: new Date(st.rehearsal.start + st.rehearsal.steps.length * st.rehearsal.stepSec * 1000).toISOString(), stepSec: st.rehearsal.stepSec } : null,

@@ -17,12 +17,12 @@ export function ManualControls({ group, rt, presets }: { group: Group; rt: Group
   const timerFirst = group.resumeAfterMin !== null && (!rt?.windowEnd || Date.now() + group.resumeAfterMin * 60_000 < Date.parse(rt.windowEnd));
 
   return (
-    <Collapse title="Test & manual control" right={rt?.phase === 'hold' ? <span class="badge hold">on hold</span> : null}>
+    <Collapse title="Test & manual control" right={rt?.phase === 'hold' && !rt.hold?.stopped ? <span class="badge hold">paused</span> : null}>
       <div class="stack">
         {live && (
           <div class="notice">
-            Using these puts the show on hold so it won't undo your changes. Press Resume when you're done
-            {timerFirst ? `, or it resumes by itself after ${group.resumeAfterMin} minutes` : rt?.windowEnd ? ', or the hold ends when this show does' : group.schedule.mode === 'sun' || group.schedule.mode === 'times' ? ', or it resumes by itself at the next show' : ''}.
+            Using these pauses the show so it won't undo your changes. Press Resume when you're done
+            {timerFirst ? `, or it resumes by itself after ${group.resumeAfterMin} minutes` : rt?.windowEnd ? ', or the pause ends when this show does' : group.schedule.mode === 'sun' || group.schedule.mode === 'times' ? ', or it resumes by itself at the next show' : ''}.
           </div>
         )}
         <div class="row">

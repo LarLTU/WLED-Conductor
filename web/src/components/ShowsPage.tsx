@@ -129,7 +129,7 @@ function NewGroupDialog({ onClose, onCreated }: { onClose: () => void; onCreated
           <input type="text" value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} autoFocus />
         </label>
         <p class="muted small" style={{ margin: 0 }}>
-          New groups start paused, so adding controllers won't change your lights until you turn the conductor on.
+          New groups start switched off, so adding controllers won't change your lights until you turn the conductor on.
         </p>
         <div class="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" class="btn ghost" onClick={onClose}>

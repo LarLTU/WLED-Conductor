@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { afterEach, beforeEach, test } from 'node:test';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { connectionProblem, getJson, type WledHttpError } from '../server/wled/client.js';
 import { DeviceConnection, timing } from '../server/wled/connection.js';
 
 const DEFAULTS = { ...timing };
@@ -158,6 +159,25 @@ test('a controller that stops answering stays online through the grace time, the
   fake.failing = false;
   await wait(() => conn!.online, 'back online');
   assert.deepEqual(events, ['online', 'offline', 'online']);
+});
+
+test('a controller that can\'t be reached says what to check, not an error code', async () => {
+  timing.poll = 50;
+  fake = await fakeWled({ ws: false });
+  conn = new DeviceConnection('c1', fake.host);
+  conn.start();
+  await wait(() => conn!.online, 'online');
+  await fake.close();
+  await wait(() => !conn!.online, 'offline', 3000);
+  assert.equal(conn.status().error, 'Not responding. Check its power and Wi-Fi.');
+
+  // The code stays on the error, for the config upload that has to tell a cut-off reply from no answer.
+  await assert.rejects(getJson(fake.host, '/json/info'), (e: WledHttpError) => {
+    assert.equal(e.code, 'ECONNREFUSED');
+    assert.equal(e.message, `${fake!.host}: Not responding. Check its power and Wi-Fi.`);
+    return true;
+  });
+  assert.equal(connectionProblem('ENOTFOUND'), "Can't find it on the network. Check its address.");
 });
 
 test('the socket is preferred: pushed state arrives and commands go over it', async () => {

@@ -213,7 +213,7 @@ test('settings restore only accepts a settings backup of that controller', async
 });
 
 /** A tiny stand-in for a WLED controller's file endpoints. */
-async function fakeWled(files: Record<string, unknown>) {
+async function fakeWled(files: Record<string, unknown>, opts: { cutUploadReply?: boolean } = {}) {
   const uploads: { name: string; body: string }[] = [];
   const states: unknown[] = [];
   const srv: Server = createServer((req, res) => {
@@ -230,6 +230,7 @@ async function fakeWled(files: Record<string, unknown>) {
         const json = body.slice(body.indexOf('\r\n\r\n') + 4, body.lastIndexOf('\r\n--'));
         uploads.push({ name, body: json });
         files[name.replace(/^\//, '')] = JSON.parse(Buffer.from(json, 'latin1').toString('utf8'));
+        if (opts.cutUploadReply) return void res.socket?.destroy();
         return res.end('ok');
       }
       if (req.method === 'POST' && req.url === '/json/state') {
@@ -587,6 +588,30 @@ test('one-off dates: set-night changes one date, upcoming lists the nights, bad 
   await app.inject({ method: 'PATCH', url: `/api/groups/${g.id}`, headers: HOST, payload: { schedule: { mode: 'always' } } });
   assert.match((await act({ action: 'set-night', date: day, night: { off: true } })).json().error, /only for a show on a schedule/);
   assert.match((await act({ action: 'extend', minutes: 0 })).json().error, /1 to 720/);
+});
+
+test('a settings fix whose reply is cut off by the restart counts as sent, once', async () => {
+  const wled = await fakeWled(
+    {
+      'json/si': { info: { ver: '0.15.0', name: 'Tree', mac: 'aabbcc001122' }, state: { on: false, bri: 128, ps: -1, pl: -1, seg: [] } },
+      'cfg.json': { id: { name: 'Tree' }, nw: {}, if: { sync: { send: { en: true, dir: true } } }, def: { ps: 0, on: false } },
+      'presets.json': { '0': {} },
+    },
+    { cutUploadReply: true },
+  );
+  try {
+    const { app, store, devices } = await server();
+    store.update((d) => d.controllers.push({ id: 'tree', name: 'Tree', host: wled.host, addedAt: '' }));
+    devices.sync();
+    const deadline = Date.now() + 3000;
+    while (!devices.get('tree')?.online && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    await app.inject({ method: 'POST', url: '/api/controllers/tree/check-settings', headers: HOST });
+    const fixed = await app.inject({ method: 'POST', url: '/api/controllers/tree/fix-settings', headers: HOST, payload: { checks: ['udp-send'] } });
+    assert.equal(fixed.statusCode, 200, fixed.body);
+    assert.equal(wled.uploads.length, 1, 'not sent again, and the old settings not put back');
+  } finally {
+    await wled.close();
+  }
 });
 
 test('WLED settings check: found on the controller, fixed after a backup, then the controller restarts', async () => {

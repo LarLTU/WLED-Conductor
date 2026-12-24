@@ -54,10 +54,11 @@ test('build a show from a WLED playlist and run it', async ({ page }) => {
   await schedule.getByRole('button', { name: 'Save' }).click();
   await expect(schedule.getByRole('button', { name: 'Save' })).toBeHidden();
 
+  await expect(page.locator('.phase')).toHaveText('Off');
   await page.getByText('Conductor off').click();
-  await expect(page.locator('.phase')).toContainText('Waiting for showtime');
+  await expect(page.locator('.phase')).toContainText('Stopped');
   await page.getByRole('button', { name: 'Start show now' }).click();
-  await expect(page.locator('.phase')).toContainText('Show running');
+  await expect(page.locator('.phase')).toContainText('Running');
   await expect(page.locator('.now-playing')).toHaveText('Peppermint');
   // Both controllers were told to play the first step.
   await expect.poll(async () => (await stateOf(page, TREE)).ps).toBe(1);
@@ -71,19 +72,19 @@ test('build a show from a WLED playlist and run it', async ({ page }) => {
 test('pause, resume and stop', async ({ page }) => {
   await page.goto('/#shows');
   await page.getByRole('button', { name: /Pause/ }).click();
-  await expect(page.locator('.phase')).toContainText('On hold');
+  await expect(page.locator('.phase')).toContainText('Paused');
   await page.getByRole('button', { name: 'Resume' }).click();
-  await expect(page.locator('.phase')).toContainText('Show running');
+  await expect(page.locator('.phase')).toContainText('Running');
   await page.getByRole('button', { name: /Stop/ }).click();
-  await expect(page.locator('.phase')).toContainText('Waiting for showtime');
+  await expect(page.locator('.phase')).toContainText('Stopped');
   await expect.poll(async () => (await stateOf(page, TREE)).on).toBe(false);
   await expect.poll(async () => (await stateOf(page, GARAGE)).on).toBe(false);
 });
 
-test('lights off from a pause turns both controllers off and keeps the group on hold', async ({ page }) => {
+test('lights off from a pause turns both controllers off and keeps the group stopped', async ({ page }) => {
   await page.goto('/#shows');
   await page.getByRole('button', { name: /Start show now/ }).click();
-  await expect(page.locator('.phase')).toContainText('Show running');
+  await expect(page.locator('.phase')).toContainText('Running');
   await page.getByRole('button', { name: /Pause/ }).click();
   await page.getByRole('button', { name: /Lights off/ }).click();
   await expect(page.locator('.now-playing')).toHaveText('Lights off');
@@ -91,7 +92,34 @@ test('lights off from a pause turns both controllers off and keeps the group on 
   await expect.poll(async () => (await stateOf(page, TREE)).on).toBe(false);
   await expect.poll(async () => (await stateOf(page, GARAGE)).on).toBe(false);
   await page.getByRole('button', { name: 'Resume' }).click();
-  await expect(page.locator('.phase')).toContainText('Waiting for showtime');
+  await expect(page.locator('.phase')).toContainText('Stopped');
+});
+
+test('a show that can\'t start says why, and Stop during show hours says Stopped', async ({ page }) => {
+  await page.goto('/#shows');
+  const schedule = card(page, 'Schedule');
+  const pick = async (mode: string) => {
+    await schedule.getByRole('radio', { name: mode }).click();
+    await schedule.getByRole('button', { name: 'Save' }).click();
+    await expect(schedule.getByRole('button', { name: 'Save' })).toBeHidden();
+  };
+  // No location is set, so there is no sunset to start at.
+  await pick('Sunset');
+  await expect(page.locator('.phase')).toContainText("Can't start yet");
+  await expect(page.locator('.hero').getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', '#settings');
+
+  await pick('Always');
+  await expect(page.locator('.phase')).toContainText('Running');
+  await page.getByRole('button', { name: /Stop/ }).click();
+  await expect(page.locator('.phase')).toContainText('Stopped');
+  await expect(page.locator('.now-playing')).toHaveText('Lights off');
+  await expect(page.getByRole('button', { name: /Start show now/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Lights off/ })).toBeHidden();
+  await expect.poll(async () => (await stateOf(page, TREE)).on).toBe(false);
+
+  await pick('Manual');
+  await page.getByRole('button', { name: 'Resume' }).click();
+  await expect(page.locator('.now-playing')).toHaveText('Starts when you press Start');
 });
 
 test('compare a preset on both controllers', async ({ page }) => {
