@@ -177,7 +177,7 @@ function NightDialog(props: { group: Group; date: string; fixed: boolean; today:
   const [off, setOff] = useState(!!had?.off && !props.fixed);
   const [start, setStart] = useState(had?.start ?? '');
   const [stop, setStop] = useState(had?.stop ?? '');
-  useUnsavedFields([date, off, start, stop], 'the one-off date');
+  const unsaved = useUnsavedFields([date, off, start, stop], 'the one-off date');
   const { busy, run } = useAction();
   const submit = async (ev: Event) => {
     ev.preventDefault();
@@ -187,7 +187,7 @@ function NightDialog(props: { group: Group; date: string; fixed: boolean; today:
     if (ok) props.onClose();
   };
   return (
-    <Dialog title={props.fixed ? fmtDay(props.date, props.today) : 'Add a one-off date'} onClose={props.onClose}>
+    <Dialog title={props.fixed ? fmtDay(props.date, props.today) : 'Add a one-off date'} onClose={props.onClose} unsaved={unsaved} busy={busy}>
       <form class="stack" onSubmit={submit}>
         {!props.fixed && (
           <>
