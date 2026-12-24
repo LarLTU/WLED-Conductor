@@ -5,6 +5,7 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 ## Unreleased
 
 - The app opens faster: its files are sent compressed (about a third of the size), and the browser keeps them until the next update.
+- Easier to use with a keyboard or a screen reader: a dialog has a name, keeps the keyboard inside it, and gives it back to the button that opened it. Colored and faint text is easier to read, most of all in the light theme, and buttons are bigger on a phone.
 - MQTT works with a password and no user name, and Settings says what is wrong when the broker can't be reached or refuses the login, and keeps trying. Before, it could say "Connecting…" forever, and gave up after one refused login.
 - The Shows page has a setup checklist: controllers, group, steps, location, and turning the conductor on. It ticks itself off, takes you to each part, and goes away when the show is set up. **Hide** puts it away for a group that doesn't need it.
 - The Activity page can show **Problems only**: the latest 200 warnings and errors. A busy show fills the full list in a few hours, so older problems couldn't be found there.
