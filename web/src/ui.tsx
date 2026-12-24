@@ -186,9 +186,7 @@ export function useFields<T>(what: string, saved: T, update: unknown, draft: unk
       if (timer.current !== null) {
         stopTimer();
         await new Promise((r) => setTimeout(r, doubt()));
-        const r = follow();
-        if (r === 'replaced edits') throw new Error(replaced);
-        if (r === 'followed') return true; // the same was saved already
+        if (follow() === 'replaced edits') throw new Error(replaced);
       }
       const result = await send();
       if (!result) return false;
@@ -299,14 +297,16 @@ export function Slider(props: {
 /**
  * Whole-number input that never rewrites what you're typing. A half-typed value
  * like "-" or "" stays on screen; the parent only hears about valid numbers,
- * and the field snaps back to the last valid value when it loses focus.
+ * and the field snaps back to the last valid value when it loses focus. It also shows `value` when `filled`
+ * changes: what was typed was replaced.
  */
-export function IntInput(props: { value: number; onChange: (v: number) => void; min?: number; max?: number; label?: string }) {
+export function IntInput(props: { value: number; onChange: (v: number) => void; min?: number; max?: number; label?: string; filled?: number }) {
   const [text, setText] = useState(String(props.value));
   const focused = useRef(false);
   useEffect(() => {
     if (!focused.current) setText(String(props.value));
   }, [props.value]);
+  useEffect(() => setText(String(props.value)), [props.filled]);
   return (
     <input
       type="number"

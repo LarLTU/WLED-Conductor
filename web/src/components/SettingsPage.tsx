@@ -134,7 +134,8 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
 
   /** Goes up when the card is filled, maybe with another bot: the answer to an older Find chat ID isn't used for it. */
   const filled = useRef(0);
-  const filledChat = useRef(saved.chatId);
+  /** What the card was last filled with: newer than `saved` right after a save. */
+  const base = useRef(saved);
   const fill = (to: AlertSettings) => {
     setA(to);
     setUrl(to.format === 'telegram' ? '' : (to.url ?? ''));
@@ -142,15 +143,15 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
     // Chats found for another bot (an imported setup, a save in another tab) don't belong to this one.
     setChats(null);
     filled.current++;
-    filledChat.current = to.chatId;
+    base.current = to;
   };
   const telegram = a.format === 'telegram';
   const tok = token.trim();
   // The chat ID only counts for Telegram; a half-typed one left behind on another format isn't saved.
-  const next: AlertSettings = telegram ? { ...a, url: tok ? telegramUrl(tok) : null, chatId: a.chatId.trim() } : { ...a, url: url.trim() || null, chatId: filledChat.current };
+  const next: AlertSettings = telegram ? { ...a, url: tok ? telegramUrl(tok) : null, chatId: a.chatId.trim() } : { ...a, url: url.trim() || null, chatId: base.current.chatId };
   const [dirty, saveFields] = useFields('the alerts', alertFields(saved), snap.settings, alertFields(next), fill);
   // Switching format and saving with nothing filled in would quietly drop the old address and turn alerts off.
-  const switchedEmpty = !next.url && !!saved.url && next.format !== saved.format;
+  const switchedEmpty = !next.url && !!base.current.url && next.format !== base.current.format;
   const badToken = !!tok && tok !== MASKED && !TELEGRAM_TOKEN.test(tok);
   const fmt = FORMATS.find((f) => f.id === a.format) ?? FORMATS[0];
 
@@ -257,8 +258,7 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
         <label class="field">
           Alert when a controller has been offline or out of step for
           <div class="row tight">
-            {/* A new field when the card is filled: one with the keyboard in it keeps what was typed. */}
-            <IntInput key={filled.current} min={1} max={120} value={a.afterMinutes} onChange={(n) => setA((cur) => ({ ...cur, afterMinutes: n }))} />
+            <IntInput filled={filled.current} min={1} max={120} value={a.afterMinutes} onChange={(n) => setA((cur) => ({ ...cur, afterMinutes: n }))} />
             <span class="muted">minutes during a show</span>
           </div>
         </label>

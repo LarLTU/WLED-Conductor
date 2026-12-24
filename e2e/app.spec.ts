@@ -532,11 +532,14 @@ test('settings are locked while they are saved, and follow changes made elsewher
   // Without edits nothing was replaced, also when only a field that isn't shown changed.
   const alerts = card(page, 'Alerts');
   const minutes = alerts.getByRole('spinbutton');
-  const { alerts: a } = before;
+  const a = { ...before.alerts, format: 'ntfy', url: null, chatId: '' };
+  await elsewhere({ alerts: a });
+  await expect(alerts.getByRole('radio', { name: 'ntfy' })).toBeChecked();
   await minutes.fill('15');
   await elsewhere({ alerts: { ...a, afterMinutes: 10 } });
   await expect(page.getByText('Your unsaved changes to the alerts were replaced')).toBeVisible();
-  await expect(minutes).toHaveValue('10'); // also with the keyboard in it
+  await expect(minutes).toHaveValue('10'); // also with the keyboard in it, which stays there
+  await expect(minutes).toBeFocused();
   await expect(page.getByText('Your unsaved changes to the alerts were replaced')).toBeHidden();
   await elsewhere({ alerts: { ...a, chatId: '44' } });
   await expect(minutes).toHaveValue(String(a.afterMinutes));
@@ -584,7 +587,7 @@ test('settings are locked while they are saved, and follow changes made elsewher
 
   await page.unrouteAll();
   const { latitude, longitude, mqtt: m, energy: e } = before;
-  await elsewhere({ latitude, longitude, mqtt: m, energy: e, alerts: a });
+  await elsewhere({ latitude, longitude, mqtt: m, energy: e, alerts: before.alerts });
 });
 
 test('leaving with unsaved changes asks first', async ({ page }) => {
