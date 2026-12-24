@@ -26,7 +26,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
   return (
     <form
       class="card"
-      style={{ maxWidth: 380, margin: '40px auto' }}
+      style={{ maxWidth: '380px', margin: '40px auto' }}
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
@@ -41,7 +41,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
         }
       }}
     >
-      <h2 style={{ marginBottom: 12 }}>Sign in</h2>
+      <h2 style={{ marginBottom: '12px' }}>Sign in</h2>
       <div class="stack">
         <label class="field">
           Password
@@ -130,7 +130,7 @@ export function App() {
             <button key={t.id} class={`tab ${tab === t.id ? 'active' : ''}`} aria-current={tab === t.id ? 'page' : undefined} onClick={() => goto(t.id)}>
               {t.label}
               {t.id === 'controllers' && offline > 0 && (
-                <span class="badge bad" style={{ marginLeft: 6 }}>
+                <span class="badge bad" style={{ marginLeft: '6px' }}>
                   {offline}
                 </span>
               )}
@@ -153,7 +153,7 @@ export function App() {
       ) : (
         <main>
           {snap.server.notice && (
-            <div class="notice bad" style={{ marginBottom: 16 }}>
+            <div class="notice bad" style={{ marginBottom: '16px' }}>
               <span style={{ flex: 1 }}>{snap.server.notice}</span>
               <button class="btn sm" onClick={() => void post('/api/notice/dismiss', {}).catch(() => {})}>
                 Dismiss

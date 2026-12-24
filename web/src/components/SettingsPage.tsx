@@ -491,7 +491,7 @@ export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passw
   useUnsaved(dirty, 'the location');
 
   return (
-    <div class="stack" style={{ gap: 18, maxWidth: 760 }}>
+    <div class="stack" style={{ gap: '18px', maxWidth: '760px' }}>
       <div class="card">
         <div class="card-head">
           <div>
@@ -575,7 +575,7 @@ export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passw
       <SetupFileCard />
 
       <div class="card">
-        <h2 style={{ marginBottom: 10 }}>Running the conductor</h2>
+        <h2 style={{ marginBottom: '10px' }}>Running the conductor</h2>
         <div class="stack small muted">
           <div>
             For the smoothest shows, set each controller's <b>boot preset</b> to your “Off” preset (Config → LED Preferences) and remove any WLED timers that
