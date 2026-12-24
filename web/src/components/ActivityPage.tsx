@@ -27,7 +27,7 @@ function EnergyTotals({ totals, energy }: { totals: Snapshot['energy']; energy: 
   const oldest = totals.since ? Date.parse(totals.since) : Date.now();
   if (oldest < Date.now() - 30 * DAY) rows.push([`Since ${new Date(oldest).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}`, totals.all]);
   return (
-    <div class="row" style={{ padding: '12px 16px 0', gap: 24, flexWrap: 'wrap' }}>
+    <div class="row" style={{ padding: '12px 16px 0', gap: '24px', flexWrap: 'wrap' }}>
       {rows.map(([label, wh]) => (
         <div key={label}>
           <div class="faint small">{label}</div>
@@ -53,7 +53,7 @@ function ShowRow({ r, energy }: { r: ShowRecord; energy: EnergySettings | undefi
       <span class="t">{fmtWhen(r.start)}</span>
       <span class="m">
         <b>{r.group}</b> until {r.end ? fmtClock(r.end) : 'now'} ({duration(r)}){r.manual ? ', started by hand' : ''}
-        {r.end === null && <span class="badge accent" style={{ marginLeft: 8 }}>Running</span>}
+        {r.end === null && <span class="badge accent" style={{ marginLeft: '8px' }}>Running</span>}
         {r.endedBy && <span class="muted"> · {r.endedBy}</span>}
         {wh !== null && (
           <>
@@ -80,7 +80,7 @@ export function ActivityPage({ snap }: { snap: Snapshot }) {
   const energy = snap.settings.energy;
   const hasEnergy = snap.energy.all > 0 || snap.history.some((r) => showWh(r) !== null);
   return (
-    <div class="stack" style={{ gap: 18 }}>
+    <div class="stack" style={{ gap: '18px' }}>
       {snap.history.length > 0 && (
         <div class="card flush">
           <div class="card-head" style={{ padding: '16px 16px 0' }}>
@@ -114,7 +114,7 @@ export function ActivityPage({ snap }: { snap: Snapshot }) {
               <span class="t">{fmtStamp(e.at)}</span>
               <span class="m">
                 {e.msg}
-                {e.count && e.count > 1 ? <span class="badge" style={{ marginLeft: 8 }}>×{e.count}</span> : null}
+                {e.count && e.count > 1 ? <span class="badge" style={{ marginLeft: '8px' }}>×{e.count}</span> : null}
               </span>
             </div>
           ))}

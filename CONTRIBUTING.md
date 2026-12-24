@@ -71,6 +71,7 @@ The HTTP API is described in [docs/API.md](docs/API.md).
 - Keep the show safe: anything that sends commands to controllers should be covered by a test against the fake controllers (`test/conductor.test.ts`, `test/api.test.ts`).
 - Settings saved by an older version must keep loading. New fields in `conductor.json` need a default in `server/store.ts`.
 - UI text is plain and short, written for someone setting up lights rather than for developers.
+- Give lengths in inline styles a unit (`marginTop: '12px'`, not `12`): Preact 11 doesn't add `px`, so a bare number does nothing. `test/styles.test.ts` checks this.
 - Add a line to the *Unreleased* section of [CHANGELOG.md](CHANGELOG.md) for anything a user would notice.
 
 ## Dependency updates

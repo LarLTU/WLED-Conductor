@@ -4,6 +4,7 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
+- Fixed spacing and widths across the app: buttons and notices no longer touch the text above them, the sign-in form and Settings page have their intended width, and labels such as “Stop at” and “Days the show starts” look like the other labels.
 - Install steps in the README for Synology (Container Manager), Proxmox (an LXC container with the installer), Windows and Mac (Docker Desktop), and for Home Assistant OS users, who run the conductor on another machine and connect it over MQTT.
 
 ## 1.2.0 - 2026-12-21

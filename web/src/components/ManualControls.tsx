@@ -30,7 +30,7 @@ export function ManualControls({ group, rt, presets }: { group: Group; rt: Group
           <button class="btn" disabled={busy} onClick={() => act({ action: 'power', on: false })}>
             Power off
           </button>
-          <div class="row tight grow" style={{ minWidth: 260 }}>
+          <div class="row tight grow" style={{ minWidth: '260px' }}>
             <select aria-label="Preset" class="grow" value={preset} onChange={(e) => setPreset(Number((e.target as HTMLSelectElement).value))}>
               {options.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -86,7 +86,7 @@ function QuickLook({ group }: { group: Group }) {
     );
   }
   return (
-    <div class="stack" style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
+    <div class="stack" style={{ borderTop: '1px solid var(--border)', paddingTop: '14px' }}>
       <div class="muted small">
         Sends one effect to every segment of every controller. Handy for checking wiring. Your presets aren't changed.
       </div>

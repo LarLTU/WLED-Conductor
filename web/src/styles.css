@@ -370,13 +370,17 @@ textarea:focus-visible,
 input[type='number'] {
   width: 90px;
 }
-label.field {
+/* Also on a div, around a group of buttons or pickers that has no single input to label. */
+.field {
   display: flex;
   flex-direction: column;
   gap: 5px;
   font-size: 13px;
   color: var(--muted);
   font-weight: 550;
+}
+.field > .segmented {
+  align-self: flex-start;
 }
 
 input[type='range'] {

@@ -68,7 +68,7 @@ export function NightsCard(props: { group: Group; snap: Snapshot }) {
 
   return (
     <Collapse title="Next 14 nights" right={count > 0 ? <span class="badge accent">{count} one-off date{count === 1 ? '' : 's'}</span> : undefined}>
-      <div class="stack" style={{ marginTop: 12 }}>
+      <div class="stack" style={{ marginTop: '12px' }}>
         <div class="muted small">When each show starts and stops, and which steps play. Skip a night, add one, or give one night other times; the schedule itself stays as it is.</div>
         {failed && !nights ? (
           <div class="row">

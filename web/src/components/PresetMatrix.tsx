@@ -32,7 +32,7 @@ export function PresetMatrix({ group, snap, presets }: { group: Group; snap: Sna
                   {group.controllerIds.map((cid) => (
                     <th key={cid}>
                       {controllerName(snap, cid)}
-                      {group.presetMap[cid]?.offset ? <span class="badge" style={{ marginLeft: 6 }}>N{group.presetMap[cid].offset > 0 ? '+' : ''}{group.presetMap[cid].offset}</span> : null}
+                      {group.presetMap[cid]?.offset ? <span class="badge" style={{ marginLeft: '6px' }}>N{group.presetMap[cid].offset > 0 ? '+' : ''}{group.presetMap[cid].offset}</span> : null}
                     </th>
                   ))}
                   <th>In show</th>
@@ -44,7 +44,7 @@ export function PresetMatrix({ group, snap, presets }: { group: Group; snap: Sna
                     <td class="mono">
                       {p.id}
                       {group.controllerIds.length > 1 && Object.keys(p.byController).length > 0 && (
-                        <button class="btn ghost sm" style={{ marginLeft: 6 }} title={`Compare preset ${p.id} on each controller`} onClick={() => setComparing(p)}>
+                        <button class="btn ghost sm" style={{ marginLeft: '6px' }} title={`Compare preset ${p.id} on each controller`} onClick={() => setComparing(p)}>
                           Compare
                         </button>
                       )}
@@ -65,7 +65,7 @@ export function PresetMatrix({ group, snap, presets }: { group: Group; snap: Sna
                             />
                           )}
                           {name && p.mappedTo[cid] ? <span class="faint small"> #{p.mappedTo[cid]}</span> : null}
-                          {name && p.playlistOn.includes(cid) ? <span class="badge" style={{ marginLeft: 6 }}>playlist</span> : null}
+                          {name && p.playlistOn.includes(cid) ? <span class="badge" style={{ marginLeft: '6px' }}>playlist</span> : null}
                         </td>
                       );
                     })}
@@ -75,7 +75,7 @@ export function PresetMatrix({ group, snap, presets }: { group: Group; snap: Sna
               </tbody>
             </table>
           </div>
-          <div class="row" style={{ marginTop: 12 }}>
+          <div class="row" style={{ marginTop: '12px' }}>
             <span class="muted small grow">
               The same number can look different on each controller. That's how the tree and the roofline each get their own version of a scene. If a
               controller's presets are numbered differently, set its numbering.
@@ -194,7 +194,7 @@ function Colors({ value }: { value: string }) {
   return (
     <span class="swatches" style={{ alignItems: 'center', flexWrap: 'wrap' }}>
       {parts.map((c, i) => (
-        <span key={i} class="row tight" style={{ gap: 4 }}>
+        <span key={i} class="row tight" style={{ gap: '4px' }}>
           <span class="swatch" style={{ background: c.slice(0, 7) }} />
           <span class="mono small">{c}</span>
         </span>
@@ -233,7 +233,7 @@ function NumberingButton({ group, snap }: { group: Group; snap: Snapshot }) {
     );
   }
   return (
-    <div class="card" style={{ flexBasis: '100%', marginTop: 8 }}>
+    <div class="card" style={{ flexBasis: '100%', marginTop: '8px' }}>
       <div class="stack">
         <div class="muted small">
           For each controller: add a number to every preset (Garage uses N+10), and/or pick a different preset for a single step. Leave everything at 0 and
@@ -243,7 +243,7 @@ function NumberingButton({ group, snap }: { group: Group; snap: Snapshot }) {
           const m = entry(cid);
           const presets = snap.statuses[cid]?.presets ?? [];
           return (
-            <div key={cid} class="stack" style={{ gap: 6 }}>
+            <div key={cid} class="stack" style={{ gap: '6px' }}>
               <div class="row tight">
                 <b>{controllerName(snap, cid)}</b>
                 <span class="muted">uses preset number N +</span>
@@ -322,7 +322,7 @@ function CopyButton(props: {
   return (
     <button
       class="btn sm ghost"
-      style={{ marginLeft: 6 }}
+      style={{ marginLeft: '6px' }}
       disabled={props.busy}
       title={`Copy “${row.byController[from]}” from ${fromName}`}
       onClick={() => {

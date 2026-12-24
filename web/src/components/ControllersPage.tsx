@@ -27,7 +27,7 @@ export function ControllersPage({ snap }: { snap: Snapshot }) {
 
   return (
     <>
-      <div class="row between" style={{ marginBottom: 16 }}>
+      <div class="row between" style={{ marginBottom: '16px' }}>
         <div>
           <h2>Controllers</h2>
           <div class="muted small">
@@ -82,7 +82,7 @@ function ControllerCard({ c, st, snap, trend, onBackups, onEdit }: { c: Controll
   return (
     <div class="card ctl">
       <div class="ctl-head">
-        <span class={`dot ${!st?.online ? 'bad' : st.wrongDevice ? 'warn' : 'ok'}`} style={{ marginTop: 7 }} />
+        <span class={`dot ${!st?.online ? 'bad' : st.wrongDevice ? 'warn' : 'ok'}`} style={{ marginTop: '7px' }} />
         <div class="grow" style={{ minWidth: 0 }}>
           <div class="ctl-title">{c.name}</div>
           <div class="ctl-meta">
@@ -166,7 +166,7 @@ function ControllerCard({ c, st, snap, trend, onBackups, onEdit }: { c: Controll
             <div class="grow">
               <Slider label="Brightness" value={s.bri} min={1} max={255} onCommit={(v) => setState({ bri: v })} />
             </div>
-            <span class="muted small nowrap" style={{ width: 38, textAlign: 'right' }}>
+            <span class="muted small nowrap" style={{ width: '38px', textAlign: 'right' }}>
               {Math.round((s.bri / 255) * 100)}%
             </span>
           </div>
@@ -239,7 +239,7 @@ function SettingsCheckDialog({ c, audit, online, showOn, onClose }: { c: Control
           <div class="list">
             {audit.checks.map((x) => (
               <label class="list-item" key={x.id} style={{ alignItems: 'flex-start', cursor: x.fix ? 'pointer' : 'default' }}>
-                {x.fix ? <input type="checkbox" checked={picked.has(x.id)} onChange={() => toggle(x.id)} style={{ marginTop: 3 }} /> : <span style={{ width: 13 }} />}
+                {x.fix ? <input type="checkbox" checked={picked.has(x.id)} onChange={() => toggle(x.id)} style={{ marginTop: '3px' }} /> : <span style={{ width: '13px' }} />}
                 <div class="grow" style={{ minWidth: 0 }}>
                   <div style={{ fontWeight: 600 }}>
                     {x.title} <span class={`badge ${x.level === 'warn' ? 'warn' : ''}`}>{x.level === 'warn' ? 'fix' : 'tip'}</span>
@@ -284,7 +284,7 @@ function AddDialog({ snap, onClose }: { snap: Snapshot; onClose: () => void }) {
 
   return (
     <Dialog title="Add a controller" onClose={onClose} wide>
-      <div class="stack" style={{ gap: 18 }}>
+      <div class="stack" style={{ gap: '18px' }}>
         <form
           class="stack tight"
           onSubmit={async (e) => {

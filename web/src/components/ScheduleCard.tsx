@@ -89,7 +89,7 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
         {sched.mode === 'manual' && <div class="muted small">The show only runs when you press Start, until you press Stop.</div>}
 
         <div>
-          <div class="field" style={{ marginBottom: 6 }}>
+          <div class="field" style={{ marginBottom: '6px' }}>
             When the show ends
           </div>
           <div class="row">
@@ -177,7 +177,7 @@ export function TimesEditor(props: { sched: Schedule; onChange: (p: Partial<Sche
             </span>
           </div>
         ) : null}
-        <div class="row">
+        <div class="row" style={{ alignItems: 'flex-start' }}>
           <label class="field">
             Start (minutes from sunset)
             <IntInput min={-720} max={720} value={sched.startOffsetMin} onChange={(n) => set('startOffsetMin', n)} />
@@ -236,7 +236,7 @@ export function TimesEditor(props: { sched: Schedule; onChange: (p: Partial<Sche
           Stop
           <input type="time" value={sched.stopTime} onInput={(e) => set('stopTime', (e.target as HTMLInputElement).value)} />
         </label>
-        <div class="muted small" style={{ alignSelf: 'flex-end', paddingBottom: 9 }}>
+        <div class="muted small" style={{ alignSelf: 'flex-end', paddingBottom: '9px' }}>
           {zone} time.
         </div>
       </div>
