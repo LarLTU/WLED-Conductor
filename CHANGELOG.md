@@ -4,6 +4,7 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
+- Security: the conductor closes a live connection that sends it a message over 4 KB. Before, it took messages of up to 100 MB, so a device on your network could use up the memory of a small computer such as a Raspberry Pi. The page itself never sends any.
 - Security: updated ws, which carries the page's live updates and the links to controllers, to 8.23.4. It fixes two ways to slow down or stall the conductor over a live connection. Also updated mqtt, which talks to your MQTT broker, to 5.18.1; its security fixes are for features the conductor doesn't use.
 - The end-of-show report is sent once, when the show is over, and covers the whole night with its breaks. Before, every pause sent one.
 - Closing a dialog where you changed a season, a one-off date, a controller or a group's controllers (with Escape, the X, or a click outside) asks first. Before, the changes were gone without a word. Selecting text across the edge of a dialog no longer closes it.
