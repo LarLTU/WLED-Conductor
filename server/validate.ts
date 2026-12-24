@@ -2,7 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type MqttSettings, type AlertFormat, type AlertSettings, type EnergySettings, type Group, type NightException, type OffAction, type PresetMapping, type Schedule, type Season, type Settings, type ShowStep } from '../shared/types.js';
-import { MASKED, maskAlertUrl, maskMqtt } from '../shared/mask.js';
+import { MASKED, maskAlertUrl, maskMqtt, needsPasswordAgain } from '../shared/mask.js';
 import { TELEGRAM_CHAT, telegramToken } from '../shared/telegram.js';
 import { canonicalZone } from '../shared/tz.js';
 import { DEFAULT_ENERGY } from '../shared/power.js';
@@ -308,6 +308,9 @@ function mqtt(v: unknown, current: MqttSettings): MqttSettings {
     if (v[k] === undefined || (k === 'password' && v[k] === MASKED)) continue;
     if (typeof v[k] !== 'string' || (v[k] as string).length > 200) throw new BadRequest(`MQTT ${k} must be text`);
     out[k] = v[k] as string;
+  }
+  if ((v.password === undefined || v.password === MASKED) && needsPasswordAgain(out.url, current)) {
+    throw new BadRequest(`${current.url ? 'The saved MQTT password isn’t sent to a new broker address.' : 'MQTT was off.'} Enter the password again, or leave it empty if this broker needs none.`);
   }
   if (v.prefix !== undefined) {
     if (typeof v.prefix !== 'string' || !/^[A-Za-z0-9_-][A-Za-z0-9_/-]{0,62}$/.test(v.prefix) || v.prefix.endsWith('/')) {

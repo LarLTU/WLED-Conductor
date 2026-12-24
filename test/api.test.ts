@@ -783,10 +783,75 @@ test('alert and MQTT secrets never reach the browser, and saving the hidden vers
   assert.deepEqual([store.data.settings.mqtt.url, store.data.settings.mqtt.password, store.data.settings.mqtt.prefix], ['mqtt://ha:s3cret@10.0.0.9:1883', 'pw-s3cret', 'yard']);
   assert.equal((await patch({ mqtt: { url: 'mqtt://ha:********@10.0.0.10:1883' } })).statusCode, 400);
 
+  // The saved password only goes to the address it was saved for.
+  const settings = () => store.data.settings.mqtt;
+  assert.equal((await patch({ mqtt: { url: 'mqtt://Broker.local', password: 'pw-s3cret' } })).statusCode, 200);
+  const elsewhere = ['mqtt://evil.example', 'mqtt://broker.local:1884', 'mqtts://broker.local', 'ws://broker.local:1883', 'mqtt://broker.local@evil.example', 'mqtt://evil.example/#@broker.local', 'mqtt://broker.local/other', 'mqtt://broker.local?to=other'];
+  const refuses = async (url: string) => {
+    for (const mqtt of [{ url }, { url, password: '********' }]) {
+      const r = await patch({ mqtt });
+      assert.equal(r.statusCode, 400, url);
+      assert.match(r.json().error, /Enter the password again/);
+      assert.ok(!r.body.includes('s3cret'));
+    }
+  };
+  for (const url of elsewhere) await refuses(url);
+  assert.deepEqual([settings().url, settings().password], ['mqtt://Broker.local', 'pw-s3cret']);
+  for (const url of ['mqtt://broker.local:1883', 'mqtt://broker.local/', 'mqtt://lights@broker.local', 'mqtt://broker.local']) {
+    assert.equal((await patch({ mqtt: { url, password: '********' } })).statusCode, 200, url);
+    assert.equal(settings().password, 'pw-s3cret');
+  }
+  // Turning MQTT off first is no way around it. The old address isn't known any more, so it is refused too.
+  assert.equal((await patch({ mqtt: { url: null } })).statusCode, 200);
+  await refuses('mqtt://evil.example');
+  await refuses('mqtt://broker.local');
+  assert.equal(settings().url, null);
+  // A new password, or none, goes with a new address; without a saved one there is nothing to ask for.
+  assert.equal((await patch({ mqtt: { url: 'mqtt://10.0.0.11', password: 'other' } })).statusCode, 200);
+  assert.equal((await patch({ mqtt: { url: 'mqtt://10.0.0.12', password: '' } })).statusCode, 200);
+  assert.equal((await patch({ mqtt: { url: 'mqtt://10.0.0.13' } })).statusCode, 200);
+  assert.deepEqual([settings().url, settings().password], ['mqtt://10.0.0.13', '']);
+
   // Clearing still turns them off, and the setup file still has everything.
   assert.match((await app.inject({ url: '/api/export', headers: HOST })).body, /me:s3cret@/);
   assert.equal((await patch({ alerts: { url: null }, mqtt: { url: null } })).statusCode, 200);
   assert.equal(store.data.settings.alerts.url, null);
+});
+
+test('the saved MQTT password stays with its broker, also with TLS, WebSockets and IPv6, and an import never picks it up', async () => {
+  const { app, store } = await server();
+  const patch = (mqtt: object) => app.inject({ method: 'PATCH', url: '/api/settings', headers: HOST, payload: { mqtt } });
+  const cases = [
+    { saved: 'mqtts://b.local', same: ['mqtts://b.local:8883', 'mqtts://B.local/'], other: ['mqtt://b.local', 'mqtt://b.local:8883', 'mqtts://b.local:1883'] },
+    { saved: 'wss://b.local/mqtt', same: ['wss://b.local:443/mqtt/'], other: ['ws://b.local/mqtt', 'ws://b.local:443/mqtt', 'wss://b.local/other', 'wss://evil.example\\@b.local/mqtt'] },
+    { saved: 'ws://b.local', same: ['ws://b.local:80'], other: ['ws://b.local:81', 'ws://evil.example\\@b.local', 'ws://evil.example/@b.local'] },
+    // An address is saved without a "/" at its end, so the first of these is saved as the same one.
+    { saved: 'ws://b.local/mqtt?to=a', same: ['ws://b.local/mqtt?to=a/', 'ws://b.local:80/mqtt?to=a'], other: ['ws://b.local/mqtt?to=b', 'ws://b.local/mqtt'] },
+    { saved: 'mqtt://[::1]', same: ['mqtt://[::1]:1883', 'mqtt://[0:0::1]'], other: ['mqtt://[::1]:1884', 'mqtt://[::2]'] },
+    { saved: 'mqtt://b.local', same: ['mqtt://a@b.local'], other: ['mqtt://evil.example?@b.local', 'mqtt://evil.example/@b.local', 'mqtt://b.local.evil.example'] },
+  ];
+  for (const { saved, same, other } of cases) {
+    for (const url of other) {
+      await patch({ url: saved, password: 's3cret' });
+      assert.equal((await patch({ url, password: '********' })).statusCode, 400, `${saved} -> ${url}`);
+      assert.equal(store.data.settings.mqtt.url, saved);
+    }
+    for (const url of same) {
+      await patch({ url: saved, password: 's3cret' });
+      assert.equal((await patch({ url, password: '********' })).statusCode, 200, `${saved} -> ${url}`);
+      assert.equal(store.data.settings.mqtt.password, 's3cret');
+    }
+  }
+
+  const file = JSON.parse((await app.inject({ url: '/api/export', headers: HOST })).body);
+  const imports = async (mqtt: object) => {
+    const content = JSON.stringify({ ...file, settings: { ...file.settings, mqtt: { ...file.settings.mqtt, ...mqtt } } });
+    const r = await app.inject({ method: 'POST', url: '/api/import', headers: HOST, payload: { content } });
+    assert.equal(r.statusCode, 200, r.body);
+    return [store.data.settings.mqtt.url, store.data.settings.mqtt.password];
+  };
+  assert.deepEqual(await imports({ url: 'mqtt://10.0.0.20', password: 'from the file' }), ['mqtt://10.0.0.20', 'from the file']);
+  assert.deepEqual(await imports({ url: 'mqtt://evil.example', password: '********' }), ['mqtt://evil.example', '']);
 });
 
 test('settings/check says which shows a location would start, and saves nothing', async () => {

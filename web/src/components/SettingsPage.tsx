@@ -9,7 +9,7 @@ interface TelegramChat {
   type: string;
 }
 import { DEFAULT_ENERGY } from '../../../shared/power';
-import { MASKED } from '../../../shared/mask';
+import { MASKED, needsPasswordAgain } from '../../../shared/mask';
 import { TELEGRAM_TOKEN, telegramUrl } from '../../../shared/telegram';
 import { get, patch, post } from '../api';
 import { appZoneOf, Collapse, fmtWhen, IntInput, okToLeave, reloadNow, Switch, toast, useAction, useFields, zoneMismatch } from '../ui';
@@ -290,9 +290,15 @@ const CardState = (props: { edited?: boolean; children: ComponentChildren }) =>
 function MqttCard({ snap }: { snap: Snapshot }) {
   const saved = snap.settings.mqtt;
   const [m, setM] = useState<MqttSettings>(saved);
+  /** What the fields were last filled with: newer than `saved` right after a save. */
+  const [base, setBase] = useState<MqttSettings>(saved);
   const { busy, run } = useAction();
-  const [dirty, saveFields] = useFields('the MQTT settings', mqttFields(saved), snap.settings, mqttFields(m), setM);
+  const [dirty, saveFields] = useFields('the MQTT settings', mqttFields(saved), snap.settings, mqttFields(m), (to) => {
+    setM(to);
+    setBase(to);
+  });
   const status = snap.mqtt;
+  const passwordAgain = m.password === MASKED && needsPasswordAgain(m.url, base);
   const example = snap.groups[0] ? `${m.prefix}/${snap.groups[0].id}/set` : `${m.prefix}/<group id>/set`;
 
   return (
@@ -336,6 +342,12 @@ function MqttCard({ snap }: { snap: Snapshot }) {
             <input type="text" value={m.prefix} onInput={(e) => setM((cur) => ({ ...cur, prefix: (e.target as HTMLInputElement).value.trim() }))} />
           </label>
         </div>
+        {passwordAgain && (
+          <div class="notice warn">
+            {base.url ? 'The saved password isn’t sent to a new broker address. Enter the password again' : 'To turn MQTT back on, enter the password again'}, or clear it if this
+            broker needs none.
+          </div>
+        )}
         <Switch checked={m.homeAssistant} onChange={(v) => setM((cur) => ({ ...cur, homeAssistant: v }))} label="Add each group to Home Assistant automatically (MQTT discovery)" />
         {status.error && saved.url && !status.connected && <div class="notice bad">{status.error}</div>}
         <div class="muted small">
@@ -345,7 +357,7 @@ function MqttCard({ snap }: { snap: Snapshot }) {
           MQTT off.
         </div>
         <div>
-          <button class="btn primary" disabled={busy || !dirty} onClick={() =>
+          <button class="btn primary" disabled={busy || !dirty || passwordAgain} title={passwordAgain ? 'Enter or clear the password first' : undefined} onClick={() =>
               // A new password comes back as "********" again.
               run(() => saveFields(async () => mqttFields((await patchSettings({ mqtt: m })).mqtt)), m.url ? 'MQTT saved' : 'MQTT turned off')
             }
