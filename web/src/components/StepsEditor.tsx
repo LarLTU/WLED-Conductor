@@ -273,7 +273,7 @@ function SeasonDialog(props: { group: Group; snap: Snapshot; season: Season | nu
   const [to, setTo] = useState(season?.dateTo ?? '12-31');
   // null = the group's usual show times.
   const [times, setTimes] = useState<Schedule | null>(season?.schedule ?? null);
-  useUnsavedFields([name, from, to, times], 'the season');
+  const unsaved = useUnsavedFields([name, from, to, times], 'the season');
   const scheduled = group.schedule.mode === 'sun' || group.schedule.mode === 'times';
   const { busy, run } = useAction();
   const index = season ? group.seasons.findIndex((x) => x.id === season.id) : -1;
@@ -305,7 +305,7 @@ function SeasonDialog(props: { group: Group; snap: Snapshot; season: Season | nu
   };
 
   return (
-    <Dialog title={season ? `Edit ${season.name}` : 'New season'} onClose={onClose}>
+    <Dialog title={season ? `Edit ${season.name}` : 'New season'} onClose={onClose} unsaved={unsaved}>
       <form
         class="stack"
         onSubmit={(e) => {
