@@ -30,7 +30,7 @@ export function ManualControls({ group, rt, presets }: { group: Group; rt: Group
           <button class="btn" disabled={busy} onClick={() => act({ action: 'power', on: false })}>
             Power off
           </button>
-          <div class="row tight grow" style={{ minWidth: '260px' }}>
+          <div class="row tight grow" style={{ minWidth: 'min(260px, 100%)' }}>
             <select aria-label="Preset" class="grow" value={preset} onChange={(e) => setPreset(Number((e.target as HTMLSelectElement).value))}>
               {options.map((p) => (
                 <option key={p.id} value={p.id}>

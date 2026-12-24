@@ -8,13 +8,26 @@ import { test } from 'node:test';
 /** Properties where a plain number is right. */
 const UNITLESS = new Set(['flex', 'flexGrow', 'flexShrink', 'fontWeight', 'lineHeight', 'opacity', 'order', 'zIndex']);
 
+/** The code of every `style={…}`, with the braces matched and what is inside quotes blanked. */
+function styles(source: string): string[] {
+  return [...source.matchAll(/\bstyle=\{/g)].map((m) => {
+    const start = m.index + m[0].length;
+    let end = start;
+    for (let depth = 1; depth > 0 && end < source.length; end++) {
+      if (source[end] === '{') depth++;
+      else if (source[end] === '}') depth--;
+    }
+    return source.slice(start, end - 1).replace(/'[^']*'|"[^"]*"|`[^`]*`/g, "''");
+  });
+}
+
 /** "prop: value" of every inline-style length given as a plain number other than 0. */
 function bareNumbers(source: string): string[] {
   const out: string[] = [];
-  for (const [, body] of source.matchAll(/style=\{\{([^{}]*(?:\$\{[^{}]*\}[^{}]*)*)\}\}/g)) {
-    // A number right after the colon, or as either answer of a condition.
-    for (const [, prop, value] of body.matchAll(/([A-Za-z]+):\s*([^,'`]*)/g)) {
-      if (!UNITLESS.has(prop) && /(^|[?:]\s*)-?(?!0\b(?!\.))\d/.test(value.trim())) out.push(`${prop}: ${value.trim()}`);
+  for (const style of styles(source)) {
+    for (const [, prop, value] of style.matchAll(/([A-Za-z]+):\s*([^,{}]*)/g)) {
+      // The value itself, or either answer of a condition.
+      if (!UNITLESS.has(prop) && /(^|[?:]\s*)-?(?!0\b(?!\.))\d/.test(value)) out.push(`${prop}: ${value.trim()}`);
     }
   }
   return out;
@@ -23,6 +36,8 @@ function bareNumbers(source: string): string[] {
 test('the check finds plain numbers and leaves units, 0 and unitless properties alone', () => {
   assert.deepEqual(bareNumbers('<p style={{ marginTop: 12, position: "relative" }}>'), ['marginTop: 12']);
   assert.deepEqual(bareNumbers('<p style={{ marginBottom: on ? 10 : 4 }}>'), ['marginBottom: on ? 10 : 4']);
+  assert.deepEqual(bareNumbers("<p style={{ marginBottom: on ? '10px' : 4 }}>"), ["marginBottom: on ? '' : 4"]);
+  assert.deepEqual(bareNumbers('<p style={bad ? { marginTop: -4 } : undefined}>'), ['marginTop: -4']);
   assert.deepEqual(bareNumbers("<p style={{ gap: '18px', minWidth: 0, fontWeight: 600, flex: 1, width: `${pct}%` }}>"), []);
 });
 

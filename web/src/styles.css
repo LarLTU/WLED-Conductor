@@ -382,6 +382,9 @@ input[type='number'] {
 .field > .segmented {
   align-self: flex-start;
 }
+.field > .muted.small {
+  font-weight: 400;
+}
 
 input[type='range'] {
   -webkit-appearance: none;
