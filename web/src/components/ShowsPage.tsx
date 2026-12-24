@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { Group, Snapshot } from '../../../shared/types';
 import { del, patch, post } from '../api';
 import { groupPresets } from '../model';
-import { Dialog, useAction } from '../ui';
+import type { TabId } from '../app';
+import { Dialog, okToLeave, useAction, useUnsaved } from '../ui';
 import { BrightnessCard } from './BrightnessCard';
 import { HeroCard } from './HeroCard';
 import { ManualControls } from './ManualControls';
@@ -27,7 +28,7 @@ const writeLS = (v: string) => {
   }
 };
 
-export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: string) => void }) {
+export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: TabId) => void }) {
   const [selected, setSelected] = useState<string | null>(readLS());
   const [creating, setCreating] = useState(false);
   const group = snap.groups.find((g) => g.id === selected) ?? snap.groups[0];
@@ -68,24 +69,24 @@ export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: string) 
           {snap.groups.map((g) => {
             const rt = snap.runtime[g.id];
             return (
-              <button key={g.id} class={`pill ${g.id === group.id ? 'active' : ''}`} onClick={() => setSelected(g.id)}>
+              <button key={g.id} class={`pill ${g.id === group.id ? 'active' : ''}`} onClick={() => g.id !== group.id && okToLeave() && setSelected(g.id)}>
                 <span class={`dot ${rt?.phase === 'show' ? 'ok' : rt?.phase === 'rehearsal' ? 'accent' : rt?.phase === 'hold' ? 'warn' : ''}`} />
                 {g.name}
               </button>
             );
           })}
-          <button class="btn ghost sm" onClick={() => setCreating(true)}>
+          <button class="btn ghost sm" onClick={() => okToLeave() && setCreating(true)}>
             + New group
           </button>
         </div>
       )}
-      <GroupView key={group.id} group={group} snap={snap} goto={goto} />
+      <GroupView key={group.id} group={group} snap={snap} />
       {creating && <NewGroupDialog onClose={() => setCreating(false)} onCreated={(id) => setSelected(id)} />}
     </>
   );
 }
 
-function GroupView({ group, snap, goto }: { group: Group; snap: Snapshot; goto: (tab: string) => void }) {
+function GroupView({ group, snap }: { group: Group; snap: Snapshot }) {
   const rt = snap.runtime[group.id];
   const presets = useMemo(() => groupPresets(group, snap), [group, snap.statuses]);
   const [editingMembers, setEditingMembers] = useState(false);
@@ -96,7 +97,7 @@ function GroupView({ group, snap, goto }: { group: Group; snap: Snapshot; goto: 
       <div class="grid-2">
         <StepsEditor group={group} rt={rt} snap={snap} presets={presets} />
         <div class="stack" style={{ gap: 18 }}>
-          <ScheduleCard group={group} rt={rt} snap={snap} presets={presets} goto={goto} />
+          <ScheduleCard group={group} rt={rt} snap={snap} presets={presets} />
           {(group.schedule.mode === 'sun' || group.schedule.mode === 'times') && <NightsCard key={group.id} group={group} snap={snap} />}
           <BrightnessCard group={group} />
         </div>
@@ -204,6 +205,7 @@ function GroupSettings({ group }: { group: Group }) {
   const [name, setName] = useState(group.name);
   const { busy, run } = useAction();
   useEffect(() => setName(group.name), [group.name]);
+  useUnsaved(name !== group.name, 'the group name');
   const scheduled = group.schedule.mode === 'sun' || group.schedule.mode === 'times';
   const choices = RESUME_CHOICES.some(([m]) => m === group.resumeAfterMin)
     ? RESUME_CHOICES

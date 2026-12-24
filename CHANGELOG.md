@@ -4,6 +4,7 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
+- Leaving a page with unsaved changes (another tab, another group, Back, or closing the browser tab) asks first. Before, edited steps, schedules and settings were lost without a word.
 - Install steps in the README for Synology (Container Manager), Proxmox (an LXC container with the installer), Windows and Mac (Docker Desktop), and for Home Assistant OS users, who run the conductor on another machine and connect it over MQTT.
 
 ## 1.2.0 - 2026-12-21

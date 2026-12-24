@@ -153,6 +153,63 @@ test('a season with its own show times', async ({ page }) => {
   await expect.poll(async () => (await (await page.request.get('/api/snapshot')).json()).groups[0].seasons[0].schedule).toBeNull();
 });
 
+test('leaving with unsaved changes asks first', async ({ page }) => {
+  const asked: string[] = [];
+  let answer = false;
+  page.on('dialog', (d) => {
+    asked.push(d.message());
+    void (answer ? d.accept() : d.dismiss());
+  });
+  const tab = (name: string) => page.getByRole('navigation').getByRole('button', { name });
+  const lat = page.getByRole('textbox', { name: 'Latitude' });
+
+  await page.goto('/#shows');
+  await expect(card(page, 'Schedule')).toBeVisible();
+  await tab('Settings').click();
+  await expect(lat).toBeVisible();
+  expect(asked, 'nothing is unsaved yet').toEqual([]);
+
+  // Declined: the page, the edit and the address all stay.
+  await lat.fill('40.71');
+  await tab('Shows').click();
+  await expect.poll(() => asked.length).toBe(1);
+  expect(asked[0]).toContain('the location');
+  await expect(lat).toHaveValue('40.71');
+  await expect(page).toHaveURL(/#settings$/);
+  await page.evaluate(() => history.back());
+  await expect.poll(() => asked.length).toBe(2);
+  await expect(lat).toHaveValue('40.71');
+  await expect(page).toHaveURL(/#settings$/);
+
+  // Accepted: asked once, then gone.
+  answer = true;
+  await tab('Shows').click();
+  const schedule = card(page, 'Schedule');
+  await expect(schedule).toBeVisible();
+  expect(asked.length).toBe(3);
+  await tab('Settings').click();
+  await expect(lat).toHaveValue('');
+  expect(asked.length).toBe(3);
+
+  // A link in the page asks once too.
+  await tab('Shows').click();
+  await schedule.getByRole('radio', { name: 'Sunset → sunrise' }).click();
+  answer = false;
+  await schedule.getByRole('link', { name: 'Settings' }).click();
+  await expect.poll(() => asked.length).toBe(4);
+  expect(asked[3]).toContain('the schedule');
+  await page.getByRole('button', { name: '+ New group' }).click();
+  await expect.poll(() => asked.length).toBe(5);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page).toHaveURL(/#shows$/);
+
+  // Saved or discarded changes don't ask.
+  await schedule.getByRole('button', { name: 'Discard' }).click();
+  await tab('Activity').click();
+  await expect(page).toHaveURL(/#activity$/);
+  expect(asked.length).toBe(5);
+});
+
 test('every tab fits a phone screen without sideways scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   for (const tab of ['shows', 'controllers', 'activity', 'settings']) {

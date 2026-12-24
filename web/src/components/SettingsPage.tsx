@@ -10,7 +10,7 @@ interface TelegramChat {
 import { DEFAULT_ENERGY } from '../../../shared/power';
 import { TELEGRAM_TOKEN, telegramToken, telegramUrl } from '../../../shared/telegram';
 import { get, patch, post } from '../api';
-import { appZoneOf, fmtWhen, IntInput, Switch, toast, useAction, zoneMismatch } from '../ui';
+import { appZoneOf, fmtWhen, IntInput, okToLeave, reloadNow, Switch, toast, useAction, useUnsaved, zoneMismatch } from '../ui';
 
 /** Every IANA zone the browser knows, plus UTC and the saved zone if missing. */
 function zoneList(saved: string | null): string[] {
@@ -114,6 +114,7 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
   const next: AlertSettings = telegram ? { ...a, url: tok ? telegramUrl(tok) : null, chatId: a.chatId.trim() } : { ...a, url: url.trim() || null, chatId: saved.chatId };
   const dirty =
     next.url !== saved.url || next.format !== saved.format || next.chatId !== saved.chatId || next.afterMinutes !== saved.afterMinutes || next.summary !== saved.summary;
+  useUnsaved(dirty, 'the alerts');
   // Switching format and saving with nothing filled in would quietly drop the old address and turn alerts off.
   const switchedEmpty = !next.url && !!saved.url && next.format !== saved.format;
   const badToken = !!tok && !TELEGRAM_TOKEN.test(tok);
@@ -247,6 +248,7 @@ function MqttCard({ snap }: { snap: Snapshot }) {
   const { busy, run } = useAction();
   useEffect(() => setM(saved), [saved.url, saved.username, saved.password, saved.prefix, saved.homeAssistant]);
   const dirty = (['url', 'username', 'password', 'prefix', 'homeAssistant'] as const).some((k) => (m[k] ?? '') !== (saved[k] ?? ''));
+  useUnsaved(dirty, 'the MQTT settings');
   const status = snap.mqtt;
   const example = snap.groups[0] ? `${m.prefix}/${snap.groups[0].id}/set` : `${m.prefix}/<group id>/set`;
 
@@ -326,6 +328,7 @@ function EnergyCard({ snap }: { snap: Snapshot }) {
   const priceN = price.trim() === '' ? null : Number(price.replace(',', '.'));
   const valid = priceN === null || (Number.isFinite(priceN) && priceN >= 0);
   const dirty = priceN !== saved.price || currency.trim().toUpperCase() !== saved.currency;
+  useUnsaved(dirty, 'the energy price');
   return (
     <div class="card">
       <div class="card-head">
@@ -455,6 +458,7 @@ export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passw
   const lonBad = lonN !== null && !(Number.isFinite(lonN) && Math.abs(lonN) <= 180);
   const error = latBad ? 'Latitude must be a number from -90 to 90.' : lonBad ? 'Longitude must be a number from -180 to 180.' : (latN === null) !== (lonN === null) ? 'Enter both latitude and longitude.' : '';
   const dirty = latN !== snap.settings.latitude || lonN !== snap.settings.longitude;
+  useUnsaved(dirty, 'the location');
 
   return (
     <div class="stack" style={{ gap: 18, maxWidth: 760 }}>
@@ -545,7 +549,7 @@ export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passw
             {passwordRequired ? (
               <>
                 The conductor asks for a password (set with <span class="mono">PASSWORD</span>).{' '}
-                <button class="btn sm" onClick={() => void post('/api/logout').then(() => location.reload())}>
+                <button class="btn sm" onClick={() => okToLeave() && void post('/api/logout').then(reloadNow)}>
                   Sign out
                 </button>
               </>

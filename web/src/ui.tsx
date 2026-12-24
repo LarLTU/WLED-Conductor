@@ -64,6 +64,40 @@ export function useAction() {
   return { busy, run };
 }
 
+// ---------------------------------------------------------------- unsaved edits
+
+/** What has unsaved edits on the open page, one entry per card. */
+const unsaved = new Map<symbol, string>();
+const warnOnClose = (e: BeforeUnloadEvent) => e.preventDefault();
+
+/** Marks a card as having unsaved edits (`what`: "the schedule"), so leaving the page asks first. */
+export function useUnsaved(dirty: boolean, what: string) {
+  useEffect(() => {
+    if (!dirty) return;
+    const key = Symbol(what);
+    unsaved.set(key, what);
+    window.addEventListener('beforeunload', warnOnClose);
+    return () => {
+      unsaved.delete(key);
+      if (unsaved.size === 0) window.removeEventListener('beforeunload', warnOnClose);
+    };
+  }, [dirty, what]);
+}
+
+/** Whether it is fine to leave the open page: nothing is unsaved, or the user agrees to lose it. */
+export function okToLeave(): boolean {
+  if (unsaved.size === 0) return true;
+  const all = [...unsaved.values()];
+  const list = all.length === 1 ? all[0] : `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}`;
+  return confirm(`Your changes to ${list} are not saved. Leave and lose them?`);
+}
+
+/** Reload without the browser asking about unsaved edits again (after okToLeave). */
+export function reloadNow() {
+  window.removeEventListener('beforeunload', warnOnClose);
+  location.reload();
+}
+
 // ---------------------------------------------------------------- widgets
 
 export function Switch(props: { checked: boolean; onChange: (v: boolean) => void; label?: ComponentChildren; disabled?: boolean }) {

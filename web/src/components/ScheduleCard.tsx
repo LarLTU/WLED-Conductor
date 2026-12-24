@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { Group, GroupRuntime, OffAction, Schedule, Snapshot } from '../../../shared/types';
 import { patch } from '../api';
 import type { PresetRow } from '../model';
-import { appZoneOf, fmtClock, IntInput, offsetLabel, useAction, zoneMismatch } from '../ui';
+import { appZoneOf, fmtClock, IntInput, offsetLabel, useAction, useUnsaved, zoneMismatch } from '../ui';
 
 const MODES: { id: Schedule['mode']; label: string }[] = [
   { id: 'sun', label: 'Sunset → sunrise' },
@@ -11,12 +11,13 @@ const MODES: { id: Schedule['mode']; label: string }[] = [
   { id: 'manual', label: 'Manual' },
 ];
 
-export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined; snap: Snapshot; presets: Map<number, PresetRow>; goto: (t: string) => void }) {
+export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined; snap: Snapshot; presets: Map<number, PresetRow> }) {
   const { group, snap, presets } = props;
   const [sched, setSched] = useState<Schedule>(group.schedule);
   const [off, setOff] = useState<OffAction>(group.offAction);
   const [interval, setInterval_] = useState(group.checkInterval);
   const [dirty, setDirty] = useState(false);
+  useUnsaved(dirty, 'the schedule');
   const { busy, run } = useAction();
 
   useEffect(() => {
@@ -78,7 +79,6 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
         <TimesEditor
           sched={sched}
           snap={snap}
-          goto={props.goto}
           dates
           onChange={(p) => {
             setSched((x) => ({ ...x, ...p }));
@@ -154,7 +154,7 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
 }
 
 /** Show times for 'sun' and 'times' schedules: offsets or clock times, weekdays and (optionally) dates. */
-export function TimesEditor(props: { sched: Schedule; onChange: (p: Partial<Schedule>) => void; snap: Snapshot; goto?: (t: string) => void; dates?: boolean }) {
+export function TimesEditor(props: { sched: Schedule; onChange: (p: Partial<Schedule>) => void; snap: Snapshot; dates?: boolean }) {
   const { sched, onChange, snap } = props;
   const set = <K extends keyof Schedule>(k: K, v: Schedule[K]) => onChange({ [k]: v } as Partial<Schedule>);
   const sun = snap.sun;
@@ -171,9 +171,7 @@ export function TimesEditor(props: { sched: Schedule; onChange: (p: Partial<Sche
           <div class="notice warn">
             <span>
               Set your location first so the conductor can work out sunset and sunrise.{' '}
-              <a href="#settings" onClick={() => props.goto?.('settings')}>
-                Open Settings
-              </a>
+              <a href="#settings">Open Settings</a>
             </span>
           </div>
         ) : null}
