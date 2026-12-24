@@ -94,13 +94,8 @@ export function useUnsaved(dirty: boolean, what: string) {
  *
  * Save it through the third one: `saved` follows with the next live update, and until then a draft that
  * was changed again, also back to the old values, counts as edited so that update doesn't overwrite it.
- * When what is saved can look different from what was sent (a hidden password, a rounded number), `send`
- * returns it, in the shape of `saved`, and `done` puts it in the fields, unless they were changed again.
  */
-export function useEdited(
-  draft: unknown,
-  saved: unknown,
-): [boolean, (touched: boolean) => void, <T>(send: () => Promise<T>, done?: (saved: T) => void) => Promise<void>] {
+export function useEdited(draft: unknown, saved: unknown): [boolean, (touched: boolean) => void, (send: () => Promise<unknown>) => Promise<void>] {
   const [touched, setTouched] = useState(false);
   const [sent, setSent] = useState<{ draft: string; before: string } | null>(null);
   const now = JSON.stringify(draft);
@@ -117,23 +112,89 @@ export function useEdited(
   useLayoutEffect(() => {
     if (sent && !waiting) setSent(null);
   }, [sent, waiting]);
-  const save = async <T,>(send: () => Promise<T>, done?: (saved: T) => void) => {
+  const save = async (send: () => Promise<unknown>) => {
     setSent({ draft: now, before: savedNow });
-    let result: T;
     try {
-      result = await send();
+      await send();
     } catch (e) {
       setSent(null);
       throw e;
     }
-    // It looks the same as before (another password, also hidden): no live update will tell.
-    if (JSON.stringify(result) === savedNow) setSent(null);
-    if (latest.current !== now) return;
-    setTouched(false);
-    done?.(result);
+    if (latest.current === now) setTouched(false);
   };
   return [edited, setTouched, save];
 }
+
+/** What is in the fields: like what is saved, or as typed where that can't be read. */
+type Draft<T> = { [K in keyof T]: T[K] | string };
+
+/**
+ * The fields of a settings card, compared with what is saved one by one: a field that wasn't edited follows
+ * changes made elsewhere, and one that was edited keeps its edit, also when that was made while a save was
+ * on its way. What is saved can look different from what was sent (a hidden password, a rounded number).
+ *
+ * `fill` puts values in the fields. The `together` fields only make sense as a set (a bot and its chat): when
+ * one of them changes elsewhere, all of them are taken from there.
+ *
+ * Returns whether there are edits, and a function to save: `send` returns what was saved, or null if it wasn't.
+ */
+export function useFields<T extends object>(
+  saved: T,
+  draft: Draft<T>,
+  fill: (to: Draft<T>) => void,
+  together: (keyof T)[] = [],
+): [boolean, (send: () => Promise<T | null>) => Promise<boolean>] {
+  const keys = Object.keys(saved) as (keyof T)[];
+  /** What the fields would show without edits. */
+  const [base, setBase] = useState(saved);
+  const before = useRef(saved);
+  const latest = useRef(draft);
+  latest.current = draft;
+  /** The fields as sent, until the answer is here. */
+  const sent = useRef<Draft<T> | null>(null);
+
+  // Before the paint: an edit made right after a live update must not be overwritten by it.
+  useLayoutEffect(() => {
+    const changed = keys.filter((k) => saved[k] !== before.current[k]);
+    before.current = saved;
+    if (changed.length === 0) return;
+    const now = latest.current;
+    const unedited = sent.current ?? base;
+    const next = { ...now };
+    for (const k of changed) if (now[k] === unedited[k]) next[k] = saved[k];
+    if (!sent.current && together.some((k) => changed.includes(k) && saved[k] !== base[k])) {
+      for (const k of together) next[k] = saved[k];
+    }
+    setBase((b) => {
+      const to = { ...b };
+      for (const k of changed) to[k] = saved[k];
+      return to;
+    });
+    fill(next);
+  }, [JSON.stringify(saved)]);
+
+  const save = async (send: () => Promise<T | null>) => {
+    sent.current = draft;
+    try {
+      const result = await send();
+      if (!result) return false;
+      const next = { ...latest.current };
+      for (const k of keys) if (next[k] === draft[k]) next[k] = result[k];
+      setBase(result);
+      fill(next);
+      return true;
+    } finally {
+      sent.current = null;
+    }
+  };
+  return [keys.some((k) => draft[k] !== base[k]), save];
+}
+
+/** For `fill`: a new text for a field, unless what is typed already means that value ("10." while typing 10.5). */
+export const fillText =
+  <V,>(value: V, read: (text: string) => V) =>
+  (text: string) =>
+    read(text) === value ? text : String(value ?? '');
 
 /** useUnsaved for a dialog, whose fields start from what is saved: unsaved once they differ from that. */
 export function useUnsavedFields(fields: unknown, what: string) {

@@ -370,6 +370,13 @@ test('a saved bot token is hidden, kept when something else changes, and replace
   await settled();
   expect(await saved()).toMatchObject({ chatId: '43', url: expect.stringContaining(TOKENS[0]) });
 
+  // A bot and its chat belong together: when they change elsewhere, a chat picked here for the old bot goes.
+  const chat = alerts.getByRole('textbox', { name: 'Chat ID' });
+  await chat.fill('99');
+  await page.request.patch('/api/settings', { data: { alerts: { ...(await saved()), chatId: '44' } } });
+  await expect(chat).toHaveValue('44');
+  await expect(save).toBeDisabled();
+
   await token.click();
   await page.keyboard.type(TOKENS[1]);
   await save.click();
@@ -406,6 +413,18 @@ test('an edit made while settings are being saved is kept', async ({ page }) => 
   await whileSaving(where.getByRole('button', { name: 'Save' }), () => lat.fill('11'), 'Location saved');
   await expect.poll(async () => (await saved()).latitude).toBe(10);
   await expect(lat).toHaveValue('11');
+  // Put back to what was saved while it is still checking whether a show would start.
+  let check: Route | undefined;
+  await page.route('**/api/settings/check', (r) => void (check = r));
+  await where.getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => !!check).toBe(true);
+  await lat.fill('10');
+  await check!.continue();
+  await expect.poll(() => held.length).toBe(1);
+  await held.pop()!.continue();
+  await expect.poll(async () => (await saved()).latitude).toBe(11);
+  await expect(where.getByRole('button', { name: 'Save' })).toBeEnabled();
+  await expect(lat).toHaveValue('10');
 
   const alerts = card(page, 'Alerts');
   await alerts.getByRole('radio', { name: 'ntfy' }).click();
@@ -434,6 +453,13 @@ test('an edit made while settings are being saved is kept', async ({ page }) => 
   await expect(saveMqtt).toBeDisabled();
   await expect(mqtt.getByText('Not connected')).toBeVisible();
   expect((await saved()).mqtt.password).toBe('second');
+
+  // A field changed elsewhere follows, and one that was edited here keeps its edit.
+  await mqtt.getByRole('textbox', { name: 'User name' }).fill('lamps');
+  await page.request.patch('/api/settings', { data: { mqtt: { ...(await saved()).mqtt, prefix: 'elsewhere' } } });
+  await expect(mqtt.getByRole('textbox', { name: 'Topic prefix' })).toHaveValue('elsewhere');
+  await expect(mqtt.getByRole('textbox', { name: 'User name' })).toHaveValue('lamps');
+  await expect(saveMqtt).toBeEnabled();
 
   const energy = card(page, 'Energy use');
   await energy.getByRole('heading').click();

@@ -1,6 +1,6 @@
 import { Icon } from '../icons';
 import type { ComponentChildren } from 'preact';
-import { useLayoutEffect, useState } from 'preact/hooks';
+import { useState } from 'preact/hooks';
 import type { AlertSettings, EnergySettings, MqttSettings, Settings, Snapshot } from '../../../shared/types';
 
 interface TelegramChat {
@@ -12,16 +12,9 @@ import { DEFAULT_ENERGY } from '../../../shared/power';
 import { MASKED } from '../../../shared/mask';
 import { TELEGRAM_TOKEN, telegramUrl } from '../../../shared/telegram';
 import { get, patch, post } from '../api';
-import { appZoneOf, Collapse, fmtWhen, IntInput, okToLeave, reloadNow, Switch, toast, useAction, useEdited, useUnsaved, zoneMismatch } from '../ui';
+import { appZoneOf, Collapse, fillText, fmtWhen, IntInput, okToLeave, reloadNow, Switch, toast, useAction, useFields, useUnsaved, zoneMismatch } from '../ui';
 
 const patchSettings = (body: Partial<Settings>) => patch<Settings>('/api/settings', body);
-
-/** Follow the saved settings while the fields have no edits. Before the paint, so an edit made right after isn't overwritten. */
-function useFollow<T>(saved: T, edited: boolean, reset: (to: T) => void) {
-  useLayoutEffect(() => {
-    if (!edited) reset(saved);
-  }, [JSON.stringify(saved)]);
-}
 
 /** Before saving a location or time zone: if that would start a show right now, ask. */
 async function okToStart(patchBody: Partial<Settings>): Promise<boolean> {
@@ -124,6 +117,8 @@ const selectHidden = (e: Event) => {
   if (input.value.includes(MASKED)) input.select();
 };
 
+const tokenUrl = (token: string) => (token.trim() ? telegramUrl(token.trim()) : null);
+
 /** The alert settings, always in the same order, to compare them. */
 const alertFields = ({ url, format, chatId, afterMinutes, summary }: AlertSettings): AlertSettings => ({ url, format, chatId, afterMinutes, summary });
 const mqttFields = ({ url, username, password, prefix, homeAssistant }: MqttSettings): MqttSettings => ({ url, username, password, prefix, homeAssistant });
@@ -131,7 +126,7 @@ const mqttFields = ({ url, username, password, prefix, homeAssistant }: MqttSett
 function AlertsCard({ snap }: { snap: Snapshot }) {
   const saved = snap.settings.alerts;
   const savedTelegram = saved.format === 'telegram';
-  const [a, setAlert] = useState<AlertSettings>(saved);
+  const [a, setA] = useState<AlertSettings>(saved);
   // Kept apart, so switching formats back and forth doesn't mix up a webhook address and a bot token.
   const [url, setUrl] = useState(savedTelegram ? '' : (saved.url ?? ''));
   // The browser never gets the saved token, only that there is one.
@@ -139,24 +134,19 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
   const [chats, setChats] = useState<TelegramChat[] | null>(null);
   const { busy, run } = useAction();
 
-  const reset = (to: AlertSettings) => {
-    setAlert(to);
+  const fill = (to: AlertSettings) => {
+    setA(to);
     setUrl(to.format === 'telegram' ? '' : (to.url ?? ''));
-    setToken(to.format === 'telegram' && to.url ? MASKED : '');
+    setToken((cur) => (to.format !== 'telegram' || !to.url ? '' : to.url === tokenUrl(cur) ? cur : MASKED));
     // Chats found for another bot (an imported setup, a save in another tab) don't belong to this one.
     setChats(null);
   };
   const telegram = a.format === 'telegram';
   const tok = token.trim();
   // The chat ID only counts for Telegram; a half-typed one left behind on another format isn't saved.
-  const next: AlertSettings = telegram ? { ...a, url: tok ? telegramUrl(tok) : null, chatId: a.chatId.trim() } : { ...a, url: url.trim() || null, chatId: saved.chatId };
-  const [dirty, setDirty, saveDraft] = useEdited(alertFields(next), alertFields(saved));
+  const next: AlertSettings = telegram ? { ...a, url: tokenUrl(token), chatId: a.chatId.trim() } : { ...a, url: url.trim() || null, chatId: saved.chatId };
+  const [dirty, saveFields] = useFields(alertFields(saved), alertFields(next), (to) => fill(to as AlertSettings), ['url', 'format', 'chatId']);
   useUnsaved(dirty, 'the alerts');
-  useFollow(alertFields(saved), dirty, reset);
-  const setA = (change: (cur: AlertSettings) => AlertSettings) => {
-    setAlert(change);
-    setDirty(true);
-  };
   // Switching format and saving with nothing filled in would quietly drop the old address and turn alerts off.
   const switchedEmpty = !next.url && !!saved.url && next.format !== saved.format;
   const badToken = !!tok && tok !== MASKED && !TELEGRAM_TOKEN.test(tok);
@@ -200,7 +190,6 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
                 onInput={(e) => {
                   setToken((e.target as HTMLInputElement).value);
                   setChats(null);
-                  setDirty(true);
                 }}
               />
             </label>
@@ -253,16 +242,7 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
           <>
             <label class="field">
               Address
-              <input
-                type="url"
-                placeholder={fmt.placeholder}
-                value={url}
-                onFocus={selectHidden}
-                onInput={(e) => {
-                  setUrl((e.target as HTMLInputElement).value);
-                  setDirty(true);
-                }}
-              />
+              <input type="url" placeholder={fmt.placeholder} value={url} onFocus={selectHidden} onInput={(e) => setUrl((e.target as HTMLInputElement).value)} />
             </label>
             <div class="muted small">
               {fmt.hint} For a protected server, put the user name and password in the address (https://user:password@…). Leave the address empty to
@@ -285,7 +265,7 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
             title={switchedEmpty ? (telegram ? 'Enter the bot token first' : 'Enter the address first') : undefined}
             onClick={() =>
               // A new address or token comes back hidden.
-              run(() => saveDraft(async () => alertFields((await patchSettings({ alerts: next })).alerts), reset), next.url ? 'Alerts saved' : 'Alerts turned off')
+              run(() => saveFields(async () => alertFields((await patchSettings({ alerts: next })).alerts)), next.url ? 'Alerts saved' : 'Alerts turned off')
             }>
             Save
           </button>
@@ -304,15 +284,10 @@ const CardState = (props: { edited?: boolean; children: ComponentChildren }) =>
 
 function MqttCard({ snap }: { snap: Snapshot }) {
   const saved = snap.settings.mqtt;
-  const [m, setFields] = useState<MqttSettings>(saved);
+  const [m, setM] = useState<MqttSettings>(saved);
   const { busy, run } = useAction();
-  const [dirty, setDirty, saveDraft] = useEdited(mqttFields(m), mqttFields(saved));
+  const [dirty, saveFields] = useFields(mqttFields(saved), mqttFields(m), (to) => setM(to as MqttSettings));
   useUnsaved(dirty, 'the MQTT settings');
-  useFollow(mqttFields(saved), dirty, setFields);
-  const setM = (change: (cur: MqttSettings) => MqttSettings) => {
-    setFields(change);
-    setDirty(true);
-  };
   const status = snap.mqtt;
   const example = snap.groups[0] ? `${m.prefix}/${snap.groups[0].id}/set` : `${m.prefix}/<group id>/set`;
 
@@ -368,7 +343,7 @@ function MqttCard({ snap }: { snap: Snapshot }) {
         <div>
           <button class="btn primary" disabled={busy || !dirty} onClick={() =>
               // A new password comes back as "********" again.
-              run(() => saveDraft(async () => mqttFields((await patchSettings({ mqtt: m })).mqtt), setFields), m.url ? 'MQTT saved' : 'MQTT turned off')
+              run(() => saveFields(async () => mqttFields((await patchSettings({ mqtt: m })).mqtt)), m.url ? 'MQTT saved' : 'MQTT turned off')
             }
           >
             Save
@@ -379,6 +354,17 @@ function MqttCard({ snap }: { snap: Snapshot }) {
   );
 }
 
+/**
+ * A number as typed, null when empty, or the text itself when it isn't a number from min to max.
+ * A comma is fine as the decimal separator (54,68), as many keyboards type it.
+ */
+function readNumber(text: string, min: number, max: number): number | null | string {
+  const t = text.trim();
+  if (t === '') return null;
+  const n = Number(t.replace(',', '.'));
+  return Number.isFinite(n) && n >= min && n <= max ? n : text;
+}
+
 const energyFields = (e: EnergySettings = DEFAULT_ENERGY): EnergySettings => ({ price: e.price, currency: e.currency });
 
 function EnergyCard({ snap }: { snap: Snapshot }) {
@@ -386,19 +372,13 @@ function EnergyCard({ snap }: { snap: Snapshot }) {
   const [price, setPrice] = useState(saved.price?.toString() ?? '');
   const [currency, setCurrency] = useState(saved.currency);
   const { busy, run } = useAction();
-  const priceN = price.trim() === '' ? null : Number(price.replace(',', '.'));
-  const valid = priceN === null || (Number.isFinite(priceN) && priceN >= 0);
-  const [dirty, setDirty, saveDraft] = useEdited({ price: valid ? priceN : price, currency: currency.trim().toUpperCase() }, saved);
-  useUnsaved(dirty, 'the energy price');
-  const reset = (to: EnergySettings) => {
-    setPrice(to.price?.toString() ?? '');
+  const priceN = readNumber(price, 0, Infinity);
+  const valid = typeof priceN !== 'string';
+  const [dirty, saveFields] = useFields(saved, { price: priceN, currency: currency.trim().toUpperCase() }, (to) => {
+    setPrice(fillText(to.price, (t) => readNumber(t, 0, Infinity)));
     setCurrency(to.currency);
-  };
-  useFollow(saved, dirty, reset);
-  const edit = (set: (text: string) => void) => (e: Event) => {
-    set((e.target as HTMLInputElement).value);
-    setDirty(true);
-  };
+  });
+  useUnsaved(dirty, 'the energy price');
   return (
     <Collapse title="Energy use" right={<CardState edited={dirty}>{saved.price === null ? 'No price set' : `${saved.price} ${saved.currency} per kWh`}</CardState>}>
       <div class="stack">
@@ -406,11 +386,11 @@ function EnergyCard({ snap }: { snap: Snapshot }) {
         <div class="row">
           <label class="field">
             Price per kWh
-            <input type="text" inputMode="decimal" placeholder="0.15" value={price} onInput={edit(setPrice)} />
+            <input type="text" inputMode="decimal" placeholder="0.15" value={price} onInput={(e) => setPrice((e.target as HTMLInputElement).value)} />
           </label>
           <label class="field">
             Currency
-            <input type="text" maxLength={3} placeholder="USD" value={currency} onInput={edit(setCurrency)} />
+            <input type="text" maxLength={3} placeholder="USD" value={currency} onInput={(e) => setCurrency((e.target as HTMLInputElement).value)} />
           </label>
         </div>
         <div class="muted small">
@@ -424,8 +404,9 @@ function EnergyCard({ snap }: { snap: Snapshot }) {
             disabled={busy || !dirty || !valid}
             onClick={() =>
               // What was saved can differ from what was typed (rounded, or an empty currency).
+              valid &&
               run(
-                () => saveDraft(async () => energyFields((await patchSettings({ energy: { price: priceN, currency: currency.trim() || 'USD' } })).energy), reset),
+                () => saveFields(async () => energyFields((await patchSettings({ energy: { price: priceN, currency: currency.trim() || 'USD' } })).energy)),
                 'Energy price saved',
               )
             }
@@ -507,6 +488,9 @@ function SetupFileCard() {
 
 const locationFields = ({ latitude, longitude }: Settings) => ({ latitude, longitude });
 
+const readLat = (text: string) => readNumber(text, -90, 90);
+const readLon = (text: string) => readNumber(text, -180, 180);
+
 function LocationCard({ snap }: { snap: Snapshot }) {
   const saved = locationFields(snap.settings);
   const [lat, setLat] = useState(saved.latitude?.toString() ?? '');
@@ -514,31 +498,27 @@ function LocationCard({ snap }: { snap: Snapshot }) {
   const [from, setFrom] = useState(snap.controllers[0]?.id ?? '');
   const { busy, run } = useAction();
 
-  // Accept a comma as the decimal separator (54,68), as many keyboards type it.
-  const parse = (s: string) => (s.trim() === '' ? null : Number(s.trim().replace(',', '.')));
-  const latN = parse(lat);
-  const lonN = parse(lon);
-  const latBad = latN !== null && !(Number.isFinite(latN) && Math.abs(latN) <= 90);
-  const lonBad = lonN !== null && !(Number.isFinite(lonN) && Math.abs(lonN) <= 180);
-  const error = latBad ? 'Latitude must be a number from -90 to 90.' : lonBad ? 'Longitude must be a number from -180 to 180.' : (latN === null) !== (lonN === null) ? 'Enter both latitude and longitude.' : '';
-  // What can't be read as a number is compared as it was typed.
-  const [dirty, setDirty, saveDraft] = useEdited({ latitude: latBad ? lat : latN, longitude: lonBad ? lon : lonN }, saved);
+  const latN = readLat(lat);
+  const lonN = readLon(lon);
+  const error =
+    typeof latN === 'string'
+      ? 'Latitude must be a number from -90 to 90.'
+      : typeof lonN === 'string'
+        ? 'Longitude must be a number from -180 to 180.'
+        : (latN === null) !== (lonN === null)
+          ? 'Enter both latitude and longitude.'
+          : '';
+  const [dirty, saveFields] = useFields(saved, { latitude: latN, longitude: lonN }, (to) => {
+    setLat(fillText(to.latitude, readLat));
+    setLon(fillText(to.longitude, readLon));
+  });
   useUnsaved(dirty, 'the location');
-  const fill = (to: { latitude: number | null; longitude: number | null }) => {
-    setLat(to.latitude?.toString() ?? '');
-    setLon(to.longitude?.toString() ?? '');
-  };
-  useFollow(saved, dirty, fill);
-  const edit = (set: (text: string) => void) => (e: Event) => {
-    set((e.target as HTMLInputElement).value);
-    setDirty(true);
-  };
   const save = () =>
     run(async () => {
+      if (typeof latN === 'string' || typeof lonN === 'string') return;
       const body = { latitude: latN, longitude: lonN };
-      if (!(await okToStart(body))) return; // keep what was typed
-      await saveDraft(async () => locationFields(await patchSettings(body)), fill);
-      toast(latN === null ? 'Location cleared' : 'Location saved');
+      const done = await saveFields(async () => ((await okToStart(body)) ? locationFields(await patchSettings(body)) : null));
+      if (done) toast(latN === null ? 'Location cleared' : 'Location saved');
     });
 
   return (
@@ -553,11 +533,11 @@ function LocationCard({ snap }: { snap: Snapshot }) {
         <div class="row">
           <label class="field">
             Latitude
-            <input type="text" inputMode="decimal" placeholder="40.71" value={lat} onInput={edit(setLat)} />
+            <input type="text" inputMode="decimal" placeholder="40.71" value={lat} onInput={(e) => setLat((e.target as HTMLInputElement).value)} />
           </label>
           <label class="field">
             Longitude
-            <input type="text" inputMode="decimal" placeholder="-74.01" value={lon} onInput={edit(setLon)} />
+            <input type="text" inputMode="decimal" placeholder="-74.01" value={lon} onInput={(e) => setLon((e.target as HTMLInputElement).value)} />
           </label>
           <button class="btn primary" style={{ alignSelf: 'flex-end' }} disabled={busy || !dirty || !!error} onClick={save}>
             Save
@@ -580,8 +560,8 @@ function LocationCard({ snap }: { snap: Snapshot }) {
               onClick={() =>
                 run(async () => {
                   const loc = await get<{ latitude: number; longitude: number }>(`/api/controllers/${from}/location`);
-                  fill(loc);
-                  setDirty(true);
+                  setLat(String(loc.latitude));
+                  setLon(String(loc.longitude));
                   toast('Copied. Check it, then press Save.');
                 })
               }
