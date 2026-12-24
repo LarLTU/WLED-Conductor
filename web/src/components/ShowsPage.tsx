@@ -229,7 +229,7 @@ function GroupSettings({ group }: { group: Group }) {
         </select>
         <span class="muted small">
           Counted from the last pause or manual change.
-          {scheduled ? ' A paused show still ends at its usual time, so the lights go off then.' : ''} Stop is not timed: it keeps the lights off
+          {scheduled ? ' A paused show still ends at its usual time, the way it normally does.' : ''} Stop is not timed: it keeps the lights off
           {scheduled ? ' until the next show' : ' until you press Start'}.
         </span>
       </label>

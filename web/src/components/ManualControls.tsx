@@ -13,6 +13,8 @@ export function ManualControls({ group, rt, presets }: { group: Group; rt: Group
   const preset = picked !== null && options.some((p) => p.id === picked) ? picked : (options[0]?.id ?? 1);
   const act = (body: Record<string, unknown>) => run(() => post(`/api/groups/${group.id}/actions`, body));
   const live = rt?.phase === 'show' || rt?.phase === 'rehearsal';
+  // The group's resume timer runs out before this show ends (or there is no show with an end).
+  const timerFirst = group.resumeAfterMin !== null && (!rt?.windowEnd || Date.now() + group.resumeAfterMin * 60_000 < Date.parse(rt.windowEnd));
 
   return (
     <Collapse title="Test & manual control" right={rt?.phase === 'hold' ? <span class="badge hold">on hold</span> : null}>
@@ -20,7 +22,7 @@ export function ManualControls({ group, rt, presets }: { group: Group; rt: Group
         {live && (
           <div class="notice">
             Using these puts the show on hold so it won't undo your changes. Press Resume when you're done
-            {rt?.windowEnd ? '. If you forget, the hold ends when this show does' : group.schedule.mode === 'sun' || group.schedule.mode === 'times' ? ', or it resumes by itself at the next show' : ''}.
+            {timerFirst ? `, or it resumes by itself after ${group.resumeAfterMin} minutes` : rt?.windowEnd ? ', or the hold ends when this show does' : group.schedule.mode === 'sun' || group.schedule.mode === 'times' ? ', or it resumes by itself at the next show' : ''}.
           </div>
         )}
         <div class="row">

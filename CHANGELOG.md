@@ -4,7 +4,7 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
-- A paused show now ends at its usual time and the lights go off. Before, a forgotten pause left the lights on until the next show started. A pause or manual change made outside show hours still lasts until the next show or Resume, and the card says when a pause will end.
+- A paused show now ends at its usual time: the lights go off, or the group's end preset runs. Before, a forgotten pause left the lights on until the next show started. A pause or manual change made outside show hours still lasts until the next show or Resume, and the card says when a pause will end.
 - Install steps in the README for Synology (Container Manager), Proxmox (an LXC container with the installer), Windows and Mac (Docker Desktop), and for Home Assistant OS users, who run the conductor on another machine and connect it over MQTT.
 
 ## 1.2.0 - 2026-12-21
