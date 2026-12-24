@@ -88,7 +88,21 @@ export function useUnsaved(dirty: boolean, what: string) {
   }, [dirty, what]);
 }
 
-/** The same for a dialog, whose fields start from what is saved: unsaved once they differ from that. */
+/**
+ * Whether a draft has edits: it was touched and still differs from what is saved, so picking what
+ * was already picked or undoing a change by hand doesn't count. Set it to false after saving.
+ */
+export function useEdited(draft: unknown, saved: unknown): [boolean, (touched: boolean) => void] {
+  const [touched, setTouched] = useState(false);
+  const edited = touched && JSON.stringify(draft) !== JSON.stringify(saved);
+  // Back to what is saved: follow changes made elsewhere again.
+  useEffect(() => {
+    if (touched && !edited) setTouched(false);
+  }, [touched, edited]);
+  return [edited, setTouched];
+}
+
+/** useUnsaved for a dialog, whose fields start from what is saved: unsaved once they differ from that. */
 export function useUnsavedFields(fields: unknown, what: string) {
   const now = JSON.stringify(fields);
   const start = useRef(now);

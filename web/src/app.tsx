@@ -98,7 +98,8 @@ export function App() {
       const next = fromHash();
       const n = numberOf();
       if (next !== shown.current && !okToLeave()) {
-        history.go(n === undefined ? -1 : at - n);
+        if (n === undefined) history.replaceState({ n: at + 1 }, ''); // a new entry, one ahead: Forward can reach it later
+        history.go(at - (n ?? at + 1));
         return;
       }
       at = n ?? at + 1;

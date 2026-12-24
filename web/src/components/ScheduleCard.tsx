@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { Group, GroupRuntime, OffAction, Schedule, Snapshot } from '../../../shared/types';
 import { patch } from '../api';
 import type { PresetRow } from '../model';
-import { appZoneOf, fmtClock, IntInput, offsetLabel, useAction, useUnsaved, zoneMismatch } from '../ui';
+import { appZoneOf, fmtClock, IntInput, offsetLabel, useAction, useEdited, useUnsaved, zoneMismatch } from '../ui';
 
 const MODES: { id: Schedule['mode']; label: string }[] = [
   { id: 'sun', label: 'Sunset → sunrise' },
@@ -16,7 +16,7 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
   const [sched, setSched] = useState<Schedule>(group.schedule);
   const [off, setOff] = useState<OffAction>(group.offAction);
   const [interval, setInterval_] = useState(group.checkInterval);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useEdited([sched, off, interval], [group.schedule, group.offAction, group.checkInterval]);
   useUnsaved(dirty, 'the schedule');
   const { busy, run } = useAction();
 

@@ -201,22 +201,54 @@ test('leaving with unsaved changes asks first', async ({ page }) => {
   expect(asked[3]).toContain('the schedule');
   await expect(page).toHaveURL(/#shows$/);
 
-  // So does a dialog with something filled in, and not an untouched one.
+  // Undoing the change by hand, or picking what is already picked, leaves nothing to lose.
+  await schedule.getByRole('radio', { name: 'Manual' }).click();
+  await schedule.getByRole('radio', { name: 'Manual' }).click();
+  await expect(schedule.getByRole('button', { name: 'Save' })).toBeHidden();
+  await page.getByRole('button', { name: '+ Season' }).click();
+  await page.evaluate(() => (location.hash = 'activity'));
+  await expect(page).toHaveURL(/#activity$/);
+  await page.evaluate(() => history.back());
+  await expect(schedule).toBeVisible();
+  expect(asked.length, 'an untouched dialog does not ask').toBe(4);
+
+  // Forward asks too, and staying goes back to where it was.
+  await schedule.getByRole('radio', { name: 'Always' }).click();
+  await page.evaluate(() => history.forward());
+  await expect.poll(() => asked.length).toBe(5);
+  await expect(page).toHaveURL(/#shows$/);
+
+  // So does a dialog with something filled in.
   await page.getByRole('button', { name: '+ Season' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox', { name: 'Name' }).fill('Easter');
   await page.evaluate(() => (location.hash = 'activity'));
-  await expect.poll(() => asked.length).toBe(5);
-  expect(asked[4]).toContain('the schedule and the season');
+  await expect.poll(() => asked.length).toBe(6);
+  expect(asked[5]).toContain('the schedule and the season');
   await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('Easter');
   await expect(page).toHaveURL(/#shows$/);
   await page.keyboard.press('Escape');
 
-  // Saved or discarded changes don't ask.
+  // And another group, or reloading the page (the browser asks that one itself).
+  const other = await (await page.request.post('/api/groups', { data: { name: 'Roof' } })).json();
+  await page.getByRole('button', { name: 'Roof' }).click();
+  await expect.poll(() => asked.length).toBe(7);
+  await expect(schedule.getByRole('radio', { name: 'Always' })).toBeChecked();
+  await page.evaluate(() => location.reload());
+  await expect.poll(() => asked.length).toBe(8);
+  await expect(schedule.getByRole('radio', { name: 'Always' })).toBeChecked();
+  await page.request.delete(`/api/groups/${other.id}`);
+
+  // Discarded or saved changes don't ask, also when the server saves something else than was typed.
   await schedule.getByRole('button', { name: 'Discard' }).click();
+  await tab('Settings').click();
+  const energy = card(page, 'Energy use');
+  await energy.getByRole('textbox', { name: 'Currency' }).fill('');
+  await energy.getByRole('button', { name: 'Save' }).click();
+  await expect(energy.getByRole('textbox', { name: 'Currency' })).toHaveValue('USD');
   await tab('Activity').click();
   await expect(page).toHaveURL(/#activity$/);
-  expect(asked.length).toBe(5);
+  expect(asked.length).toBe(8);
 });
 
 test('every tab fits a phone screen without sideways scrolling', async ({ page }) => {

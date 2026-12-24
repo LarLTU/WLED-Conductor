@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Group, GroupRuntime, Schedule, Season, ShowStep, Snapshot } from '../../../shared/types';
 import { patch, post } from '../api';
 import { controllerName, type PresetRow } from '../model';
-import { Dialog, fmtDur, parseDur, useAction, useUnsaved, useUnsavedFields } from '../ui';
+import { Dialog, fmtDur, parseDur, useAction, useEdited, useUnsaved, useUnsavedFields } from '../ui';
 import { MONTHS, MonthDay, TimesEditor } from './ScheduleCard';
 
 const NO_STEPS: ShowStep[] = [];
@@ -22,7 +22,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
   const seen = useRef<string | null>(null);
   if (season) seen.current = season.id;
   const [draft, setDraft] = useState<ShowStep[]>(source);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useEdited(draft, source);
   useUnsaved(dirty, 'the show steps');
   const [importing, setImporting] = useState(false);
   const [editingSeason, setEditingSeason] = useState<Season | 'new' | null>(null);

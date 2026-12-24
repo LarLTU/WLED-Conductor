@@ -100,13 +100,14 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
   const [chats, setChats] = useState<TelegramChat[] | null>(null);
   const { busy, run } = useAction();
 
-  useEffect(() => {
-    setA(saved);
-    setUrl(saved.format === 'telegram' ? '' : (saved.url ?? ''));
-    setToken(saved.format === 'telegram' ? telegramToken(saved.url) : '');
+  const reset = (to: AlertSettings) => {
+    setA(to);
+    setUrl(to.format === 'telegram' ? '' : (to.url ?? ''));
+    setToken(to.format === 'telegram' ? telegramToken(to.url) : '');
     // Chats found for another bot (an imported setup, a save in another tab) don't belong to this one.
     setChats(null);
-  }, [saved.url, saved.format, saved.chatId, saved.afterMinutes, saved.summary]);
+  };
+  useEffect(() => reset(saved), [saved.url, saved.format, saved.chatId, saved.afterMinutes, saved.summary]);
 
   const telegram = a.format === 'telegram';
   const tok = token.trim();
@@ -230,7 +231,13 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
             class="btn primary"
             disabled={busy || !dirty || switchedEmpty || (telegram && badToken)}
             title={switchedEmpty ? (telegram ? 'Enter the bot token first' : 'Enter the address first') : undefined}
-            onClick={() => run(() => patch('/api/settings', { alerts: next }), next.url ? 'Alerts saved' : 'Alerts turned off')}>
+            onClick={() =>
+              run(async () => {
+                // Reset from what was saved: the server can tidy the address back to the one it had.
+                const s = await patch<Settings>('/api/settings', { alerts: next });
+                reset(s.alerts);
+              }, next.url ? 'Alerts saved' : 'Alerts turned off')
+            }>
             Save
           </button>
           <button class="btn" disabled={busy || dirty || !saved.url} title={dirty ? 'Save first' : undefined} onClick={() => run(() => post('/api/alerts/test', {}), 'Test alert sent')}>
