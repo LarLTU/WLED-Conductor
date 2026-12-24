@@ -315,8 +315,8 @@ export interface GroupRuntime {
   inSync: Record<string, boolean>;
   /** Per controller: why it can't be synced (e.g. "Preset 4 is missing"). */
   notes: Record<string, string>;
-  /** resumesAt: when the pause ends on its own (the group's resume timer), if it does. endsAt: when the paused show, and the pause with it, ends. stopped: Stop or "Lights off" ended the show, so the lights are kept off (or on the end preset). powerOff: "Lights off" is keeping the power off. */
-  hold: { since: string; reason: string; resumesAt: string | null; endsAt: string | null; stopped: boolean; powerOff: boolean } | null;
+  /** resumesAt: when the pause ends on its own (the group's resume timer), if it does. endsAt: when the paused show, and the pause with it, ends. stopped: Stop or "Lights off" ended the show, so the lights are kept off (or on the end preset). powerOff: "Lights off" is keeping the power off. endPreset: the end preset Stop left on, if it did. */
+  hold: { since: string; reason: string; resumesAt: string | null; endsAt: string | null; stopped: boolean; powerOff: boolean; endPreset: number | null } | null;
   playingManually: boolean;
   /** The show is on (or would be, under a rehearsal): what MQTT reports as "showing". */
   inShow: boolean;

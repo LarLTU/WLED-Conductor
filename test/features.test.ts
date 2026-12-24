@@ -191,7 +191,7 @@ test('a paused show ends with the reason, and the next one gets a new record', a
   h.start();
   engine.set('g1', { phase: 'show' });
   await tickFor(5000);
-  engine.set('g1', { phase: 'hold', hold: { since: new Date().toISOString(), reason: 'Stopped by user', resumesAt: null, endsAt: null, stopped: true, powerOff: false } });
+  engine.set('g1', { phase: 'hold', hold: { since: new Date().toISOString(), reason: 'Stopped by user', resumesAt: null, endsAt: null, stopped: true, powerOff: false, endPreset: null } });
   await tickFor(1000);
   engine.set('g1', { phase: 'show', hold: null });
   await tickFor(1000);

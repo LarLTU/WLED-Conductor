@@ -12,6 +12,8 @@ import { useNow } from '../api';
 function stateLabel(group: Group, rt: GroupRuntime | undefined): string {
   switch (rt?.phase ?? 'off') {
     case 'show':
+      // Show hours, but no steps to play now.
+      if (rt?.stepIndex == null) return hasAnySteps(group) ? 'Nothing to play' : "Can't start yet";
       return 'Running';
     case 'rehearsal':
       return 'Rehearsal';
@@ -43,7 +45,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
   // A rehearsal gives every step the same short time.
   const stepLen = phase === 'rehearsal' ? (rt?.rehearsal?.stepSec ?? 1) : (step?.duration ?? 1);
   const pct = step ? Math.min(100, Math.max(0, (1 - remaining / stepLen) * 100)) : 0;
-  const heroClass = phase === 'show' || phase === 'hold' || phase === 'off' || phase === 'rehearsal' ? phase : '';
+  const heroClass = (phase === 'show' && step) || phase === 'hold' || phase === 'off' || phase === 'rehearsal' ? phase : '';
   const canRehearse = hasAnySteps(group) && (phase === 'show' || phase === 'off' || phase === 'hold');
   // One-off nights: skip the next show, run tonight's longer, and undo a skip.
   const onSchedule = group.schedule.mode === 'sun' || group.schedule.mode === 'times';
@@ -56,12 +58,12 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
   const skipped = onSchedule ? (group.exceptions ?? []).filter((e) => e.off && e.date >= today && (!nextDate || e.date < nextDate)).slice(0, 3) : [];
 
   /** Stopped with the group's end preset on, instead of the lights off. */
-  const endPreset = rt?.hold?.stopped && !rt.hold.powerOff && group.offAction.type === 'preset' ? group.offAction.presetId : null;
+  const endPreset = rt?.hold?.endPreset ?? null;
 
   let title = '';
   let sub = '';
   if (phase === 'show') {
-    title = step ? presetName(step.presetId, presets) : 'No steps yet';
+    title = step ? presetName(step.presetId, presets) : hasAnySteps(group) ? 'No steps for today' : 'No steps yet';
     sub = step ? `Step ${rt!.stepIndex! + 1} of ${steps.length} · preset ${step.presetId} · ${fmtDur(remaining)} left` : 'Add steps below';
   } else if (phase === 'rehearsal') {
     title = step ? presetName(step.presetId, presets) : 'Rehearsal';
@@ -82,7 +84,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
     }
   } else if (phase === 'hold' && rt?.hold?.stopped) {
     title = endPreset !== null ? `End preset: ${presetName(endPreset, presets)}` : 'Lights off';
-    sub = `Since ${fmtClock(rt.hold.since)}. ${endPreset !== null ? 'It stays on' : 'The lights stay off'} until ${onSchedule ? 'the next show starts' : 'you start the show or press Resume'}.`;
+    sub = `Since ${fmtClock(rt.hold.since)}. ${endPreset !== null ? 'It stays on' : 'The lights stay off'} until ${onSchedule && rt.nextStart ? 'the next show starts' : 'you start the show or press Resume'}.`;
   } else if (phase === 'hold') {
     title = rt?.hold?.reason ?? 'Paused';
     const timer = rt?.hold?.resumesAt;
@@ -114,7 +116,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
       <div class="hero-top">
         <div style={{ minWidth: 0 }}>
           <div class="phase">
-            <span class={`dot ${phase === 'show' ? 'ok pulse' : phase === 'rehearsal' ? 'accent pulse' : phase === 'hold' && !rt?.hold?.stopped ? 'warn' : ''}`} />
+            <span class={`dot ${phase === 'show' && step ? 'ok pulse' : phase === 'rehearsal' ? 'accent pulse' : phase === 'hold' && !rt?.hold?.stopped ? 'warn' : ''}`} />
             {stateLabel(group, rt)}
             {rt?.playingManually && <span class="badge accent">started by hand</span>}
             {season && (phase === 'show' || phase === 'off' || phase === 'rehearsal') && <span class="badge">{season.name}</span>}
@@ -132,7 +134,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
             </div>
           ))}
           {phase === 'rehearsal' && (
-            <div class="muted small">{rt?.hold ? 'Then the lights go off and the group stays paused.' : rt?.inShow ? 'Then the show carries on.' : 'Then the lights go off until the next show.'}</div>
+            <div class="muted small">{endPreset !== null ? 'Then the end preset comes back on and the group stays stopped.' : rt?.hold ? `Then the lights go off and the group stays ${rt.hold.stopped ? 'stopped' : 'paused'}.` : rt?.inShow ? 'Then the show carries on.' : 'Then the lights go off until the next show.'}</div>
           )}
         </div>
         <Switch

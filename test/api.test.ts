@@ -614,6 +614,17 @@ test('a settings fix whose reply is cut off by the restart counts as sent, once'
   }
 });
 
+test('a settings upload that fails for good says not to turn the controller off, and nothing about its power', async () => {
+  const { audit } = await server();
+  // Nothing listens on port 1, so the upload and putting the old file back both fail.
+  const c = { id: 'tree', name: 'Tree', host: '127.0.0.1:1' };
+  await assert.rejects((audit as unknown as { upload(c: object, text: string, was: string): Promise<void> }).upload(c, '{}', '{}'), (e: Error) => {
+    assert.match(e.message, /may be damaged \(it stopped responding\)\. Don't turn it off;/);
+    assert.doesNotMatch(e.message, /power/);
+    return true;
+  });
+});
+
 test('WLED settings check: found on the controller, fixed after a backup, then the controller restarts', async () => {
   const cfg = { id: { name: 'Tree' }, nw: {}, if: { sync: { recv: { bri: false }, send: { en: true, dir: true } } }, timers: { ins: [{ en: 1, hour: 7, min: 30, macro: 4, dow: 127 }] }, def: { ps: 0, on: false } };
   const wled = await fakeWled({

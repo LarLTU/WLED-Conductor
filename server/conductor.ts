@@ -218,7 +218,7 @@ export class Conductor extends EventEmitter {
         rt.forced = null;
         rt.anchor = null;
       });
-      this.log.info(`${g.name}: hold released, show starting`);
+      this.log.info(`${g.name}: pause over, show starting`);
     }
 
     // The group's resume timer ends a pause or manual control on its own.
@@ -534,7 +534,7 @@ export class Conductor extends EventEmitter {
       await conn.send(body);
       return true;
     } catch (err) {
-      this.log.warn(`${this.devices.nameOf(id)}: could not send (${(err as Error).message})`);
+      this.log.warn(`${this.devices.nameOf(id)}: could not send: ${(err as Error).message}`);
       return false;
     }
   }
@@ -655,9 +655,16 @@ export class Conductor extends EventEmitter {
     }
   }
 
+  /** What the group's show ends with. After Stop, what Stop ran, even if the group's end action was edited since. */
+  private endActionOf(g: Group) {
+    const hold = this.store.runtimeFor(g.id).hold;
+    return (hold?.lightsOff && hold.offAction) || g.offAction;
+  }
+
   /** What a show's end sends to a controller; with powerOff ("Lights off") just the power off. */
   private offBody(g: Group, id: string, powerOff = false): Record<string, unknown> {
-    const ps = !powerOff && g.offAction.type === 'preset' ? mapPreset(g.presetMap, id, g.offAction.presetId) : null;
+    const action = this.endActionOf(g);
+    const ps = !powerOff && action.type === 'preset' ? mapPreset(g.presetMap, id, action.presetId) : null;
     // An off preset the numbering pushed out of range: just turn the lights off.
     return ps !== null && validPreset(ps) ? { ps, udpn: { nn: true } } : { on: false, udpn: { nn: true } };
   }
@@ -744,7 +751,7 @@ export class Conductor extends EventEmitter {
     const sched = groupWindow(g, this.store.data.settings, new Date());
     if (sched.current && g.enabled) {
       // Inside scheduled hours: hold (with the lights kept off) so it doesn't restart.
-      this.store.update(() => (rt.hold = { since: new Date().toISOString(), reason: 'Stopped by user', lightsOff: true }));
+      this.store.update(() => (rt.hold = { since: new Date().toISOString(), reason: 'Stopped by user', lightsOff: true, offAction: g.offAction }));
       const scheduled = g.schedule.mode === 'sun' || g.schedule.mode === 'times';
       this.log.info(`${g.name}: stopped by user ${scheduled ? 'until the next show' : '(press Start to play again)'}`);
       st.lastKey = null;
@@ -1062,6 +1069,7 @@ export class Conductor extends EventEmitter {
     for (const g of this.store.data.groups) {
       const st = this.es(g.id);
       const rt = this.store.runtimeFor(g.id);
+      const end = this.endActionOf(g);
       out[g.id] = {
         phase: st.phase,
         windowStart: st.window && st.window.start.getTime() > 0 ? st.window.start.toISOString() : null,
@@ -1075,7 +1083,7 @@ export class Conductor extends EventEmitter {
         presetId: st.step?.presetId ?? null,
         inSync: { ...st.inSync },
         notes: { ...st.notes },
-        hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason, resumesAt: iso(resumesAt(g, rt)), endsAt: rt.hold.lightsOff ? null : (st.window?.end?.toISOString() ?? rt.hold.showEnd ?? null), stopped: !!rt.hold.lightsOff, powerOff: !!rt.hold.powerOff } : null,
+        hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason, resumesAt: iso(resumesAt(g, rt)), endsAt: rt.hold.lightsOff ? null : (st.window?.end?.toISOString() ?? rt.hold.showEnd ?? null), stopped: !!rt.hold.lightsOff, powerOff: !!rt.hold.powerOff, endPreset: rt.hold.lightsOff && !rt.hold.powerOff && end.type === 'preset' ? end.presetId : null } : null,
         playingManually: !!rt.forced,
         inShow: st.phase === 'show' || (st.phase === 'rehearsal' && !!st.window && !rt.hold && g.enabled),
         rehearsal: st.rehearsal ? { endsAt: new Date(st.rehearsal.start + st.rehearsal.steps.length * st.rehearsal.stepSec * 1000).toISOString(), stepSec: st.rehearsal.stepSec } : null,

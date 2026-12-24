@@ -384,10 +384,12 @@ export class Audit extends EventEmitter {
       () => true,
       () => false,
     );
+    // Not the usual "check its power" here: turning it off now is what must not happen.
+    const why = err instanceof WledHttpError && err.code ? 'it stopped responding' : err!.message.replace(`${c.host}: `, '');
     throw new BadRequest(
       restored
-        ? `Upload to ${c.name} failed, so its settings were put back as they were: ${err!.message}`
-        : `Upload to ${c.name} failed and its settings file may be damaged: ${err!.message}. Don't turn it off; restore its settings from Backups as soon as it answers.`,
+        ? `Upload to ${c.name} failed, so its settings were put back as they were (${why}).`
+        : `Upload to ${c.name} failed and its settings file may be damaged (${why}). Don't turn it off; restore its settings from Backups as soon as it answers.`,
     );
   }
 }

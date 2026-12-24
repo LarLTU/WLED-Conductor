@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { chmod, copyFile, mkdir, open, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_ENERGY } from '../shared/power.js';
-import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Controller, type Group, type NightException, type Settings, type ShowRecord } from '../shared/types.js';
+import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Controller, type Group, type NightException, type OffAction, type Settings, type ShowRecord } from '../shared/types.js';
 import { exceptions as checkNights } from './validate.js';
 
 export interface PersistedRuntime {
@@ -16,7 +16,8 @@ export interface PersistedRuntime {
   /** powerOff: with lightsOff, send "power off" rather than the group's end action ("Lights off" pressed). Absent in older files. */
   /** touched: the last pause or manual change, for the resume timer. */
   /** showEnd: when the paused show ends, and the pause with it. Absent when paused outside a show, and in older files. */
-  hold: { since: string; reason: string; lightsOff?: boolean; powerOff?: boolean; windowKey?: string | null; touched?: string; showEnd?: string } | null;
+  /** offAction: with lightsOff, the end action Stop ran, so editing the group's later doesn't change what is on now. Absent in older files. */
+  hold: { since: string; reason: string; lightsOff?: boolean; powerOff?: boolean; windowKey?: string | null; touched?: string; showEnd?: string; offAction?: OffAction } | null;
   /** until: when it ends if the night it would have run into was skipped. */
   forced: { start: string; sawScheduled: boolean; until?: string } | null;
   anchor: { at: string; windowKey: string } | null;

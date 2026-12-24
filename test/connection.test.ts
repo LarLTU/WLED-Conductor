@@ -181,7 +181,23 @@ test('a controller that can\'t be reached says what to check, not an error code'
     assert.equal(e.message, `${fake!.host}: Not responding. Check its power and Wi-Fi.`);
     return true;
   });
+  await assert.rejects(getJson('127.0.0.1:99999', '/json/info'), /That address doesn't work/);
   assert.equal(connectionProblem('ENOTFOUND'), "Can't find it on the network. Check its address.");
+});
+
+test('a reply that stops halfway counts as not responding', async () => {
+  const srv = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.write('{"state":');
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const host = `127.0.0.1:${(srv.address() as { port: number }).port}`;
+  try {
+    await assert.rejects(getJson(host, '/json/si', 200), { message: `${host}: Not responding. Check its power and Wi-Fi.` });
+  } finally {
+    srv.closeAllConnections();
+    await new Promise((r) => srv.close(r));
+  }
 });
 
 test('the socket is preferred: pushed state arrives and commands go over it', async () => {

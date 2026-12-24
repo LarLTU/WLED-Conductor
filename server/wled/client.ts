@@ -32,7 +32,25 @@ export class WledHttpError extends Error {
 /** What a failed connection means to someone setting up lights, in place of a code like "UND_ERR_SOCKET". */
 export function connectionProblem(code: string): string {
   if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return "Can't find it on the network. Check its address.";
+  if (code === 'ERR_INVALID_URL') return "That address doesn't work. Check it for typos.";
+  if (code === 'ENETUNREACH' || code === 'ENETDOWN') return "The conductor can't reach that network. Check the connection of the machine it runs on.";
   return 'Not responding. Check its power and Wi-Fi.';
+}
+
+/** The error for a request that got no answer, or only part of one. */
+function noAnswer(host: string, err: unknown): WledHttpError {
+  const e = err as Error & { cause?: { code?: string } };
+  const code = e.name === 'TimeoutError' ? 'timeout' : (e.cause?.code ?? e.message);
+  return new WledHttpError(`${host}: ${connectionProblem(code)}`, undefined, code);
+}
+
+/** Read a reply's text; the controller can still drop out halfway through. */
+async function textOf(host: string, res: Response): Promise<string> {
+  try {
+    return await res.text();
+  } catch (err) {
+    throw noAnswer(host, err);
+  }
 }
 
 async function request(host: string, path: string, init: RequestInit = {}, timeoutMs = 3000): Promise<Response> {
@@ -40,17 +58,14 @@ async function request(host: string, path: string, init: RequestInit = {}, timeo
   try {
     res = await fetch(baseUrl(host) + path, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
-    const e = err as Error & { cause?: { code?: string } };
-    const code = e.name === 'TimeoutError' ? 'timeout' : (e.cause?.code ?? e.message);
-    throw new WledHttpError(`${host}: ${connectionProblem(code)}`, undefined, code);
+    throw noAnswer(host, err);
   }
   if (!res.ok) throw new WledHttpError(`${host}: HTTP ${res.status} on ${path}`, res.status);
   return res;
 }
 
 export async function getJson<T = unknown>(host: string, path: string, timeoutMs?: number): Promise<T> {
-  const res = await request(host, path, {}, timeoutMs);
-  const text = await res.text();
+  const text = await getText(host, path, timeoutMs);
   try {
     return JSON.parse(text) as T;
   } catch {
@@ -59,7 +74,7 @@ export async function getJson<T = unknown>(host: string, path: string, timeoutMs
 }
 
 export async function getText(host: string, path: string, timeoutMs?: number): Promise<string> {
-  return (await request(host, path, {}, timeoutMs)).text();
+  return textOf(host, await request(host, path, {}, timeoutMs));
 }
 
 export async function postState(host: string, body: unknown, timeoutMs = 3000): Promise<unknown> {
@@ -69,7 +84,7 @@ export async function postState(host: string, body: unknown, timeoutMs = 3000): 
     { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
     timeoutMs,
   );
-  const text = await res.text();
+  const text = await textOf(host, res);
   try {
     return JSON.parse(text);
   } catch {
