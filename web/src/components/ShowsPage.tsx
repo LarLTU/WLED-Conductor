@@ -132,11 +132,11 @@ function NewGroupDialog({ onClose, onCreated }: { onClose: () => void; onCreated
 
 function MembersDialog({ group, snap, onClose }: { group: Group; snap: Snapshot; onClose: () => void }) {
   const [ids, setIds] = useState<string[]>(group.controllerIds);
-  useUnsavedFields([...ids].sort(), 'the group’s controllers');
+  const unsaved = useUnsavedFields([...ids].sort(), 'the group’s controllers');
   const { busy, run } = useAction();
   const toggle = (id: string) => setIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   return (
-    <Dialog title={`Controllers in ${group.name}`} onClose={onClose}>
+    <Dialog title={`Controllers in ${group.name}`} onClose={onClose} unsaved={unsaved} busy={busy}>
       {snap.controllers.length === 0 ? (
         <p class="muted">No controllers yet. Add them on the Controllers tab.</p>
       ) : (

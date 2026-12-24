@@ -205,11 +205,16 @@ export function useFields<T>(what: string, saved: T, update: unknown, draft: unk
   return [edited, save];
 }
 
-/** useUnsaved for a dialog, whose fields start from what is saved: unsaved once they differ from that. */
-export function useUnsavedFields(fields: unknown, what: string) {
+/**
+ * useUnsaved for a dialog, whose fields start from what is saved: unsaved once they differ from that.
+ * Returns what is unsaved, or null, for the dialog's `unsaved`.
+ */
+export function useUnsavedFields(fields: unknown, what: string): string | null {
   const now = JSON.stringify(fields);
   const start = useRef(now);
-  useUnsaved(now !== start.current, what);
+  const edited = now !== start.current;
+  useUnsaved(edited, what);
+  return edited ? what : null;
 }
 
 /** What is unsaved on the open page ("the schedule and the show steps"), or null. */
@@ -347,8 +352,15 @@ function giveBackFocus(opener: Element | null, near: HTMLElement | null) {
   setTimeout(give, 1000); // after the live update
 }
 
-export function Dialog(props: { title: ComponentChildren; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
+/** `unsaved` names the edits in it (from useUnsavedFields): Escape, the X or a click outside then asks first. While it is saving (`busy`) they do nothing. A Cancel button always closes it. */
+export function Dialog(props: { title: ComponentChildren; onClose: () => void; children: ComponentChildren; wide?: boolean; unsaved?: string | null; busy?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
+  /** The mouse went down and up outside the dialog: selecting text across its edge isn't a click outside. */
+  const pressedOutside = useRef(false);
+  const close = () => {
+    if (props.busy) return;
+    if (!props.unsaved || confirm(`Your changes to ${props.unsaved} are not saved. Close and lose them?`)) props.onClose();
+  };
   const title = useId();
   useLayoutEffect(() => {
     const dialog = box.current!;
@@ -361,7 +373,8 @@ export function Dialog(props: { title: ComponentChildren; onClose: () => void; c
   // Before the paint, or a key pressed right as the dialog opens is lost.
   useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') props.onClose();
+      // Not while it is held down: that would answer the question and ask it again.
+      if (e.key === 'Escape' && !e.repeat) close();
       // The keyboard can be on nothing (a button that was disabled by pressing it), and then Tab starts at the page.
       if (e.key === 'Tab' && !box.current!.parentElement!.contains(document.activeElement)) {
         e.preventDefault();
@@ -370,19 +383,24 @@ export function Dialog(props: { title: ComponentChildren; onClose: () => void; c
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [props.onClose]);
+  }, [props.onClose, props.unsaved, props.busy]);
   // Tab leaving the dialog lands on one of the edges around it, which send it round.
   const toLast = () => {
     const all = [...box.current!.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.getClientRects().length > 0);
     (all[all.length - 1] ?? box.current!).focus();
   };
   return (
-    <div class="overlay" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
+    <div
+      class="overlay"
+      onMouseDown={(e) => (pressedOutside.current = e.target === e.currentTarget)}
+      onMouseUp={(e) => (pressedOutside.current &&= e.target === e.currentTarget)}
+      onClick={(e) => e.target === e.currentTarget && pressedOutside.current && close()}
+    >
       <span tabIndex={0} aria-hidden="true" onFocus={toLast} />
       <div ref={box} class={`dialog ${props.wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={title} tabIndex={-1}>
         <div class="dialog-head">
           <h2 id={title}>{props.title}</h2>
-          <button class="btn ghost icon sm" aria-label="Close" onClick={props.onClose}>
+          <button class="btn ghost icon sm" aria-label="Close" onClick={close}>
             <Icon name="x" />
           </button>
         </div>
