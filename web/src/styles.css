@@ -269,6 +269,66 @@ h3 {
   margin-bottom: 8px;
 }
 
+/* For screen readers only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.setup .card-head {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.setup ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.setup li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.setup li:first-child {
+  border-top: 0;
+}
+.setup .tick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--border-strong);
+  border-radius: 50%;
+}
+.setup .done .tick {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+.setup .what {
+  flex: 1;
+  min-width: 0;
+}
+.setup .title {
+  font-weight: 600;
+}
+.setup .done .title {
+  color: var(--muted);
+  font-weight: 400;
+}
+#steps {
+  scroll-margin-top: 80px;
+}
+#steps:focus {
+  outline: none;
+}
+
 /* ---------------------------------------------------------------- controls */
 
 .btn {

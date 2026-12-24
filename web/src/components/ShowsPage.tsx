@@ -10,6 +10,7 @@ import { ManualControls } from './ManualControls';
 import { PresetMatrix } from './PresetMatrix';
 import { NightsCard } from './NightsCard';
 import { ScheduleCard } from './ScheduleCard';
+import { SetupCard } from './SetupCard';
 import { StepsEditor } from './StepsEditor';
 
 const LS_KEY = 'wc.selectedGroup';
@@ -40,23 +41,7 @@ export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: TabId) =
   if (snap.groups.length === 0) {
     return (
       <>
-        <div class="card empty">
-          <div class="big">🎄</div>
-          <h2>Create your first show</h2>
-          <p class="muted" style={{ maxWidth: '520px', margin: '8px auto 18px' }}>
-            A show group is a set of WLED controllers that always run the same preset number at the same moment. Each controller keeps its own presets, so
-            preset 1 can look different on the tree and the roofline.
-          </p>
-          {snap.controllers.length === 0 ? (
-            <button class="btn primary big" onClick={() => goto('controllers')}>
-              Add your controllers first
-            </button>
-          ) : (
-            <button class="btn primary big" onClick={() => setCreating(true)}>
-              New show group
-            </button>
-          )}
-        </div>
+        <SetupCard snap={snap} goto={goto} onNewGroup={() => setCreating(true)} />
         {creating && <NewGroupDialog onClose={() => setCreating(false)} onCreated={(id) => setSelected(id)} />}
       </>
     );
@@ -80,19 +65,20 @@ export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: TabId) =
           </button>
         </div>
       )}
-      <GroupView key={group.id} group={group} snap={snap} />
+      <GroupView key={group.id} group={group} snap={snap} goto={goto} />
       {creating && <NewGroupDialog onClose={() => setCreating(false)} onCreated={(id) => okToLeave() && setSelected(id)} />}
     </>
   );
 }
 
-function GroupView({ group, snap }: { group: Group; snap: Snapshot }) {
+function GroupView({ group, snap, goto }: { group: Group; snap: Snapshot; goto: (tab: TabId) => void }) {
   const rt = snap.runtime[group.id];
   const presets = useMemo(() => groupPresets(group, snap), [group, snap.statuses]);
   const [editingMembers, setEditingMembers] = useState(false);
 
   return (
     <div class="stack" style={{ gap: '18px' }}>
+      <SetupCard snap={snap} group={group} goto={goto} onEditMembers={() => setEditingMembers(true)} />
       <HeroCard group={group} rt={rt} snap={snap} presets={presets} onEditMembers={() => setEditingMembers(true)} />
       <div class="grid-2">
         <StepsEditor group={group} rt={rt} snap={snap} presets={presets} />

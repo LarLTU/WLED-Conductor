@@ -4,6 +4,7 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
+- The Shows page has a setup checklist: controllers, group, steps, location, and turning the conductor on. It ticks itself off, takes you to each part, and goes away when the show is set up. **Hide** puts it away for a group that doesn't need it.
 - Security: the alert address no longer goes to the browser with its secrets in it. Settings shows `********` in place of a Telegram bot token, a webhook's path, or a password in an ntfy or MQTT address. To change one, enter the whole address or token again. Refresh any page you left open during the update. Before, anyone who could open the app could read them on the Settings page.
 - Security: `conductor.json` and its copies are now readable only by the user the conductor runs as, because they hold your alert address and MQTT password. If a backup program reads the data folder as another user, run it as root or as that user, or back up with Settings → **Download setup**. If you change which user the conductor runs as, make that user the owner of the data folder: it now stops with a message, rather than starting empty, when it can't read the files.
 - The show card says what is going on in plain words: Running, Paused, Stopped, Off, or "Can't start yet" when there are no steps or the schedule can't run (with a link to Settings when the location is missing). After Stop during show hours it says the lights are off (or which end preset is on) and offers Start show now, where it used to say "On hold".

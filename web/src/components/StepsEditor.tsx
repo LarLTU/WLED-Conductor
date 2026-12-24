@@ -76,7 +76,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
     }, 'Show saved');
 
   return (
-    <div class="card">
+    <div class="card" id="steps" tabIndex={-1}>
       <div class="card-head">
         <div>
           <h2>Show steps</h2>

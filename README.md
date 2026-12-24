@@ -227,6 +227,8 @@ On a Pi without a clock battery, also run `sudo systemctl enable systemd-time-wa
 
 ## Your first show
 
+The Shows page has a checklist that follows these steps.
+
 1. **Prepare the controllers.** In each controller's own WLED app, save the looks you want as presets. Give the same look the same number on every controller (preset 1 = "Peppermint" everywhere, even if it looks different on each prop). Set the **boot preset** to an "Off" preset, and remove any WLED timers or playlists that start a show by themselves: the conductor runs the show now.
 2. **Add the controllers.** Controllers → **Add controller**. Controllers on your network appear under *Found on your network*; you can also type an IP address or scan a subnet. Give them fixed addresses (DHCP reservations in your router) so they can always be found.
 3. **Set your location.** In Settings → Location, type your latitude and longitude, or copy them from a controller's WLED *Time & Macros* settings, then press **Save**. Sunset and sunrise are worked out from it.

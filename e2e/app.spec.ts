@@ -33,29 +33,39 @@ test('add both controllers by address', async ({ page }) => {
 
 test('build a show from a WLED playlist and run it', async ({ page }) => {
   await page.goto('/#shows');
-  await page.getByRole('button', { name: 'New show group' }).click();
+  // The checklist knows the controllers are there, and leads to the next thing to do.
+  const setup = page.locator('.setup');
+  await expect(setup).toContainText('1 of 5 done');
+  await setup.getByRole('button', { name: 'New show group' }).click();
   await page.getByRole('dialog').getByRole('textbox').fill('Yard');
   await page.getByRole('button', { name: 'Create' }).click();
 
-  await page.getByRole('button', { name: '+ Add controllers' }).click();
+  await expect(setup).toContainText('Finish setting up Yard');
+  await setup.getByRole('button', { name: 'Choose controllers' }).click();
   const members = page.getByRole('dialog');
   await members.getByRole('checkbox').nth(0).check();
   await members.getByRole('checkbox').nth(1).check();
   await members.getByRole('button', { name: 'Save' }).click();
   await expect(members).toBeHidden();
 
+  await setup.getByRole('button', { name: 'Go to the steps' }).click();
+  await expect(page.locator('#steps')).toBeFocused();
   await page.getByRole('button', { name: 'Import WLED playlist…' }).click();
   await expect(page.getByRole('dialog').getByRole('combobox')).toContainText('Christmas Show');
   await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
   await expect(page.locator('table.steps tbody tr')).toHaveCount(7);
 
   const schedule = card(page, 'Schedule');
+  await expect(setup.getByRole('button', { name: 'Open Settings' })).toBeVisible();
   await schedule.getByRole('radio', { name: 'Manual' }).click();
   await schedule.getByRole('button', { name: 'Save' }).click();
   await expect(schedule.getByRole('button', { name: 'Save' })).toBeHidden();
 
   await expect(page.locator('.phase')).toHaveText('Off');
-  await page.getByText('Conductor off').click();
+  // A show started by hand needs no location, so only turning it on is left.
+  await expect(setup).toContainText('3 of 4 done');
+  await setup.getByRole('button', { name: 'Turn it on' }).click();
+  await expect(setup).toBeHidden();
   await expect(page.locator('.phase')).toContainText('Stopped');
   await page.getByRole('button', { name: 'Start show now' }).click();
   await expect(page.locator('.phase')).toContainText('Running');
