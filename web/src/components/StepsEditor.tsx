@@ -1,5 +1,5 @@
 import { Icon } from '../icons';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Group, GroupRuntime, Schedule, Season, ShowStep, Snapshot } from '../../../shared/types';
 import { patch, post } from '../api';
 import { controllerName, type PresetRow } from '../model';
@@ -7,8 +7,8 @@ import { Dialog, fmtDur, parseDur, useAction, useEdited, useUnsaved, useUnsavedF
 import { MONTHS, MonthDay, TimesEditor } from './ScheduleCard';
 
 const NO_STEPS: ShowStep[] = [];
-let tmpId = 0;
-const newId = () => `new-${Date.now().toString(36)}-${tmpId++}`;
+/** A new step's id, kept when it is saved. (crypto.randomUUID needs https, which most setups don't have.) */
+const newId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 
 export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined; snap: Snapshot; presets: Map<number, PresetRow> }) {
   const { group, rt, snap, presets } = props;
@@ -22,7 +22,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
   const seen = useRef<string | null>(null);
   if (season) seen.current = season.id;
   const [draft, setDraft] = useState<ShowStep[]>(source);
-  const [dirty, setDirty, wasSaved] = useEdited(draft, source);
+  const [dirty, setDirty, saveDraft] = useEdited(draft, source);
   useUnsaved(dirty, 'the show steps');
   const [importing, setImporting] = useState(false);
   const [editingSeason, setEditingSeason] = useState<Season | 'new' | null>(null);
@@ -36,7 +36,8 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
       setDirty(false);
     }
   }, [view, season]);
-  useEffect(() => {
+  // Before the paint: an edit made right after a live update must not be overwritten by it.
+  useLayoutEffect(() => {
     if (!dirty) setDraft(source);
   }, [source]);
 
@@ -69,10 +70,8 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
   const save = () =>
     run(async () => {
       if (view && !season) throw new Error('That season is still being saved. Try again in a moment.');
-      const steps = draft.map((s) => ({ ...s, id: s.id.startsWith('new-') ? undefined : s.id }));
-      if (season) await patch(`/api/groups/${group.id}`, { seasons: group.seasons.map((x) => (x.id === season.id ? { ...x, steps } : x)) });
-      else await patch(`/api/groups/${group.id}`, { steps });
-      wasSaved(draft);
+      const body = season ? { seasons: group.seasons.map((x) => (x.id === season.id ? { ...x, steps: draft } : x)) } : { steps: draft };
+      await saveDraft(() => patch(`/api/groups/${group.id}`, body));
     }, 'Show saved');
 
   return (

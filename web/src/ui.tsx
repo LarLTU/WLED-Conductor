@@ -90,22 +90,39 @@ export function useUnsaved(dirty: boolean, what: string) {
 
 /**
  * Whether a draft has edits: it was touched and still differs from what is saved, so picking what
- * was already picked or undoing a change by hand doesn't count. After saving, call the third one with
- * what was sent: a draft that was edited again meanwhile stays unsaved.
+ * was already picked or undoing a change by hand doesn't count.
+ *
+ * Save it through the third one: `saved` follows with the next live update, and until then a draft that
+ * was changed again, also back to the old values, counts as edited so that update doesn't overwrite it.
  */
-export function useEdited(draft: unknown, saved: unknown): [boolean, (touched: boolean) => void, (sent: unknown) => void] {
+export function useEdited(draft: unknown, saved: unknown): [boolean, (touched: boolean) => void, (send: () => Promise<unknown>) => Promise<void>] {
   const [touched, setTouched] = useState(false);
-  const edited = touched && JSON.stringify(draft) !== JSON.stringify(saved);
-  // Back to what is saved: follow changes made elsewhere again.
-  useEffect(() => {
+  const [sent, setSent] = useState<{ draft: string; before: string } | null>(null);
+  const now = JSON.stringify(draft);
+  const savedNow = JSON.stringify(saved);
+  const latest = useRef(now);
+  latest.current = now;
+  // Sent, and the live update with it hasn't arrived yet.
+  const waiting = sent !== null && sent.before === savedNow;
+  const edited = touched && (now !== savedNow || (waiting && now !== sent.draft));
+  // Back to what is saved: follow changes made elsewhere again. (Before the paint, so a quick edit can't come in between.)
+  useLayoutEffect(() => {
     if (touched && !edited) setTouched(false);
   }, [touched, edited]);
-  const latest = useRef(draft);
-  latest.current = draft;
-  const wasSaved = (sent: unknown) => {
-    if (JSON.stringify(latest.current) === JSON.stringify(sent)) setTouched(false);
+  useLayoutEffect(() => {
+    if (sent && !waiting) setSent(null);
+  }, [sent, waiting]);
+  const save = async (send: () => Promise<unknown>) => {
+    setSent({ draft: now, before: savedNow });
+    try {
+      await send();
+    } catch (e) {
+      setSent(null);
+      throw e;
+    }
+    if (latest.current === now) setTouched(false);
   };
-  return [edited, setTouched, wasSaved];
+  return [edited, setTouched, save];
 }
 
 /** useUnsaved for a dialog, whose fields start from what is saved: unsaved once they differ from that. */

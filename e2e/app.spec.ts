@@ -2,7 +2,7 @@
 // add controllers, build a show from a WLED playlist, run it, compare a preset,
 // add a season with its own show times, and the phone layout.
 
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 
 const TREE = 'http://127.0.0.1:9301';
 const GARAGE = 'http://127.0.0.1:9302';
@@ -164,52 +164,88 @@ test('sunset times are set in words, and saved as minutes from sunset and sunris
 
 test('an edit made while a save is finishing is kept', async ({ page }) => {
   await page.goto('/#shows');
-  // Hold back the answer to a save: the live update shows the new values first, as on a slow connection.
-  let release = () => {};
+  // Each save waits at two points, as on a slow connection: before it reaches the app, and before its answer comes back.
+  const saves: { forward: () => void; answer: () => void }[] = [];
   await page.route('**/api/groups/*', async (route) => {
+    const gate = () => {
+      let open = () => {};
+      const passed = new Promise<void>((r) => (open = r));
+      return { open, passed };
+    };
+    const there = gate();
+    const back = gate();
+    saves.push({ forward: there.open, answer: back.open });
+    await there.passed;
     const response = await route.fetch();
-    await new Promise<void>((r) => (release = r));
+    await back.passed;
     await route.fulfill({ response });
   });
-  // The next live update after the answer is what used to overwrite the edit.
-  const renamed = async (name: string) => {
-    const g = (await (await page.request.get('/api/snapshot')).json()).groups[0];
-    await page.request.patch(`/api/groups/${g.id}`, { data: { name } });
+  const press = async (button: Locator) => {
+    const n = saves.length;
+    await button.click();
+    await expect.poll(() => saves.length).toBe(n + 1);
+    return saves[n];
+  };
+  const group = async () => (await (await page.request.get('/api/snapshot')).json()).groups[0];
+  // One more live update, which is what used to overwrite the edit. (These requests don't go through the page.)
+  const rename = async (name: string) => {
+    await page.request.patch(`/api/groups/${(await group()).id}`, { data: { name } });
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
   };
 
   const schedule = card(page, 'Schedule');
-  await schedule.getByRole('radio', { name: 'Always' }).click();
-  await schedule.getByRole('button', { name: 'Save' }).click();
-  await expect(page.locator('.phase')).toContainText('Running');
-  await schedule.getByRole('radio', { name: 'Manual' }).click();
-  release();
-  await expect(page.getByText('Schedule saved')).toBeVisible();
-  await renamed('Yard A');
-  await expect(schedule.getByRole('radio', { name: 'Manual' })).toHaveAttribute('aria-checked', 'true');
-  await schedule.getByRole('button', { name: 'Save' }).click();
-  await expect(page.locator('.phase')).toContainText('Stopped');
-  release();
-  await expect(schedule.getByRole('button', { name: 'Save' })).toBeHidden();
+  const save = schedule.getByRole('button', { name: 'Save' });
+  const mode = (name: string) => schedule.getByRole('radio', { name });
 
+  // Changed again after the live update, before the answer.
+  await mode('Always').click();
+  let sent = await press(save);
+  sent.forward();
+  await expect(page.locator('.phase')).toContainText('Running');
+  await mode('Manual').click();
+  sent.answer();
+  await expect(page.getByText('Schedule saved')).toBeVisible();
+  await rename('Yard A');
+  await expect(mode('Manual')).toHaveAttribute('aria-checked', 'true');
+
+  // Changed back to the old value before the live update.
+  sent = await press(save);
+  await mode('Always').click();
+  sent.forward();
+  sent.answer();
+  await expect(page.locator('.phase')).toContainText('Stopped');
+  await rename('Yard');
+  await expect(mode('Always')).toHaveAttribute('aria-checked', 'true');
+  await expect(save).toBeEnabled();
+  await schedule.getByRole('button', { name: 'Discard' }).click();
+  await expect(mode('Manual')).toHaveAttribute('aria-checked', 'true');
+  await expect(save).toBeHidden();
+
+  // The same for steps, with a new one that keeps its id through both saves.
   const steps = card(page, 'Show steps');
-  const first = steps.getByLabel('Duration (m:ss)').first();
-  const was = await first.inputValue();
-  await first.fill('0:41');
-  await first.blur();
-  await steps.getByRole('button', { name: 'Save show' }).click();
-  await expect.poll(async () => (await (await page.request.get('/api/snapshot')).json()).groups[0].steps[0].duration).toBe(41);
-  await first.fill(was);
-  await first.blur();
-  release();
+  const saveShow = steps.getByRole('button', { name: 'Save show' });
+  const before = (await group()).steps;
+  await steps.getByRole('button', { name: 'Add step' }).click();
+  sent = await press(saveShow);
+  const last = steps.getByLabel('Duration (m:ss)').last();
+  await last.fill('0:41');
+  sent.forward();
+  sent.answer();
   await expect(page.getByText('Show saved')).toBeVisible();
-  await renamed('Yard');
-  await expect(first).toHaveValue(was);
-  await steps.getByRole('button', { name: 'Save show' }).click();
-  await expect.poll(async () => (await (await page.request.get('/api/snapshot')).json()).groups[0].steps[0].duration).not.toBe(41);
-  release();
-  await expect(steps.getByRole('button', { name: 'Save show' })).toBeHidden();
+  await rename('Yard A');
+  await expect(last).toHaveValue('0:41');
+  const id = (await group()).steps.at(-1).id;
+  sent = await press(saveShow);
+  sent.forward();
+  sent.answer();
+  await expect(saveShow).toBeHidden();
+  const after = (await group()).steps;
+  expect(after).toHaveLength(before.length + 1);
+  expect(after.at(-1)).toMatchObject({ id, duration: 41 });
+
   await page.unrouteAll();
+  await page.request.patch(`/api/groups/${(await group()).id}`, { data: { name: 'Yard', steps: before } });
+  await expect(page.locator('table.steps tbody tr')).toHaveCount(before.length);
 });
 
 test('compare a preset on both controllers', async ({ page }) => {
