@@ -59,6 +59,10 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
 
   /** Stopped with the group's end preset on, instead of the lights off. */
   const endPreset = rt?.hold?.endPreset ?? null;
+  /** What a rehearsal goes back to. */
+  const endsLit = rt?.hold?.stopped ? endPreset !== null : group.offAction.type === 'preset';
+  const after = endsLit ? 'Then the end preset comes on' : 'Then the lights go off';
+  const rehearsalEnds = rt?.hold ? `${after} and the group stays ${rt.hold.stopped ? 'stopped' : 'paused'}.` : rt?.inShow ? 'Then the show carries on.' : `${after} until the next show.`;
 
   let title = '';
   let sub = '';
@@ -134,7 +138,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
             </div>
           ))}
           {phase === 'rehearsal' && (
-            <div class="muted small">{endPreset !== null ? 'Then the end preset comes back on and the group stays stopped.' : rt?.hold ? `Then the lights go off and the group stays ${rt.hold.stopped ? 'stopped' : 'paused'}.` : rt?.inShow ? 'Then the show carries on.' : 'Then the lights go off until the next show.'}</div>
+            <div class="muted small">{rehearsalEnds}</div>
           )}
         </div>
         <Switch

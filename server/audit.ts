@@ -13,7 +13,7 @@ import type { Devices } from './devices.js';
 import type { EventLog } from './log.js';
 import type { Store } from './store.js';
 import { BadRequest } from './validate.js';
-import { getJson, postState, uploadFile, WledHttpError } from './wled/client.js';
+import { getJson, postState, replyCutOff, uploadFile, uploadProblem } from './wled/client.js';
 
 type Json = Record<string, any>;
 
@@ -375,17 +375,14 @@ export class Audit extends EventEmitter {
         return;
       } catch (e) {
         err = e as Error;
-        const code = e instanceof WledHttpError ? e.code : undefined;
-        // 0.14 and later restart as soon as the upload ends, which can cut off the reply: then it arrived.
-        if (/ECONNRESET|UND_ERR_SOCKET|socket hang up|other side closed|terminated/i.test(code ?? err.message)) return;
+        if (replyCutOff(err)) return;
       }
     }
     const restored = await uploadFile(c.host, '/cfg.json', was).then(
       () => true,
       () => false,
     );
-    // Not the usual "check its power" here: turning it off now is what must not happen.
-    const why = err instanceof WledHttpError && err.code ? 'it stopped responding' : err!.message.replace(`${c.host}: `, '');
+    const why = uploadProblem(c.host, err);
     throw new BadRequest(
       restored
         ? `Upload to ${c.name} failed, so its settings were put back as they were (${why}).`

@@ -213,7 +213,7 @@ test('settings restore only accepts a settings backup of that controller', async
 });
 
 /** A tiny stand-in for a WLED controller's file endpoints. */
-async function fakeWled(files: Record<string, unknown>, opts: { cutUploadReply?: boolean } = {}) {
+async function fakeWled(files: Record<string, unknown>, opts: { cutUploadReply?: boolean; refuseUploads?: number } = {}) {
   const uploads: { name: string; body: string }[] = [];
   const states: unknown[] = [];
   const srv: Server = createServer((req, res) => {
@@ -224,6 +224,10 @@ async function fakeWled(files: Record<string, unknown>, opts: { cutUploadReply?:
       if (req.method === 'GET' && req.url && req.url.slice(1) in files) {
         res.setHeader('Content-Type', 'application/json');
         return res.end(JSON.stringify(files[req.url.slice(1)]));
+      }
+      if (req.method === 'POST' && req.url === '/upload' && opts.refuseUploads) {
+        res.statusCode = opts.refuseUploads;
+        return res.end();
       }
       if (req.method === 'POST' && req.url === '/upload') {
         const name = /filename="([^"]+)"/.exec(body)?.[1] ?? '';
@@ -373,6 +377,32 @@ test('restore settings uploads cfg.json and restarts the controller', async () =
     assert.equal(r.statusCode, 200, r.body);
     assert.equal((garage.files['cfg.json'] as { id: { name: string } }).id.name, 'Garage');
     assert.deepEqual(garage.states.at(-1), { rb: true });
+  } finally {
+    await garage.close();
+  }
+});
+
+test('restore settings: a reply cut off by the restart is a success; a broken upload says not to turn it off', async () => {
+  const opts = { cutUploadReply: true, refuseUploads: 0 };
+  const garage = await fakeWled({ 'presets.json': { '0': {} }, 'cfg.json': { id: { name: 'Garage' }, nw: {} } }, opts);
+  try {
+    const { app, store, devices } = await server();
+    store.update((d) => d.controllers.push({ id: 'garage', name: 'Garage', host: garage.host, addedAt: '' }));
+    devices.sync();
+    await app.inject({ method: 'POST', url: '/api/controllers/garage/backups', headers: HOST });
+    const cfg = (await app.inject({ url: '/api/controllers/garage/backups', headers: HOST })).json().find((b: { kind: string }) => b.kind === 'cfg');
+    const restore = () => app.inject({ method: 'POST', url: '/api/controllers/garage/restore-cfg', headers: HOST, payload: { backupId: cfg.id } });
+    const cut = await restore();
+    assert.equal(cut.statusCode, 200, cut.body);
+    assert.equal(garage.uploads.length, 1);
+
+    opts.refuseUploads = 500;
+    const broken = await restore();
+    assert.equal(broken.statusCode, 400);
+    assert.match(broken.json().error, /may be damaged \(HTTP 500 on \/upload\)\. Don't turn it off/);
+
+    opts.refuseUploads = 401;
+    assert.equal((await restore()).json().error, 'Garage refused the upload: HTTP 401 on /upload');
   } finally {
     await garage.close();
   }
@@ -616,8 +646,10 @@ test('a settings fix whose reply is cut off by the restart counts as sent, once'
 
 test('a settings upload that fails for good says not to turn the controller off, and nothing about its power', async () => {
   const { audit } = await server();
-  // Nothing listens on port 1, so the upload and putting the old file back both fail.
-  const c = { id: 'tree', name: 'Tree', host: '127.0.0.1:1' };
+  // A controller that is gone: the upload and putting the old file back are both refused.
+  const gone = await fakeWled({});
+  await gone.close();
+  const c = { id: 'tree', name: 'Tree', host: gone.host };
   await assert.rejects((audit as unknown as { upload(c: object, text: string, was: string): Promise<void> }).upload(c, '{}', '{}'), (e: Error) => {
     assert.match(e.message, /may be damaged \(it stopped responding\)\. Don't turn it off;/);
     assert.doesNotMatch(e.message, /power/);

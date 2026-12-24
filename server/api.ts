@@ -27,7 +27,7 @@ import type { Store } from './store.js';
 import * as v from './validate.js';
 import { BadRequest } from './validate.js';
 import { exportSetup, parseSetup } from './setup.js';
-import { getJson, normalizeHost, playlistToSteps, postState, uploadFile, type RawPresets } from './wled/client.js';
+import { getJson, normalizeHost, playlistToSteps, postState, replyCutOff, uploadFile, uploadProblem, WledHttpError, type RawPresets } from './wled/client.js';
 
 export interface Ctx {
   store: Store;
@@ -441,7 +441,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
         throw new BadRequest(`Couldn't back up current presets first, so nothing was changed: ${e.message}`);
       });
       await uploadFile(c.host, '/presets.json', JSON.stringify(parsed)).catch((e: Error) => {
-        throw new BadRequest(`Upload failed: ${e.message}`);
+        throw new BadRequest(`Upload to ${c.name} failed: ${uploadProblem(c.host, e)}`);
       });
       log.info(`Restored presets on ${c.name}`);
       await new Promise((r) => setTimeout(r, 800));
@@ -483,7 +483,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       });
       target[String(toId)] = lookOnly(preset);
       await uploadFile(to.host, '/presets.json', JSON.stringify(target)).catch((e: Error) => {
-        throw new BadRequest(`Upload to ${to.name} failed: ${e.message}`);
+        throw new BadRequest(`Upload to ${to.name} failed: ${uploadProblem(to.host, e)}`);
       });
       log.info(`Copied preset ${fromId} from ${from.name} to ${to.name} as preset ${toId}`);
       await new Promise((r) => setTimeout(r, 800));
@@ -536,7 +536,10 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       throw new BadRequest(`Couldn't back up the current settings first, so nothing was changed: ${e.message}`);
     });
     await uploadFile(c.host, '/cfg.json', JSON.stringify(parsed)).catch((e: Error) => {
-      throw new BadRequest(`Upload failed: ${e.message}`);
+      if (replyCutOff(e)) return; // it is already restarting
+      // Refused outright (e.g. its settings are locked with a PIN): nothing was written.
+      if (e instanceof WledHttpError && e.status && e.status < 500) throw new BadRequest(`${c.name} refused the upload: ${uploadProblem(c.host, e)}`);
+      throw new BadRequest(`Upload failed, and ${c.name}'s settings file may be damaged (${uploadProblem(c.host, e)}). Don't turn it off; restore this backup again as soon as it answers.`);
     });
     // WLED reads cfg.json at boot.
     ctx.health?.expectRestart(c.id);

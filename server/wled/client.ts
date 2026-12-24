@@ -99,6 +99,23 @@ export async function uploadFile(host: string, filename: string, content: string
   await request(host, '/upload', { method: 'POST', body: form }, 15000);
 }
 
+/**
+ * WLED 0.14 and later restart as soon as a cfg.json upload ends, which can cut off the reply: then the file arrived.
+ */
+export function replyCutOff(err: unknown): boolean {
+  const e = err as Error & { code?: string };
+  return /ECONNRESET|UND_ERR_SOCKET|socket hang up|other side closed|terminated/i.test(e.code ?? e.message);
+}
+
+/**
+ * Why an upload failed. Without the usual "check its power": WLED writes the file as it arrives, so after a
+ * broken upload it may boot from half a file, and turning it off is what must not happen.
+ */
+export function uploadProblem(host: string, err: unknown): string {
+  if (err instanceof WledHttpError && err.code) return 'it stopped responding';
+  return (err as Error).message.replace(`${host}: `, '');
+}
+
 export type RawPresets = Record<string, Record<string, unknown>>;
 
 /** List the presets in a presets.json document, skipping the empty "0" entry. */
