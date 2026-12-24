@@ -309,6 +309,27 @@ test('a dialog has a name, holds the keyboard, and gives it back', async ({ page
   await expect(dialog).toBeHidden();
   await expect(opener).toBeFocused();
 
+  // Escape works from the moment the dialog has the keyboard.
+  const wasOpen = await opener.evaluate(
+    (b) =>
+      new Promise<boolean>((done) => {
+        const opened = (e: FocusEvent) => {
+          const d = e.target as HTMLElement;
+          if (d.getAttribute('role') !== 'dialog') return;
+          removeEventListener('focusin', opened);
+          queueMicrotask(() => {
+            d.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            done(d.isConnected);
+          });
+        };
+        addEventListener('focusin', opened);
+        (b as HTMLElement).click();
+      }),
+  );
+  expect(wasOpen).toBe(true);
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+
   // When the button is gone by then, the keyboard stays near where it was.
   await opener.press('Enter');
   await expect(dialog).toBeFocused();
