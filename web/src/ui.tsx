@@ -132,14 +132,14 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
  * answer goes in the fields: it can look different from what was sent (a hidden password, a rounded number).
  *
  * When the settings are changed elsewhere, the whole card takes them over and says so if that replaced edits:
- * its fields belong together (a broker and its password, a bot and its chat). It waits a second first, because
- * a live update from just before a save can come in after it.
+ * its fields belong together (a broker and its password, a bot and its chat). In the second after a save it
+ * waits with that, because a live update from just before the save can still come in.
  *
- * `update` changes with every live update, `draft` is what the fields mean, in the shape of `saved`, and
- * `fill` puts values in the fields. Returns whether there are edits, and a function to save: `send` returns
- * what was saved, or null if it wasn't.
+ * `what` names the card ("the MQTT settings"), `update` changes with every live update, `draft` is what the
+ * fields mean, in the shape of `saved`, and `fill` puts values in the fields. Returns whether there are edits,
+ * and a function to save: `send` returns what was saved, or null if it wasn't.
  */
-export function useFields<T>(saved: T, update: unknown, draft: unknown, fill: (to: T) => void): [boolean, (send: () => Promise<T | null>) => Promise<boolean>] {
+export function useFields<T>(what: string, saved: T, update: unknown, draft: unknown, fill: (to: T) => void): [boolean, (send: () => Promise<T | null>) => Promise<boolean>] {
   /** What the fields show without edits. */
   const [base, setBase] = useState(saved);
   const now = useRef({ saved, base, draft, fill });
@@ -147,41 +147,64 @@ export function useFields<T>(saved: T, update: unknown, draft: unknown, fill: (t
   const saving = useRef(false);
   /** A live update came in during the save. */
   const missed = useRef(false);
+  /** Until when a live update can be from before the last save. */
+  const doubtUntil = useRef(0);
+  const doubt = () => Math.max(0, doubtUntil.current - performance.now());
+  /** Set while `saved` differs from the card, but may be from before the last save. */
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const compareSoon = () => {
-    timer.current ??= setTimeout(() => {
-      timer.current = null;
-      const c = now.current;
-      if (saving.current) missed.current = true;
-      else if (!same(c.saved, c.base)) {
-        if (!same(c.draft, c.base)) toast('These settings were changed elsewhere. Your unsaved changes to them were replaced.');
-        setBase(c.saved);
-        c.fill(c.saved);
-      }
-    }, 1000);
+  const stopTimer = () => {
+    clearTimeout(timer.current ?? undefined);
+    timer.current = null;
   };
-  useEffect(() => {
+
+  /** Take over what was changed elsewhere, if anything. */
+  const follow = (): 'same' | 'followed' | 'replaced edits' => {
+    stopTimer();
+    const c = now.current;
+    if (same(c.saved, c.base)) return 'same';
+    setBase(c.saved);
+    c.fill(c.saved);
+    return same(c.draft, c.base) || same(c.draft, c.saved) ? 'followed' : 'replaced edits';
+  };
+  const replaced = `Your unsaved changes to ${what} were replaced, because of a change made elsewhere.`;
+  const followAndTell = () => {
+    if (follow() === 'replaced edits') toast(replaced);
+  };
+  // Before the paint, so a save can't come in between.
+  useLayoutEffect(() => {
     if (saving.current) missed.current = true;
-    else if (!same(saved, base)) compareSoon();
+    else if (same(saved, base)) stopTimer();
+    else if (doubt() === 0) followAndTell();
+    else timer.current ??= setTimeout(followAndTell, doubt());
   }, [update]);
-  useEffect(() => () => clearTimeout(timer.current ?? undefined), []);
+  useEffect(() => stopTimer, []);
 
   const save = async (send: () => Promise<T | null>) => {
     saving.current = true;
     try {
+      // Never save over a change made elsewhere that the card doesn't show yet.
+      if (timer.current !== null) {
+        stopTimer();
+        await new Promise((r) => setTimeout(r, doubt()));
+        const r = follow();
+        if (r === 'replaced edits') throw new Error(replaced);
+        if (r === 'followed') return true; // the same was saved already
+      }
       const result = await send();
       if (!result) return false;
       setBase(result);
       now.current.fill(result);
+      doubtUntil.current = performance.now() + 1000;
       return true;
     } finally {
       saving.current = false;
-      if (missed.current) compareSoon();
+      if (missed.current) timer.current = setTimeout(followAndTell, doubt());
       missed.current = false;
     }
   };
-  return [!same(draft, base), save];
+  const edited = !same(draft, base);
+  useUnsaved(edited, what);
+  return [edited, save];
 }
 
 /** useUnsaved for a dialog, whose fields start from what is saved: unsaved once they differ from that. */

@@ -435,6 +435,8 @@ test('settings are locked while they are saved, and follow changes made elsewher
   const saved = async () => (await (await page.request.get('/api/export')).json()).settings;
   const elsewhere = (data: object) => page.request.patch('/api/settings', { data });
   const before = await saved();
+  let live = ''; // the last live update
+  page.on('websocket', (ws) => ws.on('framereceived', (f) => void (live = String(f.payload))));
   await page.goto('/#settings');
   // Each save waits here until it is let through.
   const held: Route[] = [];
@@ -479,9 +481,35 @@ test('settings are locked while they are saved, and follow changes made elsewher
   await price.fill('0.5');
   await expect(energy.getByText('Not saved')).toBeVisible();
   await expect.poll(async () => (await saved()).energy.price).toBe(0.4);
-  await page.waitForTimeout(1500); // the live update, and the second the card waits before it takes a change over
+  await page.waitForTimeout(1500); // the live update, and the second a card waits after a save before it takes a change over
   await expect(price).toHaveValue('0.5');
   await expect(energy.getByText('Not saved')).toBeVisible();
+
+  // A change made elsewhere right after a save isn't saved over, though the card doesn't show it yet.
+  request = await hold(savePrice, price);
+  await request.continue();
+  await expect(price).toBeEnabled();
+  await price.fill('0.6');
+  await elsewhere({ energy: { price: 0.7, currency: 'USD' } });
+  await expect.poll(() => live, { intervals: [20] }).toContain('"price":0.7');
+  await savePrice.dispatchEvent('click'); // not click(), which would wait if the card already took the change over
+  await expect(page.getByText('Your unsaved changes to the energy price were replaced')).toBeVisible();
+  await expect(price).toHaveValue('0.7');
+  expect(held).toHaveLength(0);
+  expect((await saved()).energy.price).toBe(0.7);
+
+  // Without edits nothing was replaced, also when only a field that isn't shown changed.
+  const alerts = card(page, 'Alerts');
+  const minutes = alerts.getByRole('spinbutton');
+  const { alerts: a } = before;
+  await minutes.fill('15');
+  await elsewhere({ alerts: { ...a, afterMinutes: 10 } });
+  await expect(page.getByText('Your unsaved changes to the alerts were replaced')).toBeVisible();
+  await expect(minutes).toHaveValue('10'); // also with the keyboard in it
+  await expect(page.getByText('Your unsaved changes to the alerts were replaced')).toBeHidden();
+  await elsewhere({ alerts: { ...a, chatId: '44' } });
+  await expect(minutes).toHaveValue(String(a.afterMinutes));
+  await expect(page.getByText('Your unsaved changes to the alerts were replaced')).toBeHidden();
 
   // Locked from the check whether a show would start.
   const where = card(page, 'Location');
@@ -518,14 +546,14 @@ test('settings are locked while they are saved, and follow changes made elsewher
   // Changed elsewhere: a password typed for one broker never goes to another, and the page says it was replaced.
   await field('Password').fill('third');
   await elsewhere({ mqtt: { ...(await saved()).mqtt, url: 'mqtt://127.0.0.1:2' } });
-  await expect(page.getByText('These settings were changed elsewhere.')).toBeVisible();
+  await expect(page.getByText('Your unsaved changes to the MQTT settings were replaced')).toBeVisible();
   await expect(field('Broker address')).toHaveValue('mqtt://127.0.0.1:2');
   await expect(field('Password')).toHaveValue('********');
   await expect(saveMqtt).toBeDisabled();
 
   await page.unrouteAll();
   const { latitude, longitude, mqtt: m, energy: e } = before;
-  await elsewhere({ latitude, longitude, mqtt: m, energy: e });
+  await elsewhere({ latitude, longitude, mqtt: m, energy: e, alerts: a });
 });
 
 test('leaving with unsaved changes asks first', async ({ page }) => {

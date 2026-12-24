@@ -12,7 +12,7 @@ import { DEFAULT_ENERGY } from '../../../shared/power';
 import { MASKED } from '../../../shared/mask';
 import { TELEGRAM_TOKEN, telegramUrl } from '../../../shared/telegram';
 import { get, patch, post } from '../api';
-import { appZoneOf, Collapse, fmtWhen, IntInput, okToLeave, reloadNow, Switch, toast, useAction, useFields, useUnsaved, zoneMismatch } from '../ui';
+import { appZoneOf, Collapse, fmtWhen, IntInput, okToLeave, reloadNow, Switch, toast, useAction, useFields, zoneMismatch } from '../ui';
 
 const patchSettings = (body: Partial<Settings>) => patch<Settings>('/api/settings', body);
 
@@ -132,22 +132,23 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
   const [chats, setChats] = useState<TelegramChat[] | null>(null);
   const { busy, run } = useAction();
 
-  /** Goes up when the card gets another bot, so the answer to an older Find chat ID isn't used for it. */
-  const lookup = useRef(0);
+  /** Goes up when the card is filled, maybe with another bot: the answer to an older Find chat ID isn't used for it. */
+  const filled = useRef(0);
+  const filledChat = useRef(saved.chatId);
   const fill = (to: AlertSettings) => {
     setA(to);
     setUrl(to.format === 'telegram' ? '' : (to.url ?? ''));
     setToken(to.format === 'telegram' && to.url ? MASKED : '');
     // Chats found for another bot (an imported setup, a save in another tab) don't belong to this one.
     setChats(null);
-    lookup.current++;
+    filled.current++;
+    filledChat.current = to.chatId;
   };
   const telegram = a.format === 'telegram';
   const tok = token.trim();
   // The chat ID only counts for Telegram; a half-typed one left behind on another format isn't saved.
-  const next: AlertSettings = telegram ? { ...a, url: tok ? telegramUrl(tok) : null, chatId: a.chatId.trim() } : { ...a, url: url.trim() || null, chatId: saved.chatId };
-  const [dirty, saveFields] = useFields(alertFields(saved), snap.settings, alertFields(next), fill);
-  useUnsaved(dirty, 'the alerts');
+  const next: AlertSettings = telegram ? { ...a, url: tok ? telegramUrl(tok) : null, chatId: a.chatId.trim() } : { ...a, url: url.trim() || null, chatId: filledChat.current };
+  const [dirty, saveFields] = useFields('the alerts', alertFields(saved), snap.settings, alertFields(next), fill);
   // Switching format and saving with nothing filled in would quietly drop the old address and turn alerts off.
   const switchedEmpty = !next.url && !!saved.url && next.format !== saved.format;
   const badToken = !!tok && tok !== MASKED && !TELEGRAM_TOKEN.test(tok);
@@ -155,9 +156,9 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
 
   const findChats = () =>
     run(async () => {
-      const started = lookup.current;
+      const started = filled.current;
       const r = await post<{ chats: TelegramChat[] }>('/api/alerts/telegram/chats', tok === MASKED ? {} : { token: tok });
-      if (started !== lookup.current) return;
+      if (started !== filled.current) throw new Error('The alerts were changed elsewhere meanwhile. Press Find chat ID again.');
       setChats(r.chats);
       if (r.chats.length === 1) setA((cur) => ({ ...cur, chatId: r.chats[0].id }));
     });
@@ -256,7 +257,8 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
         <label class="field">
           Alert when a controller has been offline or out of step for
           <div class="row tight">
-            <IntInput min={1} max={120} value={a.afterMinutes} onChange={(n) => setA((cur) => ({ ...cur, afterMinutes: n }))} />
+            {/* A new field when the card is filled: one with the keyboard in it keeps what was typed. */}
+            <IntInput key={filled.current} min={1} max={120} value={a.afterMinutes} onChange={(n) => setA((cur) => ({ ...cur, afterMinutes: n }))} />
             <span class="muted">minutes during a show</span>
           </div>
         </label>
@@ -289,8 +291,7 @@ function MqttCard({ snap }: { snap: Snapshot }) {
   const saved = snap.settings.mqtt;
   const [m, setM] = useState<MqttSettings>(saved);
   const { busy, run } = useAction();
-  const [dirty, saveFields] = useFields(mqttFields(saved), snap.settings, mqttFields(m), setM);
-  useUnsaved(dirty, 'the MQTT settings');
+  const [dirty, saveFields] = useFields('the MQTT settings', mqttFields(saved), snap.settings, mqttFields(m), setM);
   const status = snap.mqtt;
   const example = snap.groups[0] ? `${m.prefix}/${snap.groups[0].id}/set` : `${m.prefix}/<group id>/set`;
 
@@ -377,11 +378,10 @@ function EnergyCard({ snap }: { snap: Snapshot }) {
   const { busy, run } = useAction();
   const priceN = readNumber(price, 0, Infinity);
   const valid = typeof priceN !== 'string';
-  const [dirty, saveFields] = useFields(saved, snap.settings, { price: priceN, currency: currency.trim().toUpperCase() }, (to) => {
+  const [dirty, saveFields] = useFields('the energy price', saved, snap.settings, { price: priceN, currency: currency.trim().toUpperCase() }, (to) => {
     setPrice(to.price?.toString() ?? '');
     setCurrency(to.currency);
   });
-  useUnsaved(dirty, 'the energy price');
   return (
     <Collapse title="Energy use" right={<CardState edited={dirty}>{saved.price === null ? 'No price set' : `${saved.price} ${saved.currency} per kWh`}</CardState>}>
       <fieldset class="stack" disabled={busy}>
@@ -508,11 +508,10 @@ function LocationCard({ snap }: { snap: Snapshot }) {
         : (latN === null) !== (lonN === null)
           ? 'Enter both latitude and longitude.'
           : '';
-  const [dirty, saveFields] = useFields(saved, snap.settings, { latitude: latN, longitude: lonN }, (to) => {
+  const [dirty, saveFields] = useFields('the location', saved, snap.settings, { latitude: latN, longitude: lonN }, (to) => {
     setLat(to.latitude?.toString() ?? '');
     setLon(to.longitude?.toString() ?? '');
   });
-  useUnsaved(dirty, 'the location');
   const save = () =>
     run(async () => {
       if (typeof latN === 'string' || typeof lonN === 'string') return;
