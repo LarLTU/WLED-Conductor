@@ -1,7 +1,7 @@
 // Small shared UI building blocks.
 
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Snapshot } from '../../shared/types';
 import { localZone, wallClock, zoneOffsetMs } from '../../shared/tz';
 import { Icon } from './icons';
@@ -62,6 +62,65 @@ export function useAction() {
     }
   };
   return { busy, run };
+}
+
+// ---------------------------------------------------------------- unsaved edits
+
+/** What has unsaved edits on the open page, one entry per card. */
+const unsaved = new Map<symbol, string>();
+const warnOnClose = (e: BeforeUnloadEvent) => {
+  e.preventDefault();
+  e.returnValue = true; // browsers from before late 2023
+};
+
+/** Marks a card as having unsaved edits (`what`: "the schedule"), so leaving the page asks first. */
+export function useUnsaved(dirty: boolean, what: string) {
+  // Before the paint, so a click right after an edit already knows about it.
+  useLayoutEffect(() => {
+    if (!dirty) return;
+    const key = Symbol(what);
+    unsaved.set(key, what);
+    window.addEventListener('beforeunload', warnOnClose);
+    return () => {
+      unsaved.delete(key);
+      if (unsaved.size === 0) window.removeEventListener('beforeunload', warnOnClose);
+    };
+  }, [dirty, what]);
+}
+
+/**
+ * Whether a draft has edits: it was touched and still differs from what is saved, so picking what
+ * was already picked or undoing a change by hand doesn't count. Set it to false after saving.
+ */
+export function useEdited(draft: unknown, saved: unknown): [boolean, (touched: boolean) => void] {
+  const [touched, setTouched] = useState(false);
+  const edited = touched && JSON.stringify(draft) !== JSON.stringify(saved);
+  // Back to what is saved: follow changes made elsewhere again.
+  useEffect(() => {
+    if (touched && !edited) setTouched(false);
+  }, [touched, edited]);
+  return [edited, setTouched];
+}
+
+/** useUnsaved for a dialog, whose fields start from what is saved: unsaved once they differ from that. */
+export function useUnsavedFields(fields: unknown, what: string) {
+  const now = JSON.stringify(fields);
+  const start = useRef(now);
+  useUnsaved(now !== start.current, what);
+}
+
+/** Whether it is fine to leave the open page: nothing is unsaved, or the user agrees to lose it. */
+export function okToLeave(): boolean {
+  if (unsaved.size === 0) return true;
+  const all = [...unsaved.values()];
+  const list = all.length === 1 ? all[0] : `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}`;
+  return confirm(`Your changes to ${list} are not saved. Leave and lose them?`);
+}
+
+/** Reload without the browser asking about unsaved edits again (after okToLeave). */
+export function reloadNow() {
+  window.removeEventListener('beforeunload', warnOnClose);
+  location.reload();
 }
 
 // ---------------------------------------------------------------- widgets

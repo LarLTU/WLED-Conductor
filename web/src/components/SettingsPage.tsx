@@ -10,18 +10,18 @@ interface TelegramChat {
 import { DEFAULT_ENERGY } from '../../../shared/power';
 import { TELEGRAM_TOKEN, telegramToken, telegramUrl } from '../../../shared/telegram';
 import { get, patch, post } from '../api';
-import { appZoneOf, fmtWhen, IntInput, Switch, toast, useAction, zoneMismatch } from '../ui';
+import { appZoneOf, fmtWhen, IntInput, okToLeave, reloadNow, Switch, toast, useAction, useUnsaved, zoneMismatch } from '../ui';
 
-/** Save a location or time zone; if that would start a show right now, ask first. Returns whether it was saved. */
-async function saveWhere(patchBody: Partial<Settings>, ok: string): Promise<boolean> {
+/** Save a location or time zone; if that would start a show right now, ask first. Returns the saved settings, or null if the user decided not to. */
+async function saveWhere(patchBody: Partial<Settings>, ok: string): Promise<Settings | null> {
   const { starts } = await post<{ starts: string[] }>('/api/settings/check', patchBody);
   if (starts.length > 0) {
     const which = new Intl.ListFormat('en').format(starts.map((n) => `“${n}”`));
-    if (!confirm(`Saving this starts ${which} right away and turns the lights on, because it is show time there now.\n\nSave and start?`)) return false;
+    if (!confirm(`Saving this starts ${which} right away and turns the lights on, because it is show time there now.\n\nSave and start?`)) return null;
   }
-  await patch('/api/settings', patchBody);
+  const saved = await patch<Settings>('/api/settings', patchBody);
   toast(ok);
-  return true;
+  return saved;
 }
 
 /** Every IANA zone the browser knows, plus UTC and the saved zone if missing. */
@@ -116,13 +116,14 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
   const [chats, setChats] = useState<TelegramChat[] | null>(null);
   const { busy, run } = useAction();
 
-  useEffect(() => {
-    setA(saved);
-    setUrl(saved.format === 'telegram' ? '' : (saved.url ?? ''));
-    setToken(saved.format === 'telegram' ? telegramToken(saved.url) : '');
+  const reset = (to: AlertSettings) => {
+    setA(to);
+    setUrl(to.format === 'telegram' ? '' : (to.url ?? ''));
+    setToken(to.format === 'telegram' ? telegramToken(to.url) : '');
     // Chats found for another bot (an imported setup, a save in another tab) don't belong to this one.
     setChats(null);
-  }, [saved.url, saved.format, saved.chatId, saved.afterMinutes, saved.summary]);
+  };
+  useEffect(() => reset(saved), [saved.url, saved.format, saved.chatId, saved.afterMinutes, saved.summary]);
 
   const telegram = a.format === 'telegram';
   const tok = token.trim();
@@ -130,6 +131,7 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
   const next: AlertSettings = telegram ? { ...a, url: tok ? telegramUrl(tok) : null, chatId: a.chatId.trim() } : { ...a, url: url.trim() || null, chatId: saved.chatId };
   const dirty =
     next.url !== saved.url || next.format !== saved.format || next.chatId !== saved.chatId || next.afterMinutes !== saved.afterMinutes || next.summary !== saved.summary;
+  useUnsaved(dirty, 'the alerts');
   // Switching format and saving with nothing filled in would quietly drop the old address and turn alerts off.
   const switchedEmpty = !next.url && !!saved.url && next.format !== saved.format;
   const badToken = !!tok && !TELEGRAM_TOKEN.test(tok);
@@ -245,7 +247,13 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
             class="btn primary"
             disabled={busy || !dirty || switchedEmpty || (telegram && badToken)}
             title={switchedEmpty ? (telegram ? 'Enter the bot token first' : 'Enter the address first') : undefined}
-            onClick={() => run(() => patch('/api/settings', { alerts: next }), next.url ? 'Alerts saved' : 'Alerts turned off')}>
+            onClick={() =>
+              run(async () => {
+                // Reset from what was saved: the server can tidy the address back to the one it had.
+                const s = await patch<Settings>('/api/settings', { alerts: next });
+                reset(s.alerts);
+              }, next.url ? 'Alerts saved' : 'Alerts turned off')
+            }>
             Save
           </button>
           <button class="btn" disabled={busy || dirty || !saved.url} title={dirty ? 'Save first' : undefined} onClick={() => run(() => post('/api/alerts/test', {}), 'Test alert sent')}>
@@ -263,6 +271,7 @@ function MqttCard({ snap }: { snap: Snapshot }) {
   const { busy, run } = useAction();
   useEffect(() => setM(saved), [saved.url, saved.username, saved.password, saved.prefix, saved.homeAssistant]);
   const dirty = (['url', 'username', 'password', 'prefix', 'homeAssistant'] as const).some((k) => (m[k] ?? '') !== (saved[k] ?? ''));
+  useUnsaved(dirty, 'the MQTT settings');
   const status = snap.mqtt;
   const example = snap.groups[0] ? `${m.prefix}/${snap.groups[0].id}/set` : `${m.prefix}/<group id>/set`;
 
@@ -342,6 +351,7 @@ function EnergyCard({ snap }: { snap: Snapshot }) {
   const priceN = price.trim() === '' ? null : Number(price.replace(',', '.'));
   const valid = priceN === null || (Number.isFinite(priceN) && priceN >= 0);
   const dirty = priceN !== saved.price || currency.trim().toUpperCase() !== saved.currency;
+  useUnsaved(dirty, 'the energy price');
   return (
     <div class="card">
       <div class="card-head">
@@ -370,7 +380,14 @@ function EnergyCard({ snap }: { snap: Snapshot }) {
           <button
             class="btn primary"
             disabled={busy || !dirty || !valid}
-            onClick={() => run(() => patch('/api/settings', { energy: { price: priceN, currency: currency.trim() || 'USD' } }), 'Energy price saved')}
+            onClick={() =>
+              run(async () => {
+                // Show what was saved, which can differ from what was typed (rounded, or an empty currency).
+                const s = await patch<Settings>('/api/settings', { energy: { price: priceN, currency: currency.trim() || 'USD' } });
+                setPrice(s.energy?.price?.toString() ?? '');
+                setCurrency(s.energy?.currency ?? DEFAULT_ENERGY.currency);
+              }, 'Energy price saved')
+            }
           >
             Save
           </button>
@@ -471,6 +488,7 @@ export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passw
   const lonBad = lonN !== null && !(Number.isFinite(lonN) && Math.abs(lonN) <= 180);
   const error = latBad ? 'Latitude must be a number from -90 to 90.' : lonBad ? 'Longitude must be a number from -180 to 180.' : (latN === null) !== (lonN === null) ? 'Enter both latitude and longitude.' : '';
   const dirty = latN !== snap.settings.latitude || lonN !== snap.settings.longitude;
+  useUnsaved(dirty, 'the location');
 
   return (
     <div class="stack" style={{ gap: '18px', maxWidth: '760px' }}>
@@ -495,7 +513,14 @@ export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passw
               class="btn primary"
               style={{ alignSelf: 'flex-end' }}
               disabled={busy || !dirty || !!error}
-              onClick={() => run(() => saveWhere({ latitude: latN, longitude: lonN }, latN === null ? 'Location cleared' : 'Location saved'))}
+              onClick={() =>
+                run(async () => {
+                  const s = await saveWhere({ latitude: latN, longitude: lonN }, latN === null ? 'Location cleared' : 'Location saved');
+                  if (!s) return; // not saved: keep what was typed
+                  setLat(s.latitude?.toString() ?? '');
+                  setLon(s.longitude?.toString() ?? '');
+                })
+              }
             >
               Save
             </button>
@@ -561,7 +586,7 @@ export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passw
             {passwordRequired ? (
               <>
                 The conductor asks for a password (set with <span class="mono">PASSWORD</span>).{' '}
-                <button class="btn sm" onClick={() => void post('/api/logout').then(() => location.reload())}>
+                <button class="btn sm" onClick={() => okToLeave() && void post('/api/logout').then(reloadNow)}>
                   Sign out
                 </button>
               </>

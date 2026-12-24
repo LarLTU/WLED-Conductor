@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { post, useLive, useNow } from './api';
 import { ActivityPage } from './components/ActivityPage';
 import { ControllersPage } from './components/ControllersPage';
 import { SettingsPage } from './components/SettingsPage';
 import { ShowsPage } from './components/ShowsPage';
-import { appZoneOf, setDisplayZone, Toasts, zoneMismatch } from './ui';
+import { appZoneOf, okToLeave, setDisplayZone, Toasts, zoneMismatch } from './ui';
 
 const TABS = [
   { id: 'shows', label: 'Shows' },
@@ -12,7 +12,7 @@ const TABS = [
   { id: 'activity', label: 'Activity' },
   { id: 'settings', label: 'Settings' },
 ] as const;
-type TabId = (typeof TABS)[number]['id'];
+export type TabId = (typeof TABS)[number]['id'];
 
 const fromHash = (): TabId => {
   const h = location.hash.replace('#', '');
@@ -82,14 +82,37 @@ export function App() {
   const { snap, status, passwordRequired, reconnect } = useLive();
   const [tab, setTab] = useState<TabId>(fromHash());
 
+  const shown = useRef(tab);
+  const show = (t: TabId) => {
+    shown.current = t;
+    setTab(t);
+  };
+
   useEffect(() => {
-    const on = () => setTab(fromHash());
+    // Each history entry gets a number, to find the way back when the user decides to stay.
+    const numberOf = () => (history.state as { n?: number } | null)?.n;
+    let at = numberOf() ?? 0;
+    history.replaceState({ n: at }, '');
+    // The address has already changed: by goto, Back, Forward, a link or typing.
+    const on = () => {
+      const next = fromHash();
+      const n = numberOf();
+      if (next !== shown.current && !okToLeave()) {
+        if (n === undefined) history.replaceState({ n: at + 1 }, ''); // a new entry, one ahead: Forward can reach it later
+        history.go(at - (n ?? at + 1));
+        return;
+      }
+      at = n ?? at + 1;
+      if (n === undefined) history.replaceState({ n: at }, '');
+      if (next !== shown.current) show(next);
+    };
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
-  const goto = (t: string) => {
+  const goto = (t: TabId) => {
+    if (t === shown.current || !okToLeave()) return;
+    show(t);
     location.hash = t;
-    setTab(fromHash());
   };
 
   if (snap) setDisplayZone(appZoneOf(snap));

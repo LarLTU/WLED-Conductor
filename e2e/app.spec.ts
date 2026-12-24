@@ -153,6 +153,104 @@ test('a season with its own show times', async ({ page }) => {
   await expect.poll(async () => (await (await page.request.get('/api/snapshot')).json()).groups[0].seasons[0].schedule).toBeNull();
 });
 
+test('leaving with unsaved changes asks first', async ({ page }) => {
+  const asked: string[] = [];
+  let answer = false;
+  page.on('dialog', (d) => {
+    asked.push(d.message());
+    void (answer ? d.accept() : d.dismiss());
+  });
+  const tab = (name: string) => page.getByRole('navigation').getByRole('button', { name });
+  const lat = page.getByRole('textbox', { name: 'Latitude' });
+
+  await page.goto('/#shows');
+  await expect(card(page, 'Schedule')).toBeVisible();
+  await tab('Settings').click();
+  await expect(lat).toBeVisible();
+  expect(asked, 'nothing is unsaved yet').toEqual([]);
+
+  // Declined: the page, the edit and the address all stay.
+  await lat.fill('40.71');
+  await tab('Shows').click();
+  await expect.poll(() => asked.length).toBe(1);
+  expect(asked[0]).toContain('the location');
+  await expect(lat).toHaveValue('40.71');
+  await expect(page).toHaveURL(/#settings$/);
+  await page.evaluate(() => history.back());
+  await expect.poll(() => asked.length).toBe(2);
+  await expect(page).toHaveURL(/#settings$/);
+  await expect(lat).toHaveValue('40.71');
+
+  // Accepted: asked once, then gone. Back still leads to the page before, as staying didn't rewrite the history.
+  answer = true;
+  await page.evaluate(() => history.back());
+  await expect(page).toHaveURL(/#shows$/);
+  const schedule = card(page, 'Schedule');
+  await expect(schedule).toBeVisible();
+  expect(asked.length).toBe(3);
+  await tab('Settings').click();
+  await expect(lat).toHaveValue('');
+  expect(asked.length).toBe(3);
+
+  // A link in the page asks once too.
+  await tab('Shows').click();
+  await schedule.getByRole('radio', { name: 'Sunset → sunrise' }).click();
+  answer = false;
+  await schedule.getByRole('link', { name: 'Settings' }).click();
+  await expect.poll(() => asked.length).toBe(4);
+  expect(asked[3]).toContain('the schedule');
+  await expect(page).toHaveURL(/#shows$/);
+
+  // Undoing the change by hand, or picking what is already picked, leaves nothing to lose.
+  await schedule.getByRole('radio', { name: 'Manual' }).click();
+  await schedule.getByRole('radio', { name: 'Manual' }).click();
+  await expect(schedule.getByRole('button', { name: 'Save' })).toBeHidden();
+  await page.getByRole('button', { name: '+ Season' }).click();
+  await page.evaluate(() => (location.hash = 'activity'));
+  await expect(page).toHaveURL(/#activity$/);
+  await page.evaluate(() => history.back());
+  await expect(schedule).toBeVisible();
+  expect(asked.length, 'an untouched dialog does not ask').toBe(4);
+
+  // Forward asks too, and staying goes back to where it was.
+  await schedule.getByRole('radio', { name: 'Always' }).click();
+  await page.evaluate(() => history.forward());
+  await expect.poll(() => asked.length).toBe(5);
+  await expect(page).toHaveURL(/#shows$/);
+
+  // So does a dialog with something filled in.
+  await page.getByRole('button', { name: '+ Season' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('Easter');
+  await page.evaluate(() => (location.hash = 'activity'));
+  await expect.poll(() => asked.length).toBe(6);
+  expect(asked[5]).toContain('the schedule and the season');
+  await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('Easter');
+  await expect(page).toHaveURL(/#shows$/);
+  await page.keyboard.press('Escape');
+
+  // And another group, or reloading the page (the browser asks that one itself).
+  const other = await (await page.request.post('/api/groups', { data: { name: 'Roof' } })).json();
+  await page.getByRole('button', { name: 'Roof' }).click();
+  await expect.poll(() => asked.length).toBe(7);
+  await expect(schedule.getByRole('radio', { name: 'Always' })).toBeChecked();
+  await page.evaluate(() => location.reload());
+  await expect.poll(() => asked.length).toBe(8);
+  await expect(schedule.getByRole('radio', { name: 'Always' })).toBeChecked();
+  await page.request.delete(`/api/groups/${other.id}`);
+
+  // Discarded or saved changes don't ask, also when the server saves something else than was typed.
+  await schedule.getByRole('button', { name: 'Discard' }).click();
+  await tab('Settings').click();
+  const energy = card(page, 'Energy use');
+  await energy.getByRole('textbox', { name: 'Currency' }).fill('');
+  await energy.getByRole('button', { name: 'Save' }).click();
+  await expect(energy.getByRole('textbox', { name: 'Currency' })).toHaveValue('USD');
+  await tab('Activity').click();
+  await expect(page).toHaveURL(/#activity$/);
+  expect(asked.length).toBe(8);
+});
+
 test('a time zone that would start a show asks first', async ({ page }) => {
   // A group whose show is on in Johannesburg (UTC+2 all year) but not in UTC.
   const at = (min: number) => new Date(Date.now() + min * 60_000).toISOString().slice(11, 16);

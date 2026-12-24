@@ -6,7 +6,7 @@ import { atPowerLimit, DEFAULT_VOLTS, VOLT_CHOICES, watts } from '../../../share
 import { groupOfController, wledUrl } from '../model';
 import type { HealthHour } from '../../../shared/types';
 import { HealthTrend } from './HealthTrend';
-import { appZoneOf, Dialog, fmtAgo, fmtWhen, rgbCss, Slider, Switch, toast, useAction } from '../ui';
+import { appZoneOf, Dialog, fmtAgo, fmtWhen, rgbCss, Slider, Switch, toast, useAction, useUnsavedFields } from '../ui';
 
 export function ControllersPage({ snap }: { snap: Snapshot }) {
   const [adding, setAdding] = useState(false);
@@ -376,6 +376,7 @@ function EditDialog({ c, onClose }: { c: Controller; onClose: () => void }) {
   const [name, setName] = useState(c.name);
   const [host, setHost] = useState(c.host);
   const [volts, setVolts] = useState(c.volts ?? DEFAULT_VOLTS);
+  useUnsavedFields([name, host, volts], 'the controller');
   const { busy, run } = useAction();
   const voltOptions = VOLT_CHOICES.includes(volts) ? VOLT_CHOICES : [...VOLT_CHOICES, volts].sort((a, b) => a - b);
   return (

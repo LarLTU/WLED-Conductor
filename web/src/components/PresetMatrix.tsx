@@ -5,7 +5,7 @@ import { mapPreset, validPreset } from '../../../shared/presets';
 import type { Group, PresetMapping, Snapshot } from '../../../shared/types';
 import { get, patch, post } from '../api';
 import { controllerName, type PresetRow } from '../model';
-import { Collapse, Dialog, IntInput, Switch, useAction } from '../ui';
+import { Collapse, Dialog, IntInput, Switch, useAction, useUnsaved } from '../ui';
 
 /** Which preset numbers exist on which controller: spot gaps before showtime. */
 export function PresetMatrix({ group, snap, presets }: { group: Group; snap: Snapshot; presets: Map<number, PresetRow> }) {
@@ -219,12 +219,19 @@ function NumberingButton({ group, snap }: { group: Group; snap: Snapshot }) {
   // Built from the latest state, so two changes in one render both count.
   const setEntry = (cid: string, fn: (m: PresetMapping) => PresetMapping) => setMap((cur) => ({ ...cur, [cid]: fn(cur[cid] ?? empty) }));
 
+  // An entry that maps nothing is the same as no entry.
+  const mapped = (x: Record<string, PresetMapping>) =>
+    JSON.stringify(Object.entries(x).filter(([, m]) => m.offset !== 0 || Object.keys(m.overrides).length > 0).sort(([a], [b]) => a.localeCompare(b)));
+  const [opened, setOpened] = useState(group.presetMap); // what the edits started from
+  useUnsaved(open && mapped(map) !== mapped(opened), 'the preset numbering');
+
   if (!open) {
     return (
       <button
         class="btn sm"
         onClick={() => {
           setMap(group.presetMap);
+          setOpened(group.presetMap);
           setOpen(true);
         }}
       >

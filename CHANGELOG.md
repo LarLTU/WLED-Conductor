@@ -4,6 +4,7 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
+- Leaving a page with unsaved changes (another tab, another group, Back, or closing the browser tab) asks first. Before, edited steps, schedules and settings were lost without a word.
 - Fixed spacing and widths across the app: buttons and notices no longer touch the text above them, the sign-in form and Settings page have their intended width, and labels such as “Stop at” and “Days the show starts” look like the other labels.
 - A paused show now ends at its usual time: the lights go off, or the group's end preset runs. Before, a forgotten pause left the lights on until the next show started. A pause or manual change made outside show hours still lasts until the next show or Resume, and the card says when a pause will end.
 - Saving a location or time zone in Settings that would start a show right away (because it is show time there now) asks first. Before, the lights came on without a word.

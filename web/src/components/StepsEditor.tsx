@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Group, GroupRuntime, Schedule, Season, ShowStep, Snapshot } from '../../../shared/types';
 import { patch, post } from '../api';
 import { controllerName, type PresetRow } from '../model';
-import { Dialog, fmtDur, parseDur, useAction } from '../ui';
+import { Dialog, fmtDur, parseDur, useAction, useEdited, useUnsaved, useUnsavedFields } from '../ui';
 import { MONTHS, MonthDay, TimesEditor } from './ScheduleCard';
 
 const NO_STEPS: ShowStep[] = [];
@@ -22,7 +22,8 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
   const seen = useRef<string | null>(null);
   if (season) seen.current = season.id;
   const [draft, setDraft] = useState<ShowStep[]>(source);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useEdited(draft, source);
+  useUnsaved(dirty, 'the show steps');
   const [importing, setImporting] = useState(false);
   const [editingSeason, setEditingSeason] = useState<Season | 'new' | null>(null);
   const { busy, run } = useAction();
@@ -273,6 +274,7 @@ function SeasonDialog(props: { group: Group; snap: Snapshot; season: Season | nu
   const [to, setTo] = useState(season?.dateTo ?? '12-31');
   // null = the group's usual show times.
   const [times, setTimes] = useState<Schedule | null>(season?.schedule ?? null);
+  useUnsavedFields([name, from, to, times], 'the season');
   const scheduled = group.schedule.mode === 'sun' || group.schedule.mode === 'times';
   const { busy, run } = useAction();
   const index = season ? group.seasons.findIndex((x) => x.id === season.id) : -1;
