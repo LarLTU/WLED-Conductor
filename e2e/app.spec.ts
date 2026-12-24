@@ -596,6 +596,19 @@ test('settings are locked while they are saved, and follow changes made elsewher
     expect((await saved()).mqtt.password).toBe(password);
   }
   await expect(mqtt.getByText('Not connected')).toBeVisible();
+  // The saved password isn't sent to another broker: it has to be entered again, or cleared.
+  const again = mqtt.getByText('The saved password was for another broker address');
+  await field('Broker address').fill('mqtt://127.0.0.1:3');
+  await expect(again).toBeVisible();
+  await expect(saveMqtt).toBeDisabled();
+  await field('Password').fill('');
+  await expect(again).toBeHidden();
+  await expect(saveMqtt).toBeEnabled();
+  await field('Password').fill('for the new one');
+  await (await hold(saveMqtt, field('Password'))).continue();
+  await expect(field('Password')).toHaveValue('********');
+  await expect(again).toBeHidden();
+  expect((await saved()).mqtt).toMatchObject({ url: 'mqtt://127.0.0.1:3', password: 'for the new one' });
   // Changed elsewhere: a password typed for one broker never goes to another, and the page says it was replaced.
   await field('Password').fill('third');
   await elsewhere({ mqtt: { ...(await saved()).mqtt, url: 'mqtt://127.0.0.1:2' } });

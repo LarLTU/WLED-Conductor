@@ -783,6 +783,34 @@ test('alert and MQTT secrets never reach the browser, and saving the hidden vers
   assert.deepEqual([store.data.settings.mqtt.url, store.data.settings.mqtt.password, store.data.settings.mqtt.prefix], ['mqtt://ha:s3cret@10.0.0.9:1883', 'pw-s3cret', 'yard']);
   assert.equal((await patch({ mqtt: { url: 'mqtt://ha:********@10.0.0.10:1883' } })).statusCode, 400);
 
+  // The saved password only goes to the address it was saved for.
+  const settings = () => store.data.settings.mqtt;
+  assert.equal((await patch({ mqtt: { url: 'mqtt://Broker.local', password: 'pw-s3cret' } })).statusCode, 200);
+  const elsewhere = ['mqtt://evil.example', 'mqtt://broker.local:1884', 'mqtts://broker.local', 'ws://broker.local:1883', 'mqtt://broker.local@evil.example', 'mqtt://evil.example/#@broker.local', 'mqtt://broker.local/other'];
+  const refuses = async (url: string) => {
+    for (const mqtt of [{ url }, { url, password: '********' }]) {
+      const r = await patch({ mqtt });
+      assert.equal(r.statusCode, 400, url);
+      assert.match(r.json().error, /Enter the password again/);
+      assert.ok(!r.body.includes('s3cret'));
+    }
+  };
+  for (const url of elsewhere) await refuses(url);
+  assert.deepEqual([settings().url, settings().password], ['mqtt://Broker.local', 'pw-s3cret']);
+  for (const url of ['mqtt://broker.local:1883', 'mqtt://broker.local/', 'mqtt://lights@broker.local', 'mqtt://broker.local']) {
+    assert.equal((await patch({ mqtt: { url, password: '********' } })).statusCode, 200, url);
+    assert.equal(settings().password, 'pw-s3cret');
+  }
+  // Turning MQTT off first is no way around it.
+  assert.equal((await patch({ mqtt: { url: null } })).statusCode, 200);
+  await refuses('mqtt://evil.example');
+  assert.equal(settings().url, null);
+  // A new password, or none, goes with a new address; without a saved one there is nothing to ask for.
+  assert.equal((await patch({ mqtt: { url: 'mqtt://10.0.0.11', password: 'other' } })).statusCode, 200);
+  assert.equal((await patch({ mqtt: { url: 'mqtt://10.0.0.12', password: '' } })).statusCode, 200);
+  assert.equal((await patch({ mqtt: { url: 'mqtt://10.0.0.13' } })).statusCode, 200);
+  assert.deepEqual([settings().url, settings().password], ['mqtt://10.0.0.13', '']);
+
   // Clearing still turns them off, and the setup file still has everything.
   assert.match((await app.inject({ url: '/api/export', headers: HOST })).body, /me:s3cret@/);
   assert.equal((await patch({ alerts: { url: null }, mqtt: { url: null } })).statusCode, 200);
