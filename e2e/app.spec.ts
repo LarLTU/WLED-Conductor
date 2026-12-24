@@ -148,6 +148,13 @@ test('sunset times are set in words, and saved as minutes from sunset and sunris
     return [s.mode, s.startOffsetMin, s.stopOffsetMin];
   };
   expect(await saved()).toEqual(['sun', -1, -15]);
+  // Typed the old way: a minus sign means before, and 0 means at sunset.
+  await start.getByRole('combobox').selectOption('after');
+  await start.getByRole('spinbutton').fill('-20');
+  await expect(start.locator('option:checked')).toHaveText('minutes before sunset');
+  expect(await saved()).toEqual(['sun', -20, -15]);
+  await start.getByRole('spinbutton').fill('0');
+  await expect(start.locator('option:checked')).toHaveText('At sunset');
   await start.getByRole('combobox').selectOption('at');
   await expect(start.getByRole('spinbutton')).toBeHidden();
   await stop.getByRole('combobox').selectOption('at');

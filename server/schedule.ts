@@ -1,6 +1,7 @@
 // Show-window math: when should a group's show be running?
 // All sun math is done in UTC so daylight-saving changes don't matter.
 
+import { curfewEnd } from '../shared/curfew.js';
 import { stepsSeasonOn, timesSeasonOn, usesSeasonTimes } from '../shared/seasons.js';
 import { ALL_DAYS, NO_LOCATION, type Group, type NightException, type Schedule, type Season, type Settings, type UpcomingNight } from '../shared/types.js';
 import { canonicalZone, localZone, wallClock, zonedTime } from '../shared/tz.js';
@@ -67,28 +68,6 @@ export interface WindowResult {
 /** How "no show coming up" problems start. */
 const NO_SHOW = 'No show in the next year';
 
-/** Nights where a sunset → set-time show would be shorter than this are skipped. */
-const MIN_CURFEW_SHOW_MS = 15 * 60_000;
-
-/**
- * When a sunset show with a set stop time ends, or null for no show that night.
- * A stop time after noon is for the same evening (no show if the show would
- * start after it); a stop time before noon is the next morning.
- */
-function curfewEnd(start: Date, [h, mi]: [number, number], tz: string): Date | null {
-  const w = wallClock(start.getTime(), tz);
-  let end: Date | null;
-  if (h >= 12) {
-    // Same evening. A show starting after midnight (a big offset, or far north
-    // in summer) would otherwise run until the next evening.
-    end = w.h >= 12 ? zonedTime(w.y, w.mo, w.d, h, mi, tz) : null;
-  } else {
-    end = zonedTime(w.y, w.mo, w.d, h, mi, tz);
-    if (end <= start) end = zonedTime(w.y, w.mo, w.d + 1, h, mi, tz);
-  }
-  // Skip nights where the show would start after its stop time, or only flash on briefly.
-  return end && end.getTime() - start.getTime() >= MIN_CURFEW_SHOW_MS ? end : null;
-}
 
 /** Candidate sun windows for UTC days `from`..`to` relative to today, oldest first. */
 function sunWindows(now: Date, lat: number, lon: number, s: Schedule, tz: string, from = -2, to = 2, ignoreOffsets = false): Window[] {

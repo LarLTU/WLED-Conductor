@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { curfewEnd } from '../../../shared/curfew';
 import type { Group, GroupRuntime, OffAction, Schedule, Snapshot } from '../../../shared/types';
 import { patch } from '../api';
 import type { PresetRow } from '../model';
@@ -162,10 +163,11 @@ function OffsetInput(props: { label: string; event: 'sunset' | 'sunrise'; value:
   const { label, event, value, onChange } = props;
   const when = value === 0 ? 'at' : value < 0 ? 'before' : 'after';
   const mins = Math.abs(value);
-  const signed = (w: string, n: number) => (w === 'at' ? 0 : w === 'before' ? -n : n);
+  const signed = (w: string, n: number) => (w === 'at' || n === 0 ? 0 : w === 'before' ? -n : n);
   return (
     <div class="row tight" role="group" aria-label={`${label} time`}>
-      {when !== 'at' && <IntInput min={1} max={720} value={mins} label={`${label}: minutes ${when} ${event}`} onChange={(n) => onChange(signed(when, n))} />}
+      {/* 0 means "at", and a typed "-15" means 15 before. */}
+      {when !== 'at' && <IntInput min={-720} max={720} value={mins} label={`${label}: minutes ${when} ${event}`} onChange={(n) => onChange(n < 0 ? n : signed(when, n))} />}
       <select aria-label={`${label}: at, before or after ${event}`} value={when} onChange={(e) => onChange(signed((e.target as HTMLSelectElement).value, mins || 15))}>
         <option value="at">At {event}</option>
         <option value="before">{when === 'at' ? 'Before' : `${mins === 1 ? 'minute' : 'minutes'} before`} {event}</option>
@@ -180,6 +182,10 @@ export function TimesEditor(props: { sched: Schedule; onChange: (p: Partial<Sche
   const { sched, onChange, snap } = props;
   const set = <K extends keyof Schedule>(k: K, v: Schedule[K]) => onChange({ [k]: v } as Partial<Schedule>);
   const sun = snap.sun;
+  const sunStart = sun && new Date(Date.parse(sun.sunset) + sched.startOffsetMin * 60_000);
+  const [stopH, stopMin] = sched.stopTime.split(':').map(Number);
+  // An unfinished stop time has nothing to compare yet.
+  const runsTonight = !sunStart || !Number.isFinite(stopH) || !Number.isFinite(stopMin) || curfewEnd(sunStart, [stopH, stopMin], appZoneOf(snap)) !== null;
   const noLocation = snap.settings.latitude == null || snap.settings.longitude == null;
   const zone = appZoneOf(snap);
   // Set times, a set stop time and weekday/date filters all follow the app's clock.
@@ -221,8 +227,16 @@ export function TimesEditor(props: { sched: Schedule; onChange: (p: Partial<Sche
         </div>
         {sun && sched.sunStop === 'time' && (
           <div class="muted small">
-            Sunset is at {fmtClock(sun.sunset)}, so the show runs from{' '}
-            <b>{fmtClock(new Date(new Date(sun.sunset).getTime() + sched.startOffsetMin * 60000).toISOString())}</b> to <b>{wallTime(sched.stopTime)}</b> ({zone} time).{' '}
+            {runsTonight ? (
+              <>
+                Sunset is at {fmtClock(sun.sunset)}, so the show runs from <b>{fmtClock(sunStart!.toISOString())}</b> to <b>{wallTime(sched.stopTime)}</b> ({zone} time).
+              </>
+            ) : (
+              <>
+                Sunset is at {fmtClock(sun.sunset)}, so the show would start at <b>{fmtClock(sunStart!.toISOString())}</b>, too late to stop at{' '}
+                <b>{wallTime(sched.stopTime)}</b> ({zone} time): there is <b>no show</b> on a night like this.
+              </>
+            )}{' '}
             A stop time before noon is the next morning. One after noon is the same evening, and nights when the show would start later than that
             are skipped.
           </div>
@@ -230,7 +244,7 @@ export function TimesEditor(props: { sched: Schedule; onChange: (p: Partial<Sche
         {sun && sched.sunStop !== 'time' && (
           <div class="muted small">
             Sunset is at {fmtClock(sun.sunset)} and sunrise at {fmtClock(sun.sunrise)}, so the show runs from{' '}
-            <b>{fmtClock(new Date(new Date(sun.sunset).getTime() + sched.startOffsetMin * 60000).toISOString())}</b> to{' '}
+            <b>{fmtClock(sunStart!.toISOString())}</b> to{' '}
             <b>{fmtClock(new Date(new Date(sun.sunrise).getTime() + sched.stopOffsetMin * 60000).toISOString())}</b>.
           </div>
         )}
