@@ -290,10 +290,15 @@ const CardState = (props: { edited?: boolean; children: ComponentChildren }) =>
 function MqttCard({ snap }: { snap: Snapshot }) {
   const saved = snap.settings.mqtt;
   const [m, setM] = useState<MqttSettings>(saved);
+  /** What the fields were last filled with: newer than `saved` right after a save. */
+  const [base, setBase] = useState<MqttSettings>(saved);
   const { busy, run } = useAction();
-  const [dirty, saveFields] = useFields('the MQTT settings', mqttFields(saved), snap.settings, mqttFields(m), setM);
+  const [dirty, saveFields] = useFields('the MQTT settings', mqttFields(saved), snap.settings, mqttFields(m), (to) => {
+    setM(to);
+    setBase(to);
+  });
   const status = snap.mqtt;
-  const passwordAgain = m.password === MASKED && needsPasswordAgain(m.url, saved);
+  const passwordAgain = m.password === MASKED && needsPasswordAgain(m.url, base);
   const example = snap.groups[0] ? `${m.prefix}/${snap.groups[0].id}/set` : `${m.prefix}/<group id>/set`;
 
   return (
@@ -338,7 +343,7 @@ function MqttCard({ snap }: { snap: Snapshot }) {
           </label>
         </div>
         {passwordAgain && (
-          <div class="notice warn">The saved password was for another broker address. Enter the password again, or clear it if this broker needs none.</div>
+          <div class="notice warn">The saved password isn’t sent to a new broker address. Enter the password again, or clear it if this broker needs none.</div>
         )}
         <Switch checked={m.homeAssistant} onChange={(v) => setM((cur) => ({ ...cur, homeAssistant: v }))} label="Add each group to Home Assistant automatically (MQTT discovery)" />
         {status.error && saved.url && !status.connected && <div class="notice bad">{status.error}</div>}

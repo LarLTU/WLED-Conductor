@@ -38,9 +38,9 @@ export function maskAlertUrl({ url, format }: Pick<AlertSettings, 'url' | 'forma
 
 export const maskAlerts = (a: AlertSettings): AlertSettings => ({ ...a, url: maskAlertUrl(a) });
 
-/** Where a broker address leads: protocol, server, port and path, without the login and query. Not `new URL`: older browsers can't take an mqtt:// address apart. */
+/** Where a broker address leads: protocol, server, port, path and query, without the login. Not `new URL`: older browsers can't take an mqtt:// address apart. */
 function brokerAt(url: string): string | null {
-  const m = /^(mqtts?|wss?):\/\/(?:[^/?#]*@)?([^/?#]+)([^?#]*)/i.exec(url.trim());
+  const m = /^(mqtts?|wss?):\/\/(?:[^/?#]*@)?([^/?#]+)([^#]*)/i.exec(url.trim());
   if (!m) return null;
   const protocol = m[1].toLowerCase();
   const port = { mqtt: 1883, mqtts: 8883, ws: 80, wss: 443 }[protocol];

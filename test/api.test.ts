@@ -786,7 +786,7 @@ test('alert and MQTT secrets never reach the browser, and saving the hidden vers
   // The saved password only goes to the address it was saved for.
   const settings = () => store.data.settings.mqtt;
   assert.equal((await patch({ mqtt: { url: 'mqtt://Broker.local', password: 'pw-s3cret' } })).statusCode, 200);
-  const elsewhere = ['mqtt://evil.example', 'mqtt://broker.local:1884', 'mqtts://broker.local', 'ws://broker.local:1883', 'mqtt://broker.local@evil.example', 'mqtt://evil.example/#@broker.local', 'mqtt://broker.local/other'];
+  const elsewhere = ['mqtt://evil.example', 'mqtt://broker.local:1884', 'mqtts://broker.local', 'ws://broker.local:1883', 'mqtt://broker.local@evil.example', 'mqtt://evil.example/#@broker.local', 'mqtt://broker.local/other', 'mqtt://broker.local?to=other'];
   const refuses = async (url: string) => {
     for (const mqtt of [{ url }, { url, password: '********' }]) {
       const r = await patch({ mqtt });

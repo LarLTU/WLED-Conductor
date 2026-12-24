@@ -310,7 +310,7 @@ function mqtt(v: unknown, current: MqttSettings): MqttSettings {
     out[k] = v[k] as string;
   }
   if ((v.password === undefined || v.password === MASKED) && needsPasswordAgain(out.url, current)) {
-    throw new BadRequest('The saved MQTT password was for another broker address. Enter the password again, or leave it empty if this broker needs none.');
+    throw new BadRequest('The saved MQTT password isn’t sent to a new broker address. Enter the password again, or leave it empty if this broker needs none.');
   }
   if (v.prefix !== undefined) {
     if (typeof v.prefix !== 'string' || !/^[A-Za-z0-9_-][A-Za-z0-9_/-]{0,62}$/.test(v.prefix) || v.prefix.endsWith('/')) {

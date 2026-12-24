@@ -597,7 +597,7 @@ test('settings are locked while they are saved, and follow changes made elsewher
   }
   await expect(mqtt.getByText('Not connected')).toBeVisible();
   // The saved password isn't sent to another broker: it has to be entered again, or cleared.
-  const again = mqtt.getByText('The saved password was for another broker address');
+  const again = mqtt.getByText('The saved password isn’t sent to a new broker address');
   await field('Broker address').fill('mqtt://127.0.0.1:3');
   await expect(again).toBeVisible();
   await expect(saveMqtt).toBeDisabled();
@@ -605,9 +605,16 @@ test('settings are locked while they are saved, and follow changes made elsewher
   await expect(again).toBeHidden();
   await expect(saveMqtt).toBeEnabled();
   await field('Password').fill('for the new one');
+  // Not for a moment after the save either, before the live update comes in.
+  await page.evaluate(() => {
+    const w = window as Window & { sawAgain?: boolean };
+    w.sawAgain = false;
+    new MutationObserver(() => (w.sawAgain ||= document.body.innerText.includes('sent to a new broker address'))).observe(document.body, { childList: true, subtree: true, attributes: true });
+  });
   await (await hold(saveMqtt, field('Password'))).continue();
   await expect(field('Password')).toHaveValue('********');
-  await expect(again).toBeHidden();
+  await expect(saveMqtt).toBeDisabled();
+  expect(await page.evaluate(() => (window as Window & { sawAgain?: boolean }).sawAgain)).toBe(false);
   expect((await saved()).mqtt).toMatchObject({ url: 'mqtt://127.0.0.1:3', password: 'for the new one' });
   // Changed elsewhere: a password typed for one broker never goes to another, and the page says it was replaced.
   await field('Password').fill('third');
