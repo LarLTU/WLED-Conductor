@@ -549,9 +549,10 @@ test('the Activity page can show only the problems', async ({ page }) => {
   await expect(log.locator('.log-row', { hasText: 'one.example.com' })).toBeVisible();
 
   // On a slow connection it says it is loading, and an answer counts also when a newer problem has come in since.
+  // Reload before holding requests, so that none of the page before is among them.
+  await page.reload();
   const held: Route[] = [];
   await page.route('**/api/log/problems', (r) => void held.push(r));
-  await page.reload();
   await log.getByRole('radio', { name: 'Problems only' }).click();
   await expect(log.getByText('Loading…')).toBeVisible();
   await expect.poll(() => held.length).toBe(1);
