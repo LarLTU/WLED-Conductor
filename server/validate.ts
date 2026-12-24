@@ -274,8 +274,10 @@ export function volts(v: unknown): number {
  * A masked address that was edited is refused: filling in the saved secret could send it to another server.
  */
 function unmask(url: unknown, masked: string | null, saved: string | null): unknown {
-  if (typeof url !== 'string' || !url.includes(MASKED)) return url;
+  if (typeof url !== 'string') return url;
   if (url.trim() === masked) return saved;
+  // Any asterisk, not only all eight: one may have been deleted, or something typed between them.
+  if (!url.includes(masked === saved ? MASKED : '*')) return url;
   throw new BadRequest(`Part of the saved address is hidden (${MASKED}). To change it, enter the whole address again.`);
 }
 
@@ -347,6 +349,10 @@ function alerts(v: unknown, current: AlertSettings): AlertSettings {
     // Only Telegram's own server: the token goes nowhere else.
     if (!telegramToken(out.url)) throw new BadRequest('That is not a Telegram bot token. It looks like 123456789:AAH… and comes from @BotFather.');
     if (!TELEGRAM_CHAT.test(out.chatId)) throw new BadRequest('Set the Telegram chat ID: a number such as 123456789 or -1001234567890, or a channel’s @name.');
+  }
+  // ntfy addresses are shown with their path, so a hidden webhook address can't just become one.
+  if (out.format === 'ntfy' && current.format !== 'ntfy' && out.url && out.url === current.url && maskAlertUrl(current) !== current.url) {
+    throw new BadRequest('Enter the whole address again to use it with ntfy.');
   }
   if (v.afterMinutes !== undefined) out.afterMinutes = int(v.afterMinutes, 'Alert delay (minutes)', 1, 120);
   if (v.summary !== undefined) {

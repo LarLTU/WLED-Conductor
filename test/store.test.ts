@@ -92,6 +92,19 @@ test('a setup saved by an older version loads with the new fields filled in', as
   assert.deepEqual(s.data.history, []);
 });
 
+test("a setup that belongs to another user stops the start and isn't set aside", { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  await saved();
+  const before = readdirSync(dir).sort();
+  // A test can't give the files away, and the conductor can chmod its own back: block the folder instead.
+  chmodSync(dir, 0o600);
+  try {
+    await assert.rejects(new Store(dir).load(), /belongs to another user/);
+  } finally {
+    chmodSync(dir, 0o700);
+  }
+  assert.deepEqual(readdirSync(dir).sort(), before);
+});
+
 test('setup files are readable by their owner only, also ones an older version wrote', { skip: process.platform === 'win32' }, async () => {
   const mode = (name: string) => (statSync(path.join(dir, name)).mode & 0o777).toString(8);
   const old = ['conductor.json', 'conductor.json.bak', 'conductor.json.tmp', 'conductor.before-import-20250101T000000Z.json', 'conductor.json.corrupt-1'];

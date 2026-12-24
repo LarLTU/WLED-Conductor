@@ -4,8 +4,8 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
-- Security: the alert address no longer goes to the browser with its secrets in it. Settings shows `********` in place of a Telegram bot token, a webhook's path, or a password in an ntfy or MQTT address. To change one, enter the whole address or token again. Before, anyone who could open the app could read them on the Settings page.
-- Security: `conductor.json` and its copies are now readable only by the user the conductor runs as, because they hold your alert address and MQTT password. If a backup program reads the data folder as another user, run it as root or as that user, or back up with Settings → **Download setup**.
+- Security: the alert address no longer goes to the browser with its secrets in it. Settings shows `********` in place of a Telegram bot token, a webhook's path, or a password in an ntfy or MQTT address. To change one, enter the whole address or token again. Refresh any page you left open during the update. Before, anyone who could open the app could read them on the Settings page.
+- Security: `conductor.json` and its copies are now readable only by the user the conductor runs as, because they hold your alert address and MQTT password. If a backup program reads the data folder as another user, run it as root or as that user, or back up with Settings → **Download setup**. If you change which user the conductor runs as, make that user the owner of the data folder: it now stops with a message, rather than starting empty, when it can't read the files.
 - Install steps in the README for Synology (Container Manager), Proxmox (an LXC container with the installer), Windows and Mac (Docker Desktop), and for Home Assistant OS users, who run the conductor on another machine and connect it over MQTT.
 
 ## 1.2.0 - 2026-12-21

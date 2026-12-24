@@ -674,6 +674,18 @@ test('alert and MQTT secrets never reach the browser, and saving the hidden vers
   assert.match(moved.json().error, /whole address again/);
   assert.equal(store.data.settings.alerts.url, 'https://me:s3cret@ntfy.example.com/lights');
 
+  for (const url of ['https://me:*******@ntfy.example.com/lights', 'https://me:****x****@ntfy.example.com/lights']) assert.equal((await patch({ alerts: { url } })).statusCode, 400, url);
+
+  // Switching a webhook to ntfy, which shows its path, doesn't reveal it.
+  await patch({ alerts: { format: 'discord', url: 'https://discord.com/api/webhooks/1/s3cret' } });
+  for (const alerts of [{ format: 'ntfy' }, { format: 'ntfy', url: 'https://discord.com/********' }]) {
+    const r = await patch({ alerts });
+    assert.equal(r.statusCode, 400);
+    assert.ok(!r.body.includes('s3cret'));
+  }
+  assert.equal(store.data.settings.alerts.format, 'discord');
+  await patch({ alerts: { format: 'ntfy', url: 'https://me:s3cret@ntfy.example.com/lights' } });
+
   const mqtt = await patch({ mqtt: { url: 'mqtt://ha:s3cret@10.0.0.9:1883', username: '', password: 'pw-s3cret' } });
   assert.equal(mqtt.json().mqtt.url, 'mqtt://ha:********@10.0.0.9:1883');
   assert.ok(!mqtt.body.includes('s3cret'));

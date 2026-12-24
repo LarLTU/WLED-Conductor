@@ -73,7 +73,7 @@ function validAlerted(x: unknown): Data['alerted'] {
 /** Readable and writable by this user only, where the disk supports it (some network shares don't). */
 const privately = (file: string) => chmod(file, 0o600).catch(() => {});
 
-type ReadResult = { ok: true; data: Data } | { ok: false; missing: boolean; error: string };
+type ReadResult = { ok: true; data: Data } | { ok: false; missing: boolean; denied: boolean; error: string };
 
 async function readData(file: string): Promise<ReadResult> {
   try {
@@ -94,7 +94,8 @@ async function readData(file: string): Promise<ReadResult> {
       },
     };
   } catch (err) {
-    return { ok: false, missing: (err as NodeJS.ErrnoException).code === 'ENOENT', error: (err as Error).message };
+    const { code } = err as NodeJS.ErrnoException;
+    return { ok: false, missing: code === 'ENOENT', denied: code === 'EACCES' || code === 'EPERM', error: (err as Error).message };
   }
 }
 
@@ -123,6 +124,10 @@ export class Store extends EventEmitter {
       return;
     }
     const bak = await readData(this.bak);
+    // Nothing is wrong with the setup itself: don't set it aside and start empty.
+    if (main.denied || (main.missing && !bak.ok && bak.denied)) {
+      throw new Error(`The saved setup in ${this.dataDir} belongs to another user, so it can't be read. Make the user the conductor runs as its owner (chown) and start again. Nothing was changed.`);
+    }
     if (main.missing) {
       if (!bak.ok) return; // first run
       // The main file is gone but the backup isn't: restore it rather than start empty.
