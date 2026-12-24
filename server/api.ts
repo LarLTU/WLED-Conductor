@@ -801,6 +801,12 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     return buildSnapshot(ctx).settings;
   });
 
+  // Which shows saving a location or time zone would start right away, so the UI can ask first.
+  app.post<{ Body: unknown }>('/api/settings/check', async (req) => {
+    const patch = v.settingsPatch(req.body, store.data.settings);
+    return { starts: conductor.startsWith(patch).map((g) => g.name) };
+  });
+
   app.post('/api/alerts/test', async () => {
     if (!store.data.settings.alerts.url) throw new BadRequest('Set an alert address first');
     try {

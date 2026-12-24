@@ -704,3 +704,14 @@ test('alert and MQTT secrets never reach the browser, and saving the hidden vers
   assert.equal((await patch({ alerts: { url: null }, mqtt: { url: null } })).statusCode, 200);
   assert.equal(store.data.settings.alerts.url, null);
 });
+
+test('settings/check says which shows a location would start, and saves nothing', async () => {
+  const { app, store, conductor } = await server();
+  conductor.startsWith = (patch) => (patch.latitude === 40.71 ? [{ name: 'Yard' } as never] : []);
+  const check = (payload: object) => app.inject({ method: 'POST', url: '/api/settings/check', headers: HOST, payload });
+  assert.deepEqual((await check({ latitude: 40.71, longitude: -74.01 })).json(), { starts: ['Yard'] });
+  assert.deepEqual((await check({ timezone: 'UTC' })).json(), { starts: [] });
+  assert.equal((await check({ latitude: 200 })).statusCode, 400);
+  assert.equal(store.data.settings.latitude, null);
+  assert.equal(store.data.settings.timezone, null);
+});
