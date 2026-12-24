@@ -77,7 +77,10 @@ test('the problems in the log can be read on their own, and need the password', 
   log.error('Tree: could not send');
   assert.equal((await app.inject({ url: '/api/log/problems', headers: HOST })).statusCode, 401);
   const res = await app.inject({ url: '/api/log/problems', headers: { ...HOST, authorization: 'Bearer hunter2' } });
-  assert.deepEqual(res.json().map((e: { msg: string }) => e.msg), ['Garage: offline', 'Tree: could not send']);
+  const problems = res.json();
+  assert.deepEqual(problems.map((e: { msg: string }) => e.msg), ['Garage: offline', 'Tree: could not send']);
+  const snap = async () => (await app.inject({ url: '/api/snapshot', headers: { ...HOST, authorization: 'Bearer hunter2' } })).json();
+  assert.equal((await snap()).lastProblem, problems[1].at);
 });
 
 test('host allow-list: IPs and local names pass, other domains need ALLOWED_HOSTS', async () => {

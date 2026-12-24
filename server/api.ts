@@ -92,6 +92,7 @@ export function buildSnapshot(ctx: Ctx): Snapshot {
     settings: { ...store.data.settings, alerts: maskAlerts(store.data.settings.alerts), mqtt: maskMqtt(store.data.settings.mqtt) },
     sun: sunInfo(store),
     log: log.entries.slice(-150),
+    lastProblem: log.problems[log.problems.length - 1]?.at ?? null,
     history: showNights(store.data.history).slice(-30).reverse(),
     energy: energyTotals(store.data.history),
     audit: ctx.audit?.results ?? {},

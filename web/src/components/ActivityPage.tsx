@@ -3,7 +3,7 @@ import { fmtCost, fmtEnergy, showWh } from '../../../shared/power';
 import { controllerIssues, minutes, playedSec } from '../../../shared/report';
 import type { EnergySettings, LogEntry, ShowNight, Snapshot } from '../../../shared/types';
 import { get } from '../api';
-import { fmtClock, fmtWhen, fmtStamp, toastError } from '../ui';
+import { fmtClock, fmtWhen, fmtStamp } from '../ui';
 
 /** Breaks listed per show; the rest are counted. */
 const BREAKS_SHOWN = 3;
@@ -87,26 +87,37 @@ function ShowRow({ r, energy }: { r: ShowNight; energy: EnergySettings | undefin
 }
 
 /**
- * The latest warnings and errors. The snapshot's log only covers a few hours of a busy show, so older
- * ones are fetched, again whenever a new problem comes in. Until they arrive, those in the log are shown.
+ * The latest warnings and errors, oldest first. The snapshot's log only covers a few hours of a busy
+ * show, so the older ones are fetched, again whenever there is a new problem.
  */
-function useProblems(log: LogEntry[], on: boolean): LogEntry[] {
-  const [older, setOlder] = useState<LogEntry[] | null>(null);
-  const inLog = log.filter((e) => e.level !== 'info');
-  const last = inLog[inLog.length - 1];
-  const latest = last ? `${last.at}|${last.count ?? 1}` : '';
+function useProblems(snap: Snapshot, on: boolean) {
+  const [fetched, setFetched] = useState<LogEntry[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!on) return;
     let current = true;
-    get<LogEntry[]>('/api/log/problems').then((l) => current && setOlder(l), (e) => current && toastError(e));
+    setFailed(false);
+    get<LogEntry[]>('/api/log/problems').then(
+      (l) => current && setFetched(l),
+      () => current && setFailed(true),
+    );
     return () => void (current = false);
-  }, [on, latest]);
-  return older ?? inLog;
+  }, [on, snap.lastProblem, attempt]);
+  // The log is always up to date, so take what it covers from there.
+  const from = snap.log[0]?.at ?? '';
+  const older = (fetched ?? []).filter((e) => e.at < from);
+  return {
+    problems: [...older, ...snap.log.filter((e) => e.level !== 'info')],
+    loading: !fetched && !failed,
+    failed,
+    retry: () => setAttempt((n) => n + 1),
+  };
 }
 
 export function ActivityPage({ snap }: { snap: Snapshot }) {
   const [problemsOnly, setProblemsOnly] = useState(false);
-  const problems = useProblems(snap.log, problemsOnly);
+  const { problems, loading, failed, retry } = useProblems(snap, problemsOnly);
   const entries = [...(problemsOnly ? problems : snap.log)].reverse();
   const energy = snap.settings.energy;
   const hasEnergy = snap.energy.all > 0 || snap.history.some((r) => showWh(r) !== null);
@@ -149,7 +160,17 @@ export function ActivityPage({ snap }: { snap: Snapshot }) {
           </div>
         </div>
         <div class="log">
-          {entries.length === 0 && <div class="muted" style={{ padding: '7px 14px' }}>{problemsOnly ? 'No problems.' : 'Nothing yet.'}</div>}
+          {problemsOnly && failed && (
+            <div class="row" style={{ padding: '7px 14px' }}>
+              Couldn't load the older problems.
+              <button class="btn sm" onClick={retry}>
+                Try again
+              </button>
+            </div>
+          )}
+          {entries.length === 0 && !(problemsOnly && failed) && (
+            <div class="muted" style={{ padding: '7px 14px' }}>{!problemsOnly ? 'Nothing yet.' : loading ? 'Loading…' : 'No problems.'}</div>
+          )}
           {entries.map((e, i) => (
             <div key={`${e.at}-${i}`} class={`log-row ${e.level}`}>
               <span class="t">{fmtStamp(e.at)}</span>

@@ -537,6 +537,15 @@ test('the Activity page can show only the problems', async ({ page }) => {
   await refuse('two.example.com');
   await expect(log.locator('.log-row').first()).toContainText('two.example.com');
 
+  // When the older ones can't be loaded it says so, and still shows what the page has.
+  await page.route('**/api/log/problems', (r) => r.abort());
+  await refuse('three.example.com');
+  await expect(log.locator('.log-row').first()).toContainText('three.example.com');
+  await expect(log.getByText("Couldn't load the older problems.")).toBeVisible();
+  await page.unroute('**/api/log/problems');
+  await log.getByRole('button', { name: 'Try again' }).click();
+  await expect(log.getByText("Couldn't load the older problems.")).toBeHidden();
+
   await log.getByRole('radio', { name: 'Everything' }).click();
   await expect(log.locator('.log-row.info').first()).toBeVisible();
 });

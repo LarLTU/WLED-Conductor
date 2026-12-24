@@ -28,8 +28,8 @@ const MIN_BREAK_MS = 60_000;
 
 /**
  * Each pause or stop ends a show's record. Put the records of one night (the same group and scheduled
- * window) together again, with the time in between as breaks. A show without a window (started by hand
- * outside show hours, or recorded by an old version) stays on its own.
+ * window) together again, with the time in between as breaks. Records without a window stay on their
+ * own: those of an old version, and of a show that is always on, which has no nights.
  */
 export function showNights(history: ShowRecord[]): ShowNight[] {
   const nights: ShowNight[] = [];

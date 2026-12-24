@@ -249,8 +249,8 @@ test('shows of other groups, or without a show window, are not put together', ()
     rec('1', { endedBy: 'Paused by user' }),
     rec('2', { groupId: 'g2', group: 'Roof' }),
     rec('3', { start: at(20), end: at(30), endedBy: 'Stopped by user', group: 'Front yard', controllers: { a: { name: 'Big tree', resyncs: 1, offlineSec: 30, wh: 7 }, b: { name: 'Garage', resyncs: 0, offlineSec: 0 } } }),
-    rec('4', { window: null, manual: true }),
-    rec('5', { window: null, manual: true }),
+    rec('4', { window: null }), // always on
+    rec('5', { window: null }),
     rec('6', { window: undefined }), // from an old version
     rec('7', { window: undefined }),
   ];
