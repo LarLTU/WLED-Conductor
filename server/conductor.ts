@@ -246,6 +246,24 @@ export class Conductor extends EventEmitter {
     const windowKey = window ? window.start.toISOString() : null;
     if (rt.anchor && rt.anchor.windowKey !== windowKey) this.store.update(() => (rt.anchor = null));
 
+    // A pause ends with the show it was placed in, so a forgotten one doesn't leave the lights on
+    // until the next show. One placed outside a show keeps going until the next show starts.
+    // Going by the saved end time, not by "no show is on now", keeps a pause through a schedule
+    // edit or a clock that is wrong at startup.
+    if (rt.hold && !rt.hold.lightsOff && g.enabled) {
+      const end = window?.end?.toISOString();
+      if (end && rt.hold.showEnd !== end) this.store.update(() => (rt.hold!.showEnd = end));
+      else if (!window && rt.hold.showEnd && now.getTime() >= Date.parse(rt.hold.showEnd)) {
+        if (g.offAction.type === 'preset' && this.allDark(g)) {
+          // Switched off by hand: the end preset would turn the lights back on. Leave them off.
+          this.store.update(() => delete rt.hold!.showEnd);
+        } else {
+          this.store.update(() => (rt.hold = null));
+          this.log.info(`${g.name}: the paused show ended, pause over`);
+        }
+      }
+    }
+
     const members = g.controllerIds;
     let phase: GroupPhase;
     if (!g.enabled) phase = 'disabled';
@@ -486,6 +504,12 @@ export class Conductor extends EventEmitter {
     // An open-ended show ("always", or started by hand outside the schedule) follows today's date.
     const ref = window && window.end !== null && window.start.getTime() > 0 ? window.start : now;
     return seasonAt(g, ref, appZone(settings));
+  }
+
+  /** Whether every member that is online has its lights off. */
+  private allDark(g: Group): boolean {
+    const online = g.controllerIds.map((id) => this.devices.get(id)).filter((c) => c?.online);
+    return online.length > 0 && online.every((c) => c!.state?.on === false);
   }
 
   private presetLabel(g: Group, presetId: number): string {
@@ -1051,7 +1075,7 @@ export class Conductor extends EventEmitter {
         presetId: st.step?.presetId ?? null,
         inSync: { ...st.inSync },
         notes: { ...st.notes },
-        hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason, resumesAt: iso(resumesAt(g, rt)), powerOff: !!rt.hold.powerOff } : null,
+        hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason, resumesAt: iso(resumesAt(g, rt)), endsAt: rt.hold.lightsOff ? null : (st.window?.end?.toISOString() ?? rt.hold.showEnd ?? null), powerOff: !!rt.hold.powerOff } : null,
         playingManually: !!rt.forced,
         inShow: st.phase === 'show' || (st.phase === 'rehearsal' && !!st.window && !rt.hold && g.enabled),
         rehearsal: st.rehearsal ? { endsAt: new Date(st.rehearsal.start + st.rehearsal.steps.length * st.rehearsal.stepSec * 1000).toISOString(), stepSec: st.rehearsal.stepSec } : null,
