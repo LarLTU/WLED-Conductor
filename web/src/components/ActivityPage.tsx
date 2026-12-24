@@ -1,9 +1,19 @@
+import { useEffect, useState } from 'preact/hooks';
 import { fmtCost, fmtEnergy, showWh } from '../../../shared/power';
-import { controllerIssues, minutes } from '../../../shared/report';
-import type { EnergySettings, ShowRecord, Snapshot } from '../../../shared/types';
-import { fmtClock, fmtWhen, fmtStamp } from '../ui';
+import { controllerIssues, minutes, playedSec } from '../../../shared/report';
+import type { EnergySettings, LogEntry, ShowNight, Snapshot } from '../../../shared/types';
+import { get } from '../api';
+import { fmtClock, fmtWhen, fmtStamp, toastError } from '../ui';
 
-const duration = (r: ShowRecord) => minutes(((r.end ? Date.parse(r.end) : Date.now()) - Date.parse(r.start)) / 1000);
+/** Breaks listed per show; the rest are counted. */
+const BREAKS_SHOWN = 3;
+
+/** "Breaks: 8:15 PM to 8:40 PM (Paused by user), …" */
+function breaksText(n: ShowNight): string {
+  const shown = n.breaks.slice(0, BREAKS_SHOWN).map((b) => `${fmtClock(b.from)} to ${fmtClock(b.to)}${b.reason ? ` (${b.reason})` : ''}`);
+  const more = n.breaks.length - shown.length;
+  return `${n.breaks.length === 1 ? 'Break' : 'Breaks'}: ${shown.join(', ')}${more > 0 ? `, and ${more} more` : ''}`;
+}
 
 /** "1.23 kWh · $0.19", with the per-controller split as a tooltip. */
 function Energy({ wh, energy, title }: { wh: number; energy: EnergySettings | undefined; title?: string }) {
@@ -41,7 +51,7 @@ function EnergyTotals({ totals, energy }: { totals: Snapshot['energy']; energy: 
   );
 }
 
-function ShowRow({ r, energy }: { r: ShowRecord; energy: EnergySettings | undefined }) {
+function ShowRow({ r, energy }: { r: ShowNight; energy: EnergySettings | undefined }) {
   const issues = controllerIssues(r);
   const wh = showWh(r);
   const split = Object.values(r.controllers)
@@ -52,7 +62,7 @@ function ShowRow({ r, energy }: { r: ShowRecord; energy: EnergySettings | undefi
     <div class="log-row">
       <span class="t">{fmtWhen(r.start)}</span>
       <span class="m">
-        <b>{r.group}</b> until {r.end ? fmtClock(r.end) : 'now'} ({duration(r)}){r.manual ? ', started by hand' : ''}
+        <b>{r.group}</b> until {r.end ? fmtClock(r.end) : 'now'} ({r.breaks.length ? 'played ' : ''}{minutes(playedSec(r))}){r.manual ? ', started by hand' : ''}
         {r.end === null && <span class="badge accent" style={{ marginLeft: '8px' }}>Running</span>}
         {r.endedBy && <span class="muted"> · {r.endedBy}</span>}
         {wh !== null && (
@@ -61,6 +71,7 @@ function ShowRow({ r, energy }: { r: ShowRecord; energy: EnergySettings | undefi
             <Energy wh={wh} energy={energy} title={split} />
           </>
         )}
+        {r.breaks.length > 0 && <div class="muted small">{breaksText(r)}</div>}
         <div class="small">
           {issues.length ? (
             <span class="badge warn">{issues.join(' · ')}</span>
@@ -75,8 +86,28 @@ function ShowRow({ r, energy }: { r: ShowRecord; energy: EnergySettings | undefi
   );
 }
 
+/**
+ * The latest warnings and errors. The snapshot's log only covers a few hours of a busy show, so older
+ * ones are fetched, again whenever a new problem comes in. Until they arrive, those in the log are shown.
+ */
+function useProblems(log: LogEntry[], on: boolean): LogEntry[] {
+  const [older, setOlder] = useState<LogEntry[] | null>(null);
+  const inLog = log.filter((e) => e.level !== 'info');
+  const last = inLog[inLog.length - 1];
+  const latest = last ? `${last.at}|${last.count ?? 1}` : '';
+  useEffect(() => {
+    if (!on) return;
+    let current = true;
+    get<LogEntry[]>('/api/log/problems').then((l) => current && setOlder(l), (e) => current && toastError(e));
+    return () => void (current = false);
+  }, [on, latest]);
+  return older ?? inLog;
+}
+
 export function ActivityPage({ snap }: { snap: Snapshot }) {
-  const entries = [...snap.log].reverse();
+  const [problemsOnly, setProblemsOnly] = useState(false);
+  const problems = useProblems(snap.log, problemsOnly);
+  const entries = [...(problemsOnly ? problems : snap.log)].reverse();
   const energy = snap.settings.energy;
   const hasEnergy = snap.energy.all > 0 || snap.history.some((r) => showWh(r) !== null);
   return (
@@ -104,11 +135,21 @@ export function ActivityPage({ snap }: { snap: Snapshot }) {
         <div class="card-head" style={{ padding: '16px 16px 0' }}>
           <div>
             <h2>Activity</h2>
-            <div class="muted small">Scene changes, re-syncs and connection events. Kept across restarts. The same lines go to the server's log (docker logs).</div>
+            <div class="muted small">
+              {problemsOnly ? 'The latest warnings and errors, further back than the full list goes.' : "The latest scene changes, re-syncs and connection events. The same lines go to the server's log (docker logs)."}
+            </div>
+          </div>
+          <div class="segmented" role="radiogroup" aria-label="Show in the list">
+            <button type="button" role="radio" aria-checked={!problemsOnly} class={!problemsOnly ? 'on' : ''} onClick={() => setProblemsOnly(false)}>
+              Everything
+            </button>
+            <button type="button" role="radio" aria-checked={problemsOnly} class={problemsOnly ? 'on' : ''} onClick={() => setProblemsOnly(true)}>
+              Problems only
+            </button>
           </div>
         </div>
         <div class="log">
-          {entries.length === 0 && <div class="log-row muted">Nothing yet.</div>}
+          {entries.length === 0 && <div class="muted" style={{ padding: '7px 14px' }}>{problemsOnly ? 'No problems.' : 'Nothing yet.'}</div>}
           {entries.map((e, i) => (
             <div key={`${e.at}-${i}`} class={`log-row ${e.level}`}>
               <span class="t">{fmtStamp(e.at)}</span>

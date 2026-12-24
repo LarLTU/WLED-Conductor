@@ -7,10 +7,14 @@ import { appendFile, readFile, rename, stat } from 'node:fs/promises';
 import type { LogEntry } from '../shared/types.js';
 
 const MAX = 300;
+/** Warnings and errors are kept longer: a busy show fills the list above in a few hours. */
+const MAX_PROBLEMS = 200;
 const ROTATE_BYTES = 1_000_000;
 
 export class EventLog extends EventEmitter {
   entries: LogEntry[] = [];
+  /** The latest warnings and errors, also the ones that have dropped out of `entries`. */
+  problems: LogEntry[] = [];
   private size = 0;
   private writing: Promise<void> = Promise.resolve();
   /** Time zone for the timestamps printed to stdout; undefined = the server's. */
@@ -24,19 +28,15 @@ export class EventLog extends EventEmitter {
   /** Load the most recent entries from the log file. */
   async load(): Promise<void> {
     if (!this.file) return;
-    let text = '';
+    // The previous file too: the current one is short just after a rotation, and problems can be far back.
+    let text = await readFile(this.rotated(), 'utf8').catch(() => '');
     try {
-      text = await readFile(this.file, 'utf8');
+      text += await readFile(this.file, 'utf8');
       this.size = (await stat(this.file)).size;
     } catch {
       // no log yet
     }
-    // Just after a rotation the current file is short; include the previous one.
-    if (text.split('\n').length < MAX) {
-      const prev = await readFile(this.rotated(), 'utf8').catch(() => '');
-      text = prev + text;
-    }
-    for (const line of text.split('\n').slice(-MAX * 2)) {
+    for (const line of text.split('\n')) {
       if (!line.trim()) continue;
       try {
         const e = JSON.parse(line) as LogEntry;
@@ -74,8 +74,12 @@ export class EventLog extends EventEmitter {
       last.at = e.at;
       return;
     }
-    this.entries.push({ ...e });
+    const entry = { ...e };
+    this.entries.push(entry);
     if (this.entries.length > MAX) this.entries.splice(0, this.entries.length - MAX);
+    if (entry.level === 'info') return;
+    this.problems.push(entry); // the same object, so a repeat counts in both lists
+    if (this.problems.length > MAX_PROBLEMS) this.problems.splice(0, this.problems.length - MAX_PROBLEMS);
   }
 
   private rotated() {

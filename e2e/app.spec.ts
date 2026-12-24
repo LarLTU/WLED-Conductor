@@ -521,6 +521,26 @@ test('a time zone that would start a show asks first', async ({ page }) => {
   await page.request.patch('/api/settings', { data: { timezone: null } });
 });
 
+test('the Activity page can show only the problems', async ({ page }) => {
+  // A request under an unknown name is refused, which the log warns about.
+  const refuse = (host: string) => page.request.get('/api/health', { headers: { host } });
+  await refuse('one.example.com');
+  await page.goto('/#activity');
+  const log = card(page, 'Activity');
+  await expect(log.locator('.log-row').first()).toBeVisible();
+  await expect(log.locator('.log-row.info').first()).toBeVisible();
+
+  await log.getByRole('radio', { name: 'Problems only' }).click();
+  await expect(log.locator('.log-row', { hasText: 'one.example.com' })).toBeVisible();
+  await expect(log.locator('.log-row.info')).toHaveCount(0);
+  // A new problem shows up on its own, at the top.
+  await refuse('two.example.com');
+  await expect(log.locator('.log-row').first()).toContainText('two.example.com');
+
+  await log.getByRole('radio', { name: 'Everything' }).click();
+  await expect(log.locator('.log-row.info').first()).toBeVisible();
+});
+
 test('every tab fits a phone screen without sideways scrolling', async ({ page }) => {
   // A group that isn't set up, for the setup list, with a name that can't wrap between words.
   const made = await (await page.request.post('/api/groups', { data: { name: 'Frontyardandroofline'.repeat(3) } })).json();

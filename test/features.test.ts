@@ -11,6 +11,7 @@ import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Group, type GroupR
 import { type AlertMessage, Alerts, findTelegramChats, postAlert } from '../server/alerts.js';
 import { AutoBackup, type Backups } from '../server/backups.js';
 import { minutes, ShowHistory, showReport } from '../server/history.js';
+import { playedSec, showNights } from '../shared/report.js';
 import { EventLog } from '../server/log.js';
 import { Store } from '../server/store.js';
 import { settingsPatch, volts } from '../server/validate.js';
@@ -200,6 +201,66 @@ test('a paused show ends with the reason, and the next one gets a new record', a
   assert.equal(store.data.history[0].endedBy, 'Stopped by user');
   assert.equal(store.data.history[1].end, null);
   h.stop();
+});
+
+test('a night that was paused is shown as one show, with its breaks', async () => {
+  addGroup();
+  const h = new ShowHistory(store, engine, devices);
+  h.start();
+  const windowStart = '2026-12-06T12:00:00.000Z';
+  const hold = (reason: string) => ({ since: new Date().toISOString(), reason, resumesAt: null, endsAt: null, stopped: false, powerOff: false, endPreset: null });
+  engine.set('g1', { phase: 'show', windowStart });
+  await tickFor(10 * MIN);
+  engine.emit('resync', 'g1', 'a');
+  engine.set('g1', { phase: 'hold', hold: hold('Paused by user') });
+  await tickFor(5 * MIN);
+  engine.set('g1', { phase: 'show', hold: null });
+  await tickFor(10 * MIN);
+  engine.emit('resync', 'g1', 'a');
+  // Stopped and started again right away: not worth a line.
+  engine.set('g1', { phase: 'hold', hold: hold('Stopped by user') });
+  await tickFor(5000);
+  engine.set('g1', { phase: 'show', hold: null });
+  await tickFor(10 * MIN);
+  assert.equal(store.data.history.length, 3);
+
+  let nights = showNights(store.data.history);
+  assert.equal(nights.length, 1);
+  assert.equal(nights[0].end, null, 'still running');
+  assert.equal(nights[0].endedBy, undefined);
+  assert.deepEqual(nights[0].breaks, [{ from: store.data.history[0].end, to: store.data.history[1].start, reason: 'Paused by user' }]);
+  assert.equal(nights[0].controllers.a.resyncs, 2);
+  assert.equal(minutes(playedSec(nights[0], Date.now())), '30 min', 'the pause does not count');
+  assert.equal(store.data.history[0].controllers.a.resyncs, 1, 'the records themselves are left alone');
+
+  // The next night is another show.
+  engine.set('g1', { windowStart: '2026-12-07T12:00:00.000Z' });
+  await tickFor(MIN);
+  nights = showNights(store.data.history);
+  assert.equal(nights.length, 2);
+  assert.ok(nights[0].end);
+  h.stop();
+});
+
+test('shows of other groups, or without a show window, are not put together', () => {
+  const at = (min: number) => new Date(NOON + min * MIN).toISOString();
+  const rec = (id: string, over: Partial<ShowRecord>): ShowRecord => ({ id, groupId: 'g1', group: 'Yard', start: at(0), end: at(10), manual: false, window: at(0), controllers: { a: { name: 'Tree', resyncs: 0, offlineSec: 60, wh: 5 } }, ...over });
+  const history = [
+    rec('1', { endedBy: 'Paused by user' }),
+    rec('2', { groupId: 'g2', group: 'Roof' }),
+    rec('3', { start: at(20), end: at(30), endedBy: 'Stopped by user', group: 'Front yard', controllers: { a: { name: 'Big tree', resyncs: 1, offlineSec: 30, wh: 7 }, b: { name: 'Garage', resyncs: 0, offlineSec: 0 } } }),
+    rec('4', { window: null, manual: true }),
+    rec('5', { window: null, manual: true }),
+    rec('6', { window: undefined }), // from an old version
+    rec('7', { window: undefined }),
+  ];
+  const nights = showNights(history);
+  assert.deepEqual(nights.map((n) => n.id), ['1', '2', '4', '5', '6', '7']);
+  assert.equal(nights[0].group, 'Front yard');
+  assert.equal(nights[0].end, at(30));
+  assert.equal(nights[0].endedBy, 'Stopped by user');
+  assert.deepEqual(nights[0].controllers, { a: { name: 'Big tree', resyncs: 1, offlineSec: 90, wh: 12 }, b: { name: 'Garage', resyncs: 0, offlineSec: 0 } });
+  assert.equal(playedSec(nights[0]), 20 * 60);
 });
 
 test('a show left open by a long restart is closed when it was last seen', async () => {

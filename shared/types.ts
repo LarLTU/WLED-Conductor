@@ -238,6 +238,12 @@ export interface ShowRecord {
   controllers: Record<string, { name: string; resyncs: number; offlineSec: number; outOfStepSec?: number; wh?: number }>;
 }
 
+/** One night of a group's show for the Activity tab: the records of one scheduled window, put together. */
+export interface ShowNight extends ShowRecord {
+  /** When the show wasn't playing in between, and why (e.g. "Paused by user"), if known. */
+  breaks: { from: string; to: string; reason?: string }[];
+}
+
 export interface ControllerInfo {
   name: string;
   ver: string;
@@ -396,8 +402,8 @@ export interface Snapshot {
   /** Tonight's (or the current night's) sunset and the sunrise after it, if location is set. */
   sun: { sunset: string; sunrise: string } | null;
   log: LogEntry[];
-  /** Recent shows, newest first. */
-  history: ShowRecord[];
+  /** Recent shows, newest first. A night that was paused or stopped for a while is one show. */
+  history: ShowNight[];
   /** Controller health by id: restarts in the last day and a weak Wi-Fi signal. */
   health: Record<string, ControllerHealth>;
   /** WLED settings checks by controller id (missing until a controller has been checked). */

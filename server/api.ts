@@ -23,6 +23,7 @@ import { normMac } from './follow.js';
 import type { Audit } from './audit.js';
 import type { Health } from './health.js';
 import { energyTotals } from '../shared/power.js';
+import { showNights } from '../shared/report.js';
 import type { Store } from './store.js';
 import * as v from './validate.js';
 import { BadRequest } from './validate.js';
@@ -91,7 +92,7 @@ export function buildSnapshot(ctx: Ctx): Snapshot {
     settings: { ...store.data.settings, alerts: maskAlerts(store.data.settings.alerts), mqtt: maskMqtt(store.data.settings.mqtt) },
     sun: sunInfo(store),
     log: log.entries.slice(-150),
-    history: store.data.history.slice(-30).reverse(),
+    history: showNights(store.data.history).slice(-30).reverse(),
     energy: energyTotals(store.data.history),
     audit: ctx.audit?.results ?? {},
     health: ctx.health?.summary() ?? {},
@@ -205,6 +206,8 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
   });
 
   app.get('/api/snapshot', async () => buildSnapshot(ctx));
+  /** The latest warnings and errors, going back further than the log in the snapshot. Oldest first. */
+  app.get('/api/log/problems', async () => log.problems);
   app.get('/api/health', async (_req, reply) => {
     // Unhealthy if the show engine has stopped ticking (it runs every second).
     const age = Date.now() - conductor.lastTickAt;

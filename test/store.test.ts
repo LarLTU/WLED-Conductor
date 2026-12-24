@@ -68,6 +68,34 @@ test('the activity log survives a restart and folds repeated lines', async () =>
   );
 });
 
+test('problems are kept after a busy show has pushed them out of the activity log, also over a restart', async () => {
+  const file = path.join(dir, 'activity.jsonl');
+  const log = new EventLog(file);
+  // The old problem is in the previous file, after a rotation.
+  writeFileSync(path.join(dir, 'activity.1.jsonl'), JSON.stringify({ at: '2026-12-01T20:00:00.000Z', level: 'error', msg: 'Tree: offline' }) + '\n');
+  log.warn('Garage: could not send');
+  log.warn('Garage: could not send');
+  for (let i = 0; i < 700; i++) log.info(`step ${i}`);
+  const seen = (l: EventLog) => l.problems.map((e) => [e.msg, e.count ?? 1]);
+  assert.equal(log.entries.length, 300);
+  assert.ok(log.entries.every((e) => e.level === 'info'));
+  assert.deepEqual(seen(log), [['Garage: could not send', 2]]);
+  await log.flush();
+
+  const again = new EventLog(file);
+  await again.load();
+  assert.equal(again.entries.length, 300);
+  assert.equal(again.entries[299].msg, 'step 699');
+  assert.deepEqual(seen(again), [
+    ['Tree: offline', 1],
+    ['Garage: could not send', 2],
+  ]);
+  for (let i = 0; i < 250; i++) again.warn(`problem ${i}`);
+  assert.equal(again.problems.length, 200);
+  assert.equal(again.problems[199].msg, 'problem 249');
+  await again.flush();
+});
+
 test('a setup saved by an older version loads with the new fields filled in', async () => {
   writeFileSync(
     path.join(dir, 'conductor.json'),
