@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'preact/hooks';
 import { hasAnySteps } from '../../../shared/seasons';
+import { hasLocation, readyToRun, usesSun } from '../../../shared/setup';
 import type { Group, Snapshot } from '../../../shared/types';
 import { patch } from '../api';
 import type { TabId } from '../app';
 import { Icon } from '../icons';
-import { useAction } from '../ui';
+import { toastError, unsavedEdits, useAction } from '../ui';
 
 interface Item {
   title: string;
@@ -14,29 +14,6 @@ interface Item {
   action?: { label: string; run: () => void };
 }
 
-// Per group, in this browser: "open" keeps the list up until the conductor is turned on, "hidden" keeps it away.
-const LS_KEY = 'wc.setup';
-type Flag = 'open' | 'hidden';
-const readFlags = (): Record<string, Flag> => {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(LS_KEY) ?? '{}');
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, Flag>) : {};
-  } catch {
-    return {};
-  }
-};
-const writeFlag = (id: string, flag: Flag | null) => {
-  try {
-    const { [id]: _, ...rest } = readFlags();
-    localStorage.setItem(LS_KEY, JSON.stringify(flag ? { ...rest, [id]: flag } : rest));
-  } catch {
-    /* private mode */
-  }
-};
-
-/** Does the schedule, or a season's own show times, follow the sun? */
-const usesSun = (g: Group) => g.schedule.mode === 'sun' || (g.schedule.mode === 'times' && g.seasons.some((s) => s.schedule?.mode === 'sun'));
-
 /**
  * What is left to do before a show can run, ticked off from the setup itself.
  * Without a group it is the Shows page's welcome.
@@ -44,17 +21,20 @@ const usesSun = (g: Group) => g.schedule.mode === 'sun' || (g.schedule.mode === 
 export function SetupCard(props: { snap: Snapshot; group?: Group; goto: (tab: TabId) => void; onNewGroup?: () => void; onEditMembers?: () => void }) {
   const { snap, group, goto } = props;
   const { busy, run } = useAction();
-  const [flag, setFlag] = useState<Flag | null>(group ? (readFlags()[group.id] ?? null) : null);
-  const save = (f: Flag | null) => {
-    if (!group) return;
-    writeFlag(group.id, f);
-    setFlag(f);
-  };
+  if (group?.setupDone) return null;
 
+  // Both take the card away, and the button with it: move the keyboard to the show card.
+  const finish = async (body: Partial<Group>, message?: string) => {
+    if (await run(() => patch(`/api/groups/${group!.id}`, body), message)) document.getElementById('show-card')?.focus({ preventScroll: true });
+  };
+  const turnOn = () => {
+    const list = unsavedEdits();
+    if (list) toastError(new Error(`Save your changes to ${list} first.`));
+    else void finish({ enabled: true }, 'The conductor is on');
+  };
   const haveControllers = snap.controllers.length > 0;
   const haveMembers = !!group && group.controllerIds.length > 0;
   const haveSteps = !!group && hasAnySteps(group);
-  const haveLocation = snap.settings.latitude != null && snap.settings.longitude != null;
 
   const items: Item[] = [
     { title: 'Add your controllers', hint: 'The WLED boxes that run your lights.', done: haveControllers, action: { label: 'Add controllers', run: () => goto('controllers') } },
@@ -80,24 +60,14 @@ export function SetupCard(props: { snap: Snapshot; group?: Group; goto: (tab: Ta
   ];
   // Only sunset and sunrise need it; a new group starts on them.
   if (!group || usesSun(group)) {
-    items.push({ title: 'Set your location', hint: 'For the time of sunset and sunrise.', done: haveLocation, action: { label: 'Open Settings', run: () => goto('settings') } });
+    items.push({ title: 'Set your location', hint: 'For the time of sunset and sunrise.', done: hasLocation(snap.settings), action: { label: 'Open Settings', run: () => goto('settings') } });
   }
-  const ready = items.every((i) => i.done);
   items.push({
     title: 'Turn the conductor on',
-    hint: 'If it is show time now, the show starts right away.',
+    hint: turnOnHint(group),
     done: !!group?.enabled,
-    action: group && ready ? { label: 'Turn it on', run: () => void run(() => patch(`/api/groups/${group.id}`, { enabled: true })) } : undefined,
+    action: group && readyToRun(group, snap.settings) ? { label: 'Turn it on', run: turnOn } : undefined,
   });
-
-  const allDone = ready && !!group?.enabled;
-  useEffect(() => {
-    if (!ready && flag === null) save('open');
-    else if (allDone && flag === 'open') save(null);
-  }, [ready, allDone, flag]);
-
-  // A finished group that was only turned off (for the summer, say) doesn't need the list back.
-  if (group && (flag === 'hidden' || allDone || (ready && flag !== 'open'))) return null;
 
   const next = items.find((i) => !i.done && i.action);
   return (
@@ -110,7 +80,7 @@ export function SetupCard(props: { snap: Snapshot; group?: Group; goto: (tab: Ta
           </div>
         </div>
         {group && (
-          <button class="btn ghost sm" onClick={() => save('hidden')}>
+          <button class="btn ghost sm" disabled={busy} onClick={() => void finish({ setupDone: true })}>
             Hide
           </button>
         )}
@@ -136,6 +106,15 @@ export function SetupCard(props: { snap: Snapshot; group?: Group; goto: (tab: Ta
       </ol>
     </div>
   );
+}
+
+/** What turning the conductor on does to the lights. */
+function turnOnHint(group: Group | undefined): string {
+  if (!group) return 'It then runs the show on its schedule.';
+  const off = group.offAction.type === 'preset' ? 'the end preset plays' : 'the lights go off';
+  if (group.schedule.mode === 'always') return 'The show starts right away.';
+  if (group.schedule.mode === 'manual') return `Until you press Start, ${off}.`;
+  return `Check the schedule first. At show time the show starts right away; until then, ${off}.`;
 }
 
 /** Bring the steps card into view and move the keyboard there. */

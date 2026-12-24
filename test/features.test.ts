@@ -80,6 +80,7 @@ function addGroup(over: Partial<Group> = {}): Group {
     presetMap: {},
     seasons: [],
     resumeAfterMin: null,
+    setupDone: true,
     ...over,
   };
   store.data.groups.push(g);

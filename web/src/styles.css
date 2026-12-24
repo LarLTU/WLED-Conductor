@@ -325,7 +325,14 @@ h3 {
 #steps {
   scroll-margin-top: 80px;
 }
-#steps:focus {
+@media (max-width: 900px) {
+  /* The header has two rows. */
+  #steps {
+    scroll-margin-top: 130px;
+  }
+}
+#steps:focus,
+#show-card:focus {
   outline: none;
 }
 

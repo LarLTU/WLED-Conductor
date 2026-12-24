@@ -109,11 +109,17 @@ export function useUnsavedFields(fields: unknown, what: string) {
   useUnsaved(now !== start.current, what);
 }
 
+/** What is unsaved on the open page ("the schedule and the show steps"), or null. */
+export function unsavedEdits(): string | null {
+  const all = [...unsaved.values()];
+  if (all.length < 2) return all[0] ?? null;
+  return `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}`;
+}
+
 /** Whether it is fine to leave the open page: nothing is unsaved, or the user agrees to lose it. */
 export function okToLeave(): boolean {
-  if (unsaved.size === 0) return true;
-  const all = [...unsaved.values()];
-  const list = all.length === 1 ? all[0] : `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}`;
+  const list = unsavedEdits();
+  if (!list) return true;
   return confirm(`Your changes to ${list} are not saved. Leave and lose them?`);
 }
 

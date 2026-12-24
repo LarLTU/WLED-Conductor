@@ -227,7 +227,7 @@ On a Pi without a clock battery, also run `sudo systemctl enable systemd-time-wa
 
 ## Your first show
 
-The Shows page has a checklist that follows these steps.
+The Shows page has a checklist of the main steps, with a button that takes you to each one.
 
 1. **Prepare the controllers.** In each controller's own WLED app, save the looks you want as presets. Give the same look the same number on every controller (preset 1 = "Peppermint" everywhere, even if it looks different on each prop). Set the **boot preset** to an "Off" preset, and remove any WLED timers or playlists that start a show by themselves: the conductor runs the show now.
 2. **Add the controllers.** Controllers → **Add controller**. Controllers on your network appear under *Found on your network*; you can also type an IP address or scan a subnet. Give them fixed addresses (DHCP reservations in your router) so they can always be found.

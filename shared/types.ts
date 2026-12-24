@@ -102,6 +102,8 @@ export interface Group {
    * null = stay paused until Resume (or, on a schedule, the next show).
    */
   resumeAfterMin: number | null;
+  /** The setup checklist is finished (the conductor was on with everything in place) or was hidden, so it stays away. */
+  setupDone: boolean;
   /** One-off dates: a night with no show, an extra night, or a night with other times. Only used on a schedule ('sun' or 'times'). */
   exceptions?: NightException[];
 }

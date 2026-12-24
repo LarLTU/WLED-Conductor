@@ -64,6 +64,11 @@ test('build a show from a WLED playlist and run it', async ({ page }) => {
   await expect(page.locator('.phase')).toHaveText('Off');
   // A show started by hand needs no location, so only turning it on is left.
   await expect(setup).toContainText('3 of 4 done');
+  // Not over the head of an edit that isn't saved yet.
+  await schedule.getByRole('radio', { name: 'Always' }).click();
+  await setup.getByRole('button', { name: 'Turn it on' }).click();
+  await expect(page.getByText('Save your changes to the schedule first.')).toBeVisible();
+  await schedule.getByRole('button', { name: 'Discard' }).click();
   await setup.getByRole('button', { name: 'Turn it on' }).click();
   await expect(setup).toBeHidden();
   await expect(page.locator('.phase')).toContainText('Stopped');
@@ -170,6 +175,26 @@ test('sunset times are set in words, and saved as minutes from sunset and sunris
   await stop.getByRole('combobox').selectOption('at');
   await schedule.getByRole('radio', { name: 'Manual' }).click();
   expect(await saved()).toEqual(['manual', 0, 0]);
+});
+
+test('the setup list can be hidden, and a finished group turned off does not get it back', async ({ page }) => {
+  const made = await (await page.request.post('/api/groups', { data: { name: 'Porch' } })).json();
+  await page.goto('/#shows');
+  await page.getByRole('button', { name: 'Porch' }).click();
+  await expect(page.locator('.setup')).toContainText('Finish setting up Porch');
+  await page.locator('.setup').getByRole('button', { name: 'Hide' }).click();
+  await expect(page.locator('.setup')).toBeHidden();
+  await page.reload();
+  await expect(page.locator('.now-playing')).toBeVisible();
+  await expect(page.locator('.setup')).toBeHidden();
+  await page.request.delete(`/api/groups/${made.id}`);
+
+  await page.getByRole('button', { name: 'Yard' }).click();
+  await page.getByText('Conductor on').click();
+  await expect(page.locator('.phase')).toHaveText('Off');
+  await expect(page.locator('.setup')).toBeHidden();
+  await page.getByText('Conductor off').click();
+  await expect(page.locator('.phase')).toContainText('Stopped');
 });
 
 test('compare a preset on both controllers', async ({ page }) => {

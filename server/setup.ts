@@ -1,6 +1,7 @@
 // Export and import of the app's whole setup (controllers, groups, settings),
 // for moving to another machine or keeping a copy off the server.
 
+import { hasAnySteps } from '../shared/seasons.js';
 import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Controller, type Group, type Settings } from '../shared/types.js';
 import type { Store } from './store.js';
 import * as v from './validate.js';
@@ -75,10 +76,13 @@ export function parseSetup(text: string): Pick<SetupFile, 'controllers' | 'group
       presetMap: {},
       seasons: [],
       resumeAfterMin: null,
+      setupDone: false,
     };
     try {
       const patch = v.groupPatch({ ...g, name: base.name }, base);
       const out = { ...base, ...patch };
+      // Files from older versions don't say.
+      if (patch.setupDone === undefined) out.setupDone = hasAnySteps(out);
       out.controllerIds = out.controllerIds.filter((id) => ids.has(id));
       out.presetMap = Object.fromEntries(Object.entries(out.presetMap).filter(([id]) => ids.has(id)));
       return out;

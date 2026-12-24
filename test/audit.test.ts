@@ -19,6 +19,7 @@ const group = (over: Partial<Group> = {}): Group => ({
   presetMap: {},
   seasons: [],
   resumeAfterMin: null,
+  setupDone: true,
   ...over,
 });
 // A 0.15 controller with sync off: receiving is off by its group (0), sending by its master switch.

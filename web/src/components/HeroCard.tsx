@@ -116,7 +116,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
   );
 
   return (
-    <div class={`card hero ${heroClass}`}>
+    <div class={`card hero ${heroClass}`} id="show-card" tabIndex={-1}>
       <div class="hero-top">
         <div style={{ minWidth: 0 }}>
           <div class="phase">

@@ -7,6 +7,7 @@ import { EventEmitter } from 'node:events';
 import { chmod, copyFile, mkdir, open, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_ENERGY } from '../shared/power.js';
+import { hasAnySteps } from '../shared/seasons.js';
 import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Controller, type Group, type NightException, type OffAction, type Settings, type ShowRecord } from '../shared/types.js';
 import { exceptions as checkNights } from './validate.js';
 
@@ -88,7 +89,7 @@ async function readData(file: string): Promise<ReadResult> {
         ...raw,
         controllers: Array.isArray(raw.controllers) ? raw.controllers : [],
         // Fill in fields added in later versions.
-        groups: Array.isArray(raw.groups) ? raw.groups.map((g: Group) => ({ ...g, schedule: { ...DEFAULT_SCHEDULE, ...g.schedule }, presetMap: g.presetMap ?? {}, seasons: Array.isArray(g.seasons) ? g.seasons : [], resumeAfterMin: g.resumeAfterMin ?? null, exceptions: savedNights(g.exceptions) })) : [],
+        groups: Array.isArray(raw.groups) ? raw.groups.map((g: Group) => ({ ...g, schedule: { ...DEFAULT_SCHEDULE, ...g.schedule }, presetMap: g.presetMap ?? {}, seasons: Array.isArray(g.seasons) ? g.seasons : [], resumeAfterMin: g.resumeAfterMin ?? null, setupDone: g.setupDone ?? hasAnySteps(g), exceptions: savedNights(g.exceptions) })) : [],
         settings: { ...EMPTY.settings, ...raw.settings, alerts: { ...DEFAULT_ALERTS, ...raw.settings?.alerts }, mqtt: { ...DEFAULT_MQTT, ...raw.settings?.mqtt }, energy: { ...DEFAULT_ENERGY, ...raw.settings?.energy } },
         history: Array.isArray(raw.history) ? raw.history.filter(validRecord) : [],
         runtime: raw.runtime ?? {},
