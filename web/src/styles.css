@@ -1,3 +1,4 @@
+/* test/contrast.test.ts checks that text in these colors is readable (4.5:1) in both themes. */
 :root {
   --bg: #0d1017;
   --bg-glow: radial-gradient(1200px 500px at 15% -10%, rgba(249, 115, 22, 0.1), transparent 60%),
@@ -9,15 +10,15 @@
   --border-strong: #38425a;
   --text: #e8ebf2;
   --muted: #8d96ab;
-  --faint: #5d667b;
+  --faint: #868fa4;
   --accent: #f97316;
   --accent-strong: #fb923c;
   --accent-ink: #1a0d03;
   --ok: #22c55e;
   --warn: #f59e0b;
-  --bad: #ef4444;
+  --bad: #f87171;
   --info: #60a5fa;
-  --hold: #a78bfa;
+  --hold: #b197fc;
   --shadow: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px rgba(0, 0, 0, 0.25);
   --radius: 14px;
   --radius-sm: 9px;
@@ -35,9 +36,14 @@
     --border-strong: #cdd3df;
     --text: #141821;
     --muted: #5f687c;
-    --faint: #98a0b2;
-    --accent: #ea580c;
-    --accent-strong: #c2410c;
+    --faint: #626b7f;
+    --accent: #c94a08;
+    --accent-strong: #a8380a;
+    --ok: #126b36;
+    --warn: #984507;
+    --bad: #b51a1a;
+    --info: #1d4ed8;
+    --hold: #6d28d9;
     --accent-ink: #ffffff;
     --shadow: 0 1px 2px rgba(16, 24, 40, 0.05), 0 4px 14px rgba(16, 24, 40, 0.05);
     color-scheme: light;
@@ -712,7 +718,7 @@ input[type='color'] {
   --hero: var(--info);
 }
 .hero.rehearsal {
-  --hero: var(--accent);
+  --hero: var(--accent-strong);
 }
 .hero-top {
   position: relative;
@@ -1049,6 +1055,7 @@ input[type='color'] {
   border-radius: 16px;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
   padding: 20px;
+  outline: 0; /* it has the focus when it opens */
 }
 .dialog.wide {
   max-width: 760px;
@@ -1267,7 +1274,7 @@ button.link {
   border: 0;
   padding: 0;
   font: inherit;
-  color: var(--accent);
+  color: var(--accent-strong);
   text-decoration: underline;
   cursor: pointer;
 }
@@ -1337,4 +1344,38 @@ button.link:disabled {
   margin-right: 4px;
   vertical-align: -1px;
   background: var(--bad);
+}
+
+/* ---------------------------------------------------------------- touch */
+
+/* Big enough for a finger. Last, to win over the sizes above. */
+@media (pointer: coarse), (max-width: 600px) {
+  .btn,
+  select,
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']) {
+    min-height: 44px;
+  }
+  .btn.icon {
+    width: 44px;
+  }
+  .btn.sm,
+  .tab,
+  .pill,
+  .segmented button,
+  .switch,
+  summary {
+    min-height: 40px;
+  }
+  .btn.icon.sm {
+    width: 40px;
+  }
+  details.advanced > summary {
+    padding: 9px 0;
+  }
+}
+/* Four buttons and the time have to fit next to each other. */
+@media (max-width: 360px) {
+  .steps .acts .btn.icon.sm {
+    width: 30px;
+  }
 }
