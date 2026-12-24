@@ -17,7 +17,7 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
   const [sched, setSched] = useState<Schedule>(group.schedule);
   const [off, setOff] = useState<OffAction>(group.offAction);
   const [interval, setInterval_] = useState(group.checkInterval);
-  const [dirty, setDirty] = useEdited([sched, off, interval], [group.schedule, group.offAction, group.checkInterval]);
+  const [dirty, setDirty, wasSaved] = useEdited([sched, off, interval], [group.schedule, group.offAction, group.checkInterval]);
   useUnsaved(dirty, 'the schedule');
   const { busy, run } = useAction();
 
@@ -59,7 +59,7 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
               onClick={() =>
                 run(async () => {
                   await patch(`/api/groups/${group.id}`, { schedule: sched, offAction: off, checkInterval: interval });
-                  setDirty(false);
+                  wasSaved([sched, off, interval]);
                 }, 'Schedule saved')
               }
             >

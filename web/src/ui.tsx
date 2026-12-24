@@ -90,16 +90,22 @@ export function useUnsaved(dirty: boolean, what: string) {
 
 /**
  * Whether a draft has edits: it was touched and still differs from what is saved, so picking what
- * was already picked or undoing a change by hand doesn't count. Set it to false after saving.
+ * was already picked or undoing a change by hand doesn't count. After saving, call the third one with
+ * what was sent: a draft that was edited again meanwhile stays unsaved.
  */
-export function useEdited(draft: unknown, saved: unknown): [boolean, (touched: boolean) => void] {
+export function useEdited(draft: unknown, saved: unknown): [boolean, (touched: boolean) => void, (sent: unknown) => void] {
   const [touched, setTouched] = useState(false);
   const edited = touched && JSON.stringify(draft) !== JSON.stringify(saved);
   // Back to what is saved: follow changes made elsewhere again.
   useEffect(() => {
     if (touched && !edited) setTouched(false);
   }, [touched, edited]);
-  return [edited, setTouched];
+  const latest = useRef(draft);
+  latest.current = draft;
+  const wasSaved = (sent: unknown) => {
+    if (JSON.stringify(latest.current) === JSON.stringify(sent)) setTouched(false);
+  };
+  return [edited, setTouched, wasSaved];
 }
 
 /** useUnsaved for a dialog, whose fields start from what is saved: unsaved once they differ from that. */

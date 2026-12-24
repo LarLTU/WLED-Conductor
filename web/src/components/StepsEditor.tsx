@@ -22,7 +22,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
   const seen = useRef<string | null>(null);
   if (season) seen.current = season.id;
   const [draft, setDraft] = useState<ShowStep[]>(source);
-  const [dirty, setDirty] = useEdited(draft, source);
+  const [dirty, setDirty, wasSaved] = useEdited(draft, source);
   useUnsaved(dirty, 'the show steps');
   const [importing, setImporting] = useState(false);
   const [editingSeason, setEditingSeason] = useState<Season | 'new' | null>(null);
@@ -72,7 +72,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
       const steps = draft.map((s) => ({ ...s, id: s.id.startsWith('new-') ? undefined : s.id }));
       if (season) await patch(`/api/groups/${group.id}`, { seasons: group.seasons.map((x) => (x.id === season.id ? { ...x, steps } : x)) });
       else await patch(`/api/groups/${group.id}`, { steps });
-      setDirty(false);
+      wasSaved(draft);
     }, 'Show saved');
 
   return (

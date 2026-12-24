@@ -162,6 +162,56 @@ test('sunset times are set in words, and saved as minutes from sunset and sunris
   expect(await saved()).toEqual(['manual', 0, 0]);
 });
 
+test('an edit made while a save is finishing is kept', async ({ page }) => {
+  await page.goto('/#shows');
+  // Hold back the answer to a save: the live update shows the new values first, as on a slow connection.
+  let release = () => {};
+  await page.route('**/api/groups/*', async (route) => {
+    const response = await route.fetch();
+    await new Promise<void>((r) => (release = r));
+    await route.fulfill({ response });
+  });
+  // The next live update after the answer is what used to overwrite the edit.
+  const renamed = async (name: string) => {
+    const g = (await (await page.request.get('/api/snapshot')).json()).groups[0];
+    await page.request.patch(`/api/groups/${g.id}`, { data: { name } });
+    await expect(page.getByRole('button', { name, exact: true })).toBeVisible();
+  };
+
+  const schedule = card(page, 'Schedule');
+  await schedule.getByRole('radio', { name: 'Always' }).click();
+  await schedule.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('.phase')).toContainText('Running');
+  await schedule.getByRole('radio', { name: 'Manual' }).click();
+  release();
+  await expect(page.getByText('Schedule saved')).toBeVisible();
+  await renamed('Yard A');
+  await expect(schedule.getByRole('radio', { name: 'Manual' })).toHaveAttribute('aria-checked', 'true');
+  await schedule.getByRole('button', { name: 'Save' }).click();
+  await expect(page.locator('.phase')).toContainText('Stopped');
+  release();
+  await expect(schedule.getByRole('button', { name: 'Save' })).toBeHidden();
+
+  const steps = card(page, 'Show steps');
+  const first = steps.getByLabel('Duration (m:ss)').first();
+  const was = await first.inputValue();
+  await first.fill('0:41');
+  await first.blur();
+  await steps.getByRole('button', { name: 'Save show' }).click();
+  await expect.poll(async () => (await (await page.request.get('/api/snapshot')).json()).groups[0].steps[0].duration).toBe(41);
+  await first.fill(was);
+  await first.blur();
+  release();
+  await expect(page.getByText('Show saved')).toBeVisible();
+  await renamed('Yard');
+  await expect(first).toHaveValue(was);
+  await steps.getByRole('button', { name: 'Save show' }).click();
+  await expect.poll(async () => (await (await page.request.get('/api/snapshot')).json()).groups[0].steps[0].duration).not.toBe(41);
+  release();
+  await expect(steps.getByRole('button', { name: 'Save show' })).toBeHidden();
+  await page.unrouteAll();
+});
+
 test('compare a preset on both controllers', async ({ page }) => {
   await page.goto('/#shows');
   await page.getByText('Presets on each controller').click();
