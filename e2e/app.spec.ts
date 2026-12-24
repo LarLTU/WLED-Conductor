@@ -16,6 +16,16 @@ async function stateOf(page: Page, base: string): Promise<{ on: boolean; ps: num
 
 const card = (page: Page, heading: string) => page.locator('.card', { has: page.getByRole('heading', { name: heading, exact: true }) });
 
+test('the build makes compressed files, and the app sends them', async ({ page }) => {
+  const sent = new Map<string, string | undefined>();
+  page.on('response', (r) => sent.set(new URL(r.url()).pathname, r.headers()['content-encoding']));
+  await page.goto('/');
+  await expect(page.locator('main')).toBeVisible();
+  const assets = [...sent].filter(([url]) => url === '/' || url.startsWith('/assets/'));
+  expect(assets.length).toBeGreaterThanOrEqual(3); // the page, the script and the styles
+  for (const [url, encoding] of assets) expect(['gzip', 'br'], url).toContain(encoding);
+});
+
 test('add both controllers by address', async ({ page }) => {
   await page.goto('/#controllers');
   await page.getByRole('button', { name: 'Add controller', exact: true }).click();
