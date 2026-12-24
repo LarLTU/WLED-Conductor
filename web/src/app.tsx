@@ -162,7 +162,7 @@ export function App() {
           )}
           {tab === 'shows' && <ShowsPage snap={snap} goto={goto} />}
           {tab === 'controllers' && <ControllersPage snap={snap} />}
-          {tab === 'activity' && <ActivityPage snap={snap} />}
+          {tab === 'activity' && <ActivityPage snap={snap} connected={status === 'live'} />}
           {tab === 'settings' && <SettingsPage snap={snap} passwordRequired={passwordRequired} />}
         </main>
       )}
