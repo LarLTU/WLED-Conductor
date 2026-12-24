@@ -85,12 +85,12 @@ test('only the app itself and the sites allowed can show it inside their own pag
   }
 
   assert.deepEqual(framePolicy([]), { policy: none, bad: [] });
-  assert.deepEqual(framePolicy([' http://homeassistant.local:8123/ ', 'https://HA.example.com/lovelace/0', 'http://[fd00::1]:8123']), {
-    policy: `${none} http://homeassistant.local:8123 https://ha.example.com http://[fd00::1]:8123`,
+  assert.deepEqual(framePolicy([' http://homeassistant.local:8123/ ', 'https://HA.example.com/lovelace/0']), {
+    policy: `${none} http://homeassistant.local:8123 https://ha.example.com`,
     bad: [],
   });
   // Nothing that means something else, or more, in the header gets into it.
-  const bad = ['homeassistant.local:8123', '192.168.1.5', 'http://', 'http://*', 'https://*.example.com', "http://a;script-src'none'", 'javascript:alert(1)'];
+  const bad = ['homeassistant.local:8123', '192.168.1.5', 'http://', 'http://*', 'https://*.example.com', "http://a;script-src'none'", 'javascript:alert(1)', 'http://[fd00::1]:8123', 'http://a.local:8123/ http://b.local:8123/', 'http://a.local/;http://b.local'];
   assert.deepEqual(framePolicy(bad), { policy: none, bad });
   assert.deepEqual(framePolicy(['http://homeassistant.local:8123', '*']), { policy: 'frame-ancestors *', bad: [] });
 });

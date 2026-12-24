@@ -15,9 +15,10 @@ export function framePolicy(sites: string[]): { policy: string; bad: string[] } 
   const bad: string[] = [];
   for (const site of sites.map((s) => s.trim())) {
     if (site === '*') return { policy: 'frame-ancestors *', bad: [] };
-    const url = /^https?:\/\//i.test(site) && URL.canParse(site) ? new URL(site) : null;
-    // A name with * or ; in it would mean something else in the header.
-    if (url && /^[\w.:[\]-]+$/.test(url.host)) origins.push(url.origin);
+    // Spaces or ; mean a list without commas, of which only the first would count.
+    const url = /^https?:\/\/[^\s;]+$/i.test(site) && URL.canParse(site) ? new URL(site) : null;
+    // A name with * in it would mean more than one site, and browsers skip an IPv6 address in this header.
+    if (url && /^[\w.-]+$/.test(url.hostname)) origins.push(url.origin);
     else bad.push(site);
   }
   return { policy: ["frame-ancestors 'self'", ...origins].join(' '), bad };

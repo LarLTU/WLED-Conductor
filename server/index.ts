@@ -86,7 +86,7 @@ async function main() {
   const webDir = [path.resolve(here, '../../web'), path.resolve(process.cwd(), 'dist/web')].find((p) => existsSync(path.join(p, 'index.html')));
   if (webDir) {
     const frames = framePolicy(ALLOWED_FRAMES);
-    for (const site of frames.bad) log.warn(`ALLOWED_FRAMES: “${site}” is ignored. Write a site as http://homeassistant.local:8123, starting with http:// or https://.`);
+    for (const site of frames.bad) log.warn(`ALLOWED_FRAMES: “${site}” is ignored. Write a site as http://homeassistant.local:8123, starting with http:// or https://, with commas between sites. Browsers don't take IPv6 addresses here.`);
     await registerWeb(app, webDir, frames.policy);
   } else {
     app.get('/', async () => 'WLED Conductor API is running. Build the UI with `npm run build`, or use `npm run dev`.');
