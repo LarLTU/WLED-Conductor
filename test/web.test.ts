@@ -90,7 +90,21 @@ test('only the app itself and the sites allowed can show it inside their own pag
     bad: [],
   });
   // Nothing that means something else, or more, in the header gets into it.
-  const bad = ['homeassistant.local:8123', '192.168.1.5', 'http://', 'http://*', 'https://*.example.com', "http://a;script-src'none'", 'javascript:alert(1)', 'http://[fd00::1]:8123', 'http://a.local:8123/ http://b.local:8123/', 'http://a.local/;http://b.local'];
+  const bad = ['homeassistant.local:8123', '192.168.1.5', 'http://', 'http://*', 'https://*.example.com', "http://a;script-src'none'", 'javascript:alert(1)', 'http://[fd00::1]:8123', 'http://a.local:8123/ http://b.local:8123/', 'http://a.local/;http://b.local', 'http://ha.local:8123@other.example', 'http://home_assistant.local:8123', 'http://ha..local', `http://${'a'.repeat(64)}.local`];
   assert.deepEqual(framePolicy(bad), { policy: none, bad });
   assert.deepEqual(framePolicy(['http://homeassistant.local:8123', '*']), { policy: 'frame-ancestors *', bad: [] });
+});
+
+test('the sites allowed are in every answer with the page', async () => {
+  const other = Fastify();
+  const { policy } = framePolicy(['http://homeassistant.local:8123']);
+  await registerWeb(other, dir, policy);
+  // Also for a browser that kept the page from before the setting changed.
+  const etag = String((await get('/')).headers.etag);
+  for (const [headers, code] of [[{}, 200], [{ 'if-none-match': etag }, 304]] as const) {
+    const res = await other.inject({ url: '/', headers });
+    assert.equal(res.statusCode, code);
+    assert.equal(res.headers['content-security-policy'], "frame-ancestors 'self' http://homeassistant.local:8123");
+  }
+  await other.close();
 });

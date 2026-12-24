@@ -260,7 +260,7 @@ Everything the conductor knows lives in the data folder (`/data` in the containe
 | `PASSWORD` | *(empty)* | Require this password to use the UI and API. Scripts can send it as `Authorization: Bearer <password>` or with Basic auth (any user name). After 10 wrong passwords from one address, that address is refused for 10 minutes (behind a reverse proxy every request comes from the proxy's address, so this applies to everyone). Changing it signs everyone out |
 | `ALLOWED_HOSTS` | *(empty)* | Comma-separated domain names this server may be reached by, e.g. `lights.example.com`. IP addresses, `localhost`, single-word names (`unraid`) and local names (`.local`, `.lan`, `.home.arpa`…) always work. Needed when a reverse proxy passes a public domain in the `Host` header; `*` turns the check off |
 | `ALLOWED_ORIGINS` | *(empty)* | Comma-separated extra origins allowed to use the API, e.g. `https://lights.example.com`. Only needed behind a reverse proxy that rewrites the `Host` header |
-| `ALLOWED_FRAMES` | *(empty)* | Comma-separated sites that may show the app inside their own page, e.g. `http://homeassistant.local:8123` for a Webpage card in Home Assistant. Write each one as it is in the browser's address bar, up to the port (a name or an IPv4 address; browsers don't take IPv6 here). `*` allows any site, which lets a hostile one trick you into clicking the app's buttons |
+| `ALLOWED_FRAMES` | *(empty)* | Comma-separated sites that may show the app inside their own page, e.g. `http://homeassistant.local:8123` for a Webpage card in Home Assistant. Write each one as it is in the browser's address bar, up to the port (a name without `_`, or an IPv4 address; browsers don't take others here). `*` allows any site, which lets a hostile one trick you into clicking the app's buttons |
 
 Everything else is set in the UI and stored in the data folder:
 
@@ -288,7 +288,7 @@ Anything else that speaks MQTT can use the topics directly (the prefix is `wled-
 
 The group id is shown in the help text on the Settings page. Deleting a group removes its device from Home Assistant. There is also an HTTP API; see [docs/API.md](docs/API.md).
 
-To show the app itself on a Home Assistant dashboard (a Webpage card), set `ALLOWED_FRAMES` to your Home Assistant address, such as `http://homeassistant.local:8123`, and restart the conductor. If you open Home Assistant by more than one address, list them all, with commas between. If Home Assistant is opened over `https`, the app needs `https` too. And with `PASSWORD` set, you can only sign in there when both are opened by the same host name or IP address, or by names under the same domain of yours (`https://ha.example.com` and `https://lights.example.com`). The MQTT entities work in every case.
+To show the app itself on a Home Assistant dashboard (a Webpage card), set `ALLOWED_FRAMES` to your Home Assistant address, such as `http://homeassistant.local:8123`, and restart the conductor. If you open Home Assistant by more than one address, list them all, with commas between. If Home Assistant is opened over `https`, the app needs `https` too. With `PASSWORD` set, you can only sign in there when both use `http` or both use `https`, and both are opened by the same host name or IP address, or by names under the same domain of yours (`https://ha.example.com` and `https://lights.example.com`). The MQTT entities work in every case.
 
 ## Tips
 

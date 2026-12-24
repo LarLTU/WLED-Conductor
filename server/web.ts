@@ -17,8 +17,8 @@ export function framePolicy(sites: string[]): { policy: string; bad: string[] } 
     if (site === '*') return { policy: 'frame-ancestors *', bad: [] };
     // Spaces or ; mean a list without commas, of which only the first would count.
     const url = /^https?:\/\/[^\s;]+$/i.test(site) && URL.canParse(site) ? new URL(site) : null;
-    // A name with * in it would mean more than one site, and browsers skip an IPv6 address in this header.
-    if (url && /^[\w.-]+$/.test(url.hostname)) origins.push(url.origin);
+    // Only what browsers take in this header: no IPv6 address and no _. With an @, the site is what comes after it.
+    if (url && !site.includes('@') && url.hostname.length < 254 && /^[a-z\d-]{1,63}(\.[a-z\d-]{1,63})*$/.test(url.hostname)) origins.push(url.origin);
     else bad.push(site);
   }
   return { policy: ["frame-ancestors 'self'", ...origins].join(' '), bad };

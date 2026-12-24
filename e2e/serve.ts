@@ -34,5 +34,5 @@ for (const port of [MOCK_PORT, MOCK_PORT + 1]) {
   }
 }
 
-Object.assign(process.env, { PORT: String(APP_PORT), HOST: '127.0.0.1', DATA_DIR: data, DISCOVERY: 'false', PASSWORD: '', ALLOWED_HOSTS: '', ALLOWED_FRAMES: '' });
+Object.assign(process.env, { PORT: String(APP_PORT), HOST: '127.0.0.1', DATA_DIR: data, DISCOVERY: 'false', PASSWORD: '', ALLOWED_HOSTS: '', ALLOWED_FRAMES: `http://localhost:${MOCK_PORT}` });
 await import('../server/index.js');

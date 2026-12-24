@@ -26,16 +26,23 @@ test('the build makes compressed files, and the app sends them', async ({ page }
   for (const [url, encoding] of assets) expect(['gzip', 'br'], url).toContain(encoding);
 });
 
-test('another site cannot show the app inside its own page', async ({ page, baseURL }) => {
-  await page.goto('http://127.0.0.1:9301/json/info');
+test('only a site in ALLOWED_FRAMES can show the app inside its own page', async ({ page, baseURL }) => {
+  // The same page of a fake controller, opened by a name that is in the list (e2e/serve.ts) and by one that isn't.
+  const showIn = async (site: string) => {
+    await page.goto(`${site}/json/info`);
+    await page.evaluate((app) => {
+      const frame = document.createElement('iframe');
+      frame.src = app;
+      document.body.append(frame);
+    }, baseURL!);
+  };
+  const app = page.frameLocator('iframe').getByRole('navigation');
   const refused = page.waitForEvent('console', (m) => m.text().includes('frame-ancestors'));
-  await page.evaluate((app) => {
-    const frame = document.createElement('iframe');
-    frame.src = app;
-    document.body.append(frame);
-  }, baseURL!);
+  await showIn('http://127.0.0.1:9301');
   await refused;
-  await expect(page.frameLocator('iframe').getByRole('navigation')).toHaveCount(0);
+  await expect(app).toHaveCount(0);
+  await showIn('http://localhost:9301');
+  await expect(app).toBeVisible();
 });
 
 test('add both controllers by address', async ({ page }) => {
