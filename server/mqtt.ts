@@ -36,6 +36,17 @@ interface DeviceSource {
   get(id: string): { online: boolean; wrongDevice?: string | null; presets: { id: number; name: string }[] } | undefined;
 }
 
+const NO_BROKER = "Can't connect to the broker. Check the address and port, and that the broker is running.";
+
+/** What a failed connection means, in place of "connect ECONNREFUSED" or, for a name with two addresses, no text at all. */
+function brokerProblem(err: Error & { code?: string | number }, hasLogin: boolean): string {
+  const { code, message } = err;
+  if (code === 4 || code === 5 || code === 134 || code === 135) return hasLogin ? 'The broker refused the user name or password.' : 'The broker needs a user name and password.';
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return "Can't find the broker on the network. Check its address.";
+  if (message === 'connack timeout' || (typeof code === 'string' && /^E(CONN|HOST|NET|TIMEDOUT|PIPE)/.test(code))) return NO_BROKER;
+  return message || NO_BROKER;
+}
+
 type ConnectFn = (url: string, opts: IClientOptions) => MqttClient;
 
 /** The Home Assistant entities published for each group. */
@@ -121,13 +132,21 @@ export class MqttBridge extends EventEmitter {
     const status = `${cfg.prefix}/status`;
     const client = this.connectFn(cfg.url, {
       clientId: `wled-conductor-${randomBytes(4).toString('hex')}`,
-      username: cfg.username || undefined,
+      // MQTT can't send a password without a user name; with none at all, the library would drop the connection without an error.
+      username: cfg.username || (cfg.password ? '' : undefined),
       password: cfg.password || undefined,
       reconnectPeriod: 5000,
+      // Also after a refused login: a broker that is starting up can refuse at first.
+      reconnectOnConnackError: true,
       connectTimeout: 10_000,
       will: { topic: status, payload: Buffer.from('offline'), retain: true, qos: 1 },
     });
     this.client = client;
+    this.warned.clear();
+    const login = !!cfg.username || !!cfg.password || !!new URL(cfg.url).username;
+    /** Whether this try has said what is wrong. */
+    let told = false;
+    client.on('reconnect', () => (told = false));
     client.on('connect', () => {
       if (this.client !== client) return;
       this.connected = true;
@@ -145,19 +164,29 @@ export class MqttBridge extends EventEmitter {
     client.on('close', () => {
       if (this.client !== client) return;
       if (this.connected) this.log.warn('Lost the connection to the MQTT broker; retrying');
+      // Never connected, and closed without an error: it would seem to be connecting forever.
+      else if (!told) this.failed(NO_BROKER, 'closed without an answer');
+      told = true;
       this.connected = false;
       this.emit('change');
     });
     client.on('error', (err) => {
       if (this.client !== client) return;
-      this.error = err.message;
-      if (!this.warned.has(err.message) && this.warned.size < 20) this.log.warn(`MQTT: ${err.message}`);
-      this.warned.add(err.message);
+      told = true;
+      this.failed(brokerProblem(err, login), err.message || String((err as { code?: unknown }).code ?? ''));
       this.emit('change');
     });
     client.on('message', (topic, payload) => {
       if (this.client === client) this.onMessage(topic, payload.toString('utf8'));
     });
+  }
+
+  /** @param detail the library's own words, for the log */
+  private failed(problem: string, detail: string) {
+    this.error = problem;
+    const line = !detail || detail === problem ? problem : `${problem} (${detail})`;
+    if (!this.warned.has(line) && this.warned.size < 20) this.log.warn(`MQTT: ${line}`);
+    this.warned.add(line);
   }
 
   private async disconnect() {

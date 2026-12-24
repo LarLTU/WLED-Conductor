@@ -188,7 +188,65 @@ test('a broker that refuses the login shows an error', async () => {
   startBridge();
   await wait(() => !!bridge.error, 'error');
   assert.equal(bridge.connected, false);
+  assert.equal(bridge.error, 'The broker needs a user name and password.');
   assert.ok(log.entries.filter((e) => e.msg.startsWith('MQTT:')).length <= 1, 'warned once');
+});
+
+test('a password without a user name is sent, and a broker that is not there shows an error', async () => {
+  const logins: [string | undefined, string][] = [];
+  broker.authenticate = (_c, user, password, done) => {
+    if (password) logins.push([user as string | undefined, password.toString()]);
+    done(null, true);
+  };
+  store.data.settings.mqtt = { ...DEFAULT_MQTT, url, username: '', password: 'secret' };
+  bridge = new MqttBridge(store, shows, devices, log);
+  bridge.start();
+  await wait(() => bridge.connected, 'connect');
+  assert.deepEqual(logins.map(([user, password]) => [user ?? '', password]), [['', 'secret']]);
+
+  // A port that was free a moment ago, by address and by a name that can have two addresses.
+  const free = createServer();
+  await new Promise<void>((r) => free.listen(0, '127.0.0.1', r));
+  const port = (free.address() as { port: number }).port;
+  await new Promise<void>((r) => free.close(() => r()));
+  for (const host of ['127.0.0.1', 'localhost']) {
+    await bridge.stop();
+    store.data.settings.mqtt = { ...DEFAULT_MQTT, url: `mqtt://${host}:${port}` };
+    bridge = new MqttBridge(store, shows, devices, log);
+    bridge.start();
+    await wait(() => !!bridge.error, `error for ${host}`);
+    assert.match(bridge.error!, /^Can't connect to the broker\./);
+    assert.equal(bridge.connected, false);
+  }
+});
+
+test('a refused login is tried again, and the reason follows what is wrong now', async () => {
+  let tries = 0;
+  broker.authenticate = (_c, _u, password, done) => {
+    if (!password) return done(null, true);
+    if (++tries === 1) return done(Object.assign(new Error('Not authorized'), { returnCode: 5 }) as never, false);
+    if (tries === 2) return (_c as unknown as { conn: { destroy(): void } }).conn.destroy();
+    done(null, true);
+  };
+  store.data.settings.mqtt = { ...DEFAULT_MQTT, url, username: 'lights', password: 'secret' };
+  bridge = new MqttBridge(store, shows, devices, log, (u, o) => mqtt.connect(u, { ...o, reconnectPeriod: 100 }));
+  bridge.start();
+  await wait(() => bridge.error === 'The broker refused the user name or password.', 'refused');
+  await wait(() => /^Can't connect/.test(bridge.error ?? ''), 'closed without a word');
+  await wait(() => bridge.connected, 'connect');
+  assert.equal(bridge.error, null);
+});
+
+test('a broker that closes the connection without a word shows an error', async () => {
+  const rude = createServer((s) => s.destroy());
+  await new Promise<void>((r) => rude.listen(0, '127.0.0.1', r));
+  store.data.settings.mqtt = { ...DEFAULT_MQTT, url: `mqtt://127.0.0.1:${(rude.address() as { port: number }).port}` };
+  bridge = new MqttBridge(store, shows, devices, log);
+  bridge.start();
+  await wait(() => !!bridge.error, 'error');
+  assert.match(bridge.error!, /^Can't connect to the broker\./);
+  await bridge.stop();
+  await new Promise<void>((r) => rude.close(() => r()));
 });
 
 test('two quick setting changes leave one connection, and a command runs once', async () => {
