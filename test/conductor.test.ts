@@ -792,6 +792,13 @@ test('startsWith lists only the shows that new settings would start now', () => 
   g.schedule = { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '18:00', stopTime: '22:00', startOffsetMin: 0, stopOffsetMin: 0 };
   assert.deepEqual(names({ timezone: 'America/New_York' }), ['Test']);
   assert.deepEqual(names({ timezone: 'Europe/Vilnius' }), []);
+
+  // "Always on", but steps only in a season: a zone where the season has begun starts it.
+  g.schedule = { ...DEFAULT_SCHEDULE, mode: 'always' };
+  g.seasons = [{ id: 'x', name: 'From the 8th', dateFrom: '12-08', dateTo: '12-25', steps: g.steps, schedule: null }];
+  g.steps = [];
+  assert.deepEqual(names({ timezone: 'Europe/Vilnius' }), ['Test'], 'already the 8th there');
+  assert.deepEqual(names({ timezone: 'America/New_York' }), []);
 });
 
 // ------------------------------------------------------------- review fixes

@@ -16,7 +16,7 @@ import { appZoneOf, fmtWhen, IntInput, Switch, toast, useAction, zoneMismatch } 
 async function saveWhere(patchBody: Partial<Settings>, ok: string): Promise<boolean> {
   const { starts } = await post<{ starts: string[] }>('/api/settings/check', patchBody);
   if (starts.length > 0) {
-    const which = starts.map((n) => `“${n}”`).join(' and ');
+    const which = new Intl.ListFormat('en').format(starts.map((n) => `“${n}”`));
     if (!confirm(`Saving this starts ${which} right away and turns the lights on, because it is show time there now.\n\nSave and start?`)) return false;
   }
   await patch('/api/settings', patchBody);

@@ -482,10 +482,10 @@ export class Conductor extends EventEmitter {
    * midnight into a new season keeps its steps until it ends). Shows with no
    * fixed start ("always") follow today's date.
    */
-  private seasonFor(g: Group, window: Window | null, now: Date): Season | null {
+  private seasonFor(g: Group, window: Window | null, now: Date, settings = this.store.data.settings): Season | null {
     // An open-ended show ("always", or started by hand outside the schedule) follows today's date.
     const ref = window && window.end !== null && window.start.getTime() > 0 ? window.start : now;
-    return seasonAt(g, ref, appZone(this.store.data.settings));
+    return seasonAt(g, ref, appZone(settings));
   }
 
   private presetLabel(g: Group, presetId: number): string {
@@ -1017,11 +1017,13 @@ export class Conductor extends EventEmitter {
     return groups.filter((g) => {
       if (!g.enabled || g.controllerIds.length === 0) return false;
       const rt = this.store.runtimeFor(g.id);
-      // On hold it stays on hold (see scheduleEdited); a show that is already on doesn't start.
-      if (rt.hold || rt.forced || groupWindow(g, settings, now).current) return false;
-      const after = { ...settings, ...patch };
-      const show = groupWindow(g, after, now).current;
-      return !!show && seasonSteps(g, seasonAt(g, show.start, appZone(after))).length > 0;
+      if (rt.hold || rt.forced) return false; // on hold it stays on hold (see scheduleEdited)
+      // Whether steps play now: a show can also be on with none, outside its seasons.
+      const plays = (s: Settings) => {
+        const show = groupWindow(g, s, now).current;
+        return !!show && seasonSteps(g, this.seasonFor(g, show, now, s)).length > 0;
+      };
+      return !plays(settings) && plays({ ...settings, ...patch });
     });
   }
 

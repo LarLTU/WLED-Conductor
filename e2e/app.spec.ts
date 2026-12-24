@@ -157,7 +157,7 @@ test('a time zone that would start a show asks first', async ({ page }) => {
   // A group whose show is on in Johannesburg (UTC+2 all year) but not in UTC.
   const at = (min: number) => new Date(Date.now() + min * 60_000).toISOString().slice(11, 16);
   await page.request.patch('/api/settings', { data: { timezone: 'UTC' } });
-  const { controllers } = await (await page.request.get('/api/snapshot')).json();
+  const { controllers, groups } = await (await page.request.get('/api/snapshot')).json();
   const group = await (await page.request.post('/api/groups', { data: { name: 'Zone test' } })).json();
   await page.request.patch(`/api/groups/${group.id}`, {
     data: {
@@ -187,7 +187,9 @@ test('a time zone that would start a show asks first', async ({ page }) => {
   await expect(zone).toHaveValue('Africa/Johannesburg');
   await expect.poll(phase).toBe('show');
 
+  // Give the controller back to the group the other tests use.
   await page.request.delete(`/api/groups/${group.id}`);
+  await page.request.patch(`/api/groups/${groups[0].id}`, { data: { controllerIds: groups[0].controllerIds } });
   await page.request.patch('/api/settings', { data: { timezone: null } });
 });
 
