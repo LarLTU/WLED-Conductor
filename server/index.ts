@@ -3,7 +3,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import Fastify from 'fastify';
 import { Alerts } from './alerts.js';
@@ -21,6 +20,7 @@ import { EventLog } from './log.js';
 import { MqttBridge } from './mqtt.js';
 import { appZone } from './schedule.js';
 import { Store } from './store.js';
+import { registerWeb } from './web.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -84,11 +84,7 @@ async function main() {
 
   const webDir = [path.resolve(here, '../../web'), path.resolve(process.cwd(), 'dist/web')].find((p) => existsSync(path.join(p, 'index.html')));
   if (webDir) {
-    await app.register(fastifyStatic, { root: webDir });
-    app.setNotFoundHandler((req, reply) => {
-      if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'Not found' });
-      return reply.sendFile('index.html');
-    });
+    await registerWeb(app, webDir);
   } else {
     app.get('/', async () => 'WLED Conductor API is running. Build the UI with `npm run build`, or use `npm run dev`.');
   }
