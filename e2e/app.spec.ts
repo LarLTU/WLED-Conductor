@@ -283,6 +283,35 @@ test('an edit made while a save is finishing is kept', async ({ page }) => {
   await expect(page.locator('table.steps tbody tr')).toHaveCount(before.length);
 });
 
+test('a dialog has a name, holds the keyboard, and gives it back', async ({ page }) => {
+  await page.goto('/#controllers');
+  const opener = page.getByRole('button', { name: 'Edit', exact: true }).first();
+  await opener.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: /^Edit / });
+  await expect(dialog).toBeFocused();
+  // Round in both directions, never onto the page behind it.
+  const inside = () => dialog.evaluate((d) => d.contains(document.activeElement));
+  const close = dialog.getByRole('button', { name: 'Close' });
+  await page.keyboard.press('Shift+Tab');
+  expect(await inside()).toBe(true);
+  await expect(close).not.toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(close).toBeFocused();
+  for (let i = 0; i < 15; i++) {
+    await page.keyboard.press('Tab');
+    expect(await inside()).toBe(true);
+  }
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(opener).toBeFocused();
+
+  // One with a field to fill in starts there.
+  await page.getByRole('button', { name: '+ Add controller' }).click();
+  await expect(page.getByRole('dialog', { name: 'Add a controller' }).getByPlaceholder('192.168.1.50')).toBeFocused();
+  await page.keyboard.press('Escape');
+});
+
 test('compare a preset on both controllers', async ({ page }) => {
   await page.goto('/#shows');
   await page.getByText('Presets on each controller').click();
