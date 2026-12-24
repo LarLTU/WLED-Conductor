@@ -121,6 +121,7 @@ export class Store extends EventEmitter {
     if (main.ok) {
       this.data = main.data;
       await copyFile(this.file, this.bak).catch(() => {});
+      await privately(this.bak);
       return;
     }
     const bak = await readData(this.bak);

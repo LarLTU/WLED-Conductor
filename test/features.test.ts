@@ -417,7 +417,7 @@ test('alert formats: ntfy, Discord and JSON', async () => {
     req.on('data', (c) => (body += c));
     req.on('end', () => {
       got.push({ headers: req.headers, body });
-      res.writeHead(status, status === 301 ? { location: 'https://elsewhere.example/' } : {}).end(status === 200 ? 'ok' : 'nope');
+      res.writeHead(status, status === 301 ? { location: 'https://elsewhere.example/api/webhook/s3cret?key=s3cret' } : {}).end(status === 200 ? 'ok' : 'nope');
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -451,7 +451,12 @@ test('alert formats: ntfy, Discord and JSON', async () => {
     status = 403;
     await assert.rejects(postAlert({ ...DEFAULT_ALERTS, url, format: 'json' }, m), /HTTP 403/);
     status = 301;
-    await assert.rejects(postAlert({ ...DEFAULT_ALERTS, url, format: 'json' }, m), /redirects/);
+    await assert.rejects(postAlert({ ...DEFAULT_ALERTS, url, format: 'json' }, m), (e: Error) => {
+      // Shown in the UI and the activity log, so where it leads to but never the secret part.
+      assert.match(e.message, /redirects to https:\/\/elsewhere\.example;/);
+      assert.doesNotMatch(e.message, /s3cret/);
+      return true;
+    });
   } finally {
     server.close();
   }

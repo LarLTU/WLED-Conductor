@@ -276,8 +276,8 @@ export function volts(v: unknown): number {
 function unmask(url: unknown, masked: string | null, saved: string | null): unknown {
   if (typeof url !== 'string') return url;
   if (url.trim() === masked) return saved;
-  // Any asterisk, not only all eight: one may have been deleted, or something typed between them.
-  if (!url.includes(masked === saved ? MASKED : '*')) return url;
+  // Not only all eight asterisks: one may have been deleted, or something typed between them. A single one is fine in a real password.
+  if (!url.includes(masked === saved ? MASKED : '**')) return url;
   throw new BadRequest(`Part of the saved address is hidden (${MASKED}). To change it, enter the whole address again.`);
 }
 
@@ -351,7 +351,9 @@ function alerts(v: unknown, current: AlertSettings): AlertSettings {
     if (!TELEGRAM_CHAT.test(out.chatId)) throw new BadRequest('Set the Telegram chat ID: a number such as 123456789 or -1001234567890, or a channel’s @name.');
   }
   // ntfy addresses are shown with their path, so a hidden webhook address can't just become one.
-  if (out.format === 'ntfy' && current.format !== 'ntfy' && out.url && out.url === current.url && maskAlertUrl(current) !== current.url) {
+  const hidden = maskAlertUrl(current);
+  const kept = v.url === undefined || (typeof v.url === 'string' && v.url.trim() === hidden);
+  if (kept && out.format === 'ntfy' && current.format !== 'ntfy' && hidden !== current.url) {
     throw new BadRequest('Enter the whole address again to use it with ntfy.');
   }
   if (v.afterMinutes !== undefined) out.afterMinutes = int(v.afterMinutes, 'Alert delay (minutes)', 1, 120);

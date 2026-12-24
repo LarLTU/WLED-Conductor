@@ -684,6 +684,12 @@ test('alert and MQTT secrets never reach the browser, and saving the hidden vers
     assert.ok(!r.body.includes('s3cret'));
   }
   assert.equal(store.data.settings.alerts.format, 'discord');
+  // Typing the whole address again does it, also when it is the same one (saved under the wrong format, say).
+  await patch({ alerts: { format: 'json', url: 'https://ntfy.sh/my-lights' } });
+  assert.equal((await patch({ alerts: { format: 'ntfy', url: 'https://ntfy.sh/my-lights' } })).json().alerts?.url, 'https://ntfy.sh/my-lights');
+  // One asterisk in a new password isn't mistaken for the hidden one.
+  for (const pw of ['Abc*123', 'Def*456']) assert.equal((await patch({ alerts: { url: `https://me:${pw}@ntfy.example.com/lights` } })).statusCode, 200, pw);
+  assert.equal(store.data.settings.alerts.url, 'https://me:Def*456@ntfy.example.com/lights');
   await patch({ alerts: { format: 'ntfy', url: 'https://me:s3cret@ntfy.example.com/lights' } });
 
   const mqtt = await patch({ mqtt: { url: 'mqtt://ha:s3cret@10.0.0.9:1883', username: '', password: 'pw-s3cret' } });
