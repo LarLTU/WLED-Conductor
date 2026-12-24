@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { Group, NightException, Snapshot, UpcomingNight } from '../../../shared/types';
 import { wallClock } from '../../../shared/tz';
 import { get, post, useNow } from '../api';
-import { appZoneOf, Collapse, Dialog, fmtClock, useAction } from '../ui';
+import { appZoneOf, Collapse, Dialog, fmtClock, useAction, useUnsavedFields } from '../ui';
 
 const REASON: Record<NonNullable<UpcomingNight['reason']>, string> = {
   skipped: 'Skipped',
@@ -177,6 +177,7 @@ function NightDialog(props: { group: Group; date: string; fixed: boolean; today:
   const [off, setOff] = useState(!!had?.off && !props.fixed);
   const [start, setStart] = useState(had?.start ?? '');
   const [stop, setStop] = useState(had?.stop ?? '');
+  useUnsavedFields([date, off, start, stop], 'the one-off date');
   const { busy, run } = useAction();
   const submit = async (ev: Event) => {
     ev.preventDefault();

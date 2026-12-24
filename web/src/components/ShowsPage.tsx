@@ -3,7 +3,7 @@ import type { Group, Snapshot } from '../../../shared/types';
 import { del, patch, post } from '../api';
 import { groupPresets } from '../model';
 import type { TabId } from '../app';
-import { Dialog, okToLeave, useAction, useUnsaved } from '../ui';
+import { Dialog, okToLeave, useAction, useUnsaved, useUnsavedFields } from '../ui';
 import { BrightnessCard } from './BrightnessCard';
 import { HeroCard } from './HeroCard';
 import { ManualControls } from './ManualControls';
@@ -75,13 +75,13 @@ export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: TabId) =
               </button>
             );
           })}
-          <button class="btn ghost sm" onClick={() => okToLeave() && setCreating(true)}>
+          <button class="btn ghost sm" onClick={() => setCreating(true)}>
             + New group
           </button>
         </div>
       )}
       <GroupView key={group.id} group={group} snap={snap} />
-      {creating && <NewGroupDialog onClose={() => setCreating(false)} onCreated={(id) => setSelected(id)} />}
+      {creating && <NewGroupDialog onClose={() => setCreating(false)} onCreated={(id) => okToLeave() && setSelected(id)} />}
     </>
   );
 }
@@ -146,6 +146,7 @@ function NewGroupDialog({ onClose, onCreated }: { onClose: () => void; onCreated
 
 function MembersDialog({ group, snap, onClose }: { group: Group; snap: Snapshot; onClose: () => void }) {
   const [ids, setIds] = useState<string[]>(group.controllerIds);
+  useUnsavedFields([...ids].sort(), 'the group’s controllers');
   const { busy, run } = useAction();
   const toggle = (id: string) => setIds((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
   return (
@@ -205,7 +206,7 @@ function GroupSettings({ group }: { group: Group }) {
   const [name, setName] = useState(group.name);
   const { busy, run } = useAction();
   useEffect(() => setName(group.name), [group.name]);
-  useUnsaved(name !== group.name, 'the group name');
+  useUnsaved(name.trim() !== group.name, 'the group name');
   const scheduled = group.schedule.mode === 'sun' || group.schedule.mode === 'times';
   const choices = RESUME_CHOICES.some(([m]) => m === group.resumeAfterMin)
     ? RESUME_CHOICES

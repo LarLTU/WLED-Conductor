@@ -89,12 +89,21 @@ export function App() {
   };
 
   useEffect(() => {
-    // Back, Forward, a link or an edited address.
+    // Each history entry gets a number, to find the way back when the user decides to stay.
+    const numberOf = () => (history.state as { n?: number } | null)?.n;
+    let at = numberOf() ?? 0;
+    history.replaceState({ n: at }, '');
+    // The address has already changed: by goto, Back, Forward, a link or typing.
     const on = () => {
       const next = fromHash();
-      if (next === shown.current) return;
-      if (okToLeave()) show(next);
-      else history.replaceState(null, '', `#${shown.current}`);
+      const n = numberOf();
+      if (next !== shown.current && !okToLeave()) {
+        history.go(n === undefined ? -1 : at - n);
+        return;
+      }
+      at = n ?? at + 1;
+      if (n === undefined) history.replaceState({ n: at }, '');
+      if (next !== shown.current) show(next);
     };
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);

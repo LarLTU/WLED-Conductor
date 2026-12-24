@@ -357,7 +357,14 @@ function EnergyCard({ snap }: { snap: Snapshot }) {
           <button
             class="btn primary"
             disabled={busy || !dirty || !valid}
-            onClick={() => run(() => patch('/api/settings', { energy: { price: priceN, currency: currency.trim() || 'USD' } }), 'Energy price saved')}
+            onClick={() =>
+              run(async () => {
+                // Show what was saved, which can differ from what was typed (rounded, or an empty currency).
+                const s = await patch<Settings>('/api/settings', { energy: { price: priceN, currency: currency.trim() || 'USD' } });
+                setPrice(s.energy?.price?.toString() ?? '');
+                setCurrency(s.energy?.currency ?? DEFAULT_ENERGY.currency);
+              }, 'Energy price saved')
+            }
           >
             Save
           </button>
@@ -483,7 +490,13 @@ export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passw
               class="btn primary"
               style={{ alignSelf: 'flex-end' }}
               disabled={busy || !dirty || !!error}
-              onClick={() => run(() => patch('/api/settings', { latitude: latN, longitude: lonN }), latN === null ? 'Location cleared' : 'Location saved')}
+              onClick={() =>
+                run(async () => {
+                  const s = await patch<Settings>('/api/settings', { latitude: latN, longitude: lonN });
+                  setLat(s.latitude?.toString() ?? '');
+                  setLon(s.longitude?.toString() ?? '');
+                }, latN === null ? 'Location cleared' : 'Location saved')
+              }
             >
               Save
             </button>

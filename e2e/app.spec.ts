@@ -178,12 +178,13 @@ test('leaving with unsaved changes asks first', async ({ page }) => {
   await expect(page).toHaveURL(/#settings$/);
   await page.evaluate(() => history.back());
   await expect.poll(() => asked.length).toBe(2);
-  await expect(lat).toHaveValue('40.71');
   await expect(page).toHaveURL(/#settings$/);
+  await expect(lat).toHaveValue('40.71');
 
-  // Accepted: asked once, then gone.
+  // Accepted: asked once, then gone. Back still leads to the page before, as staying didn't rewrite the history.
   answer = true;
-  await tab('Shows').click();
+  await page.evaluate(() => history.back());
+  await expect(page).toHaveURL(/#shows$/);
   const schedule = card(page, 'Schedule');
   await expect(schedule).toBeVisible();
   expect(asked.length).toBe(3);
@@ -198,10 +199,18 @@ test('leaving with unsaved changes asks first', async ({ page }) => {
   await schedule.getByRole('link', { name: 'Settings' }).click();
   await expect.poll(() => asked.length).toBe(4);
   expect(asked[3]).toContain('the schedule');
-  await page.getByRole('button', { name: '+ New group' }).click();
-  await expect.poll(() => asked.length).toBe(5);
-  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page).toHaveURL(/#shows$/);
+
+  // So does a dialog with something filled in, and not an untouched one.
+  await page.getByRole('button', { name: '+ Season' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('Easter');
+  await page.evaluate(() => (location.hash = 'activity'));
+  await expect.poll(() => asked.length).toBe(5);
+  expect(asked[4]).toContain('the schedule and the season');
+  await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('Easter');
+  await expect(page).toHaveURL(/#shows$/);
+  await page.keyboard.press('Escape');
 
   // Saved or discarded changes don't ask.
   await schedule.getByRole('button', { name: 'Discard' }).click();

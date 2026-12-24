@@ -222,7 +222,8 @@ function NumberingButton({ group, snap }: { group: Group; snap: Snapshot }) {
   // An entry that maps nothing is the same as no entry.
   const mapped = (x: Record<string, PresetMapping>) =>
     JSON.stringify(Object.entries(x).filter(([, m]) => m.offset !== 0 || Object.keys(m.overrides).length > 0).sort(([a], [b]) => a.localeCompare(b)));
-  useUnsaved(open && mapped(map) !== mapped(group.presetMap), 'the preset numbering');
+  const [opened, setOpened] = useState(group.presetMap); // what the edits started from
+  useUnsaved(open && mapped(map) !== mapped(opened), 'the preset numbering');
 
   if (!open) {
     return (
@@ -230,6 +231,7 @@ function NumberingButton({ group, snap }: { group: Group; snap: Snapshot }) {
         class="btn sm"
         onClick={() => {
           setMap(group.presetMap);
+          setOpened(group.presetMap);
           setOpen(true);
         }}
       >

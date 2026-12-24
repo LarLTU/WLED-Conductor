@@ -1,7 +1,7 @@
 // Small shared UI building blocks.
 
 import type { ComponentChildren } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Snapshot } from '../../shared/types';
 import { localZone, wallClock, zoneOffsetMs } from '../../shared/tz';
 import { Icon } from './icons';
@@ -68,11 +68,15 @@ export function useAction() {
 
 /** What has unsaved edits on the open page, one entry per card. */
 const unsaved = new Map<symbol, string>();
-const warnOnClose = (e: BeforeUnloadEvent) => e.preventDefault();
+const warnOnClose = (e: BeforeUnloadEvent) => {
+  e.preventDefault();
+  e.returnValue = true; // browsers from before late 2023
+};
 
 /** Marks a card as having unsaved edits (`what`: "the schedule"), so leaving the page asks first. */
 export function useUnsaved(dirty: boolean, what: string) {
-  useEffect(() => {
+  // Before the paint, so a click right after an edit already knows about it.
+  useLayoutEffect(() => {
     if (!dirty) return;
     const key = Symbol(what);
     unsaved.set(key, what);
@@ -82,6 +86,13 @@ export function useUnsaved(dirty: boolean, what: string) {
       if (unsaved.size === 0) window.removeEventListener('beforeunload', warnOnClose);
     };
   }, [dirty, what]);
+}
+
+/** The same for a dialog, whose fields start from what is saved: unsaved once they differ from that. */
+export function useUnsavedFields(fields: unknown, what: string) {
+  const now = JSON.stringify(fields);
+  const start = useRef(now);
+  useUnsaved(now !== start.current, what);
 }
 
 /** Whether it is fine to leave the open page: nothing is unsaved, or the user agrees to lose it. */
