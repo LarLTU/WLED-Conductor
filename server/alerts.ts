@@ -9,7 +9,7 @@
 //   - optionally, a short report when each show ends
 
 import type { EventEmitter } from 'node:events';
-import type { AlertSettings, Group, LogEntry, ShowRecord } from '../shared/types.js';
+import type { AlertSettings, LogEntry, ShowNight } from '../shared/types.js';
 import type { EngineSource } from './history.js';
 import { showReport } from './history.js';
 import type { EventLog } from './log.js';
@@ -204,11 +204,11 @@ export class Alerts {
     this.send({ title: 'WLED Conductor error', message: e.msg, level: 'problem' });
   };
 
-  private onEnded = (rec: ShowRecord, _g: Group | undefined) => {
+  private onEnded = (night: ShowNight) => {
     if (!this.cfg.url || !this.cfg.summary) return;
-    // No report for a group that was deleted, or for a show closed after a long restart.
-    if (rec.endedBy === 'Group deleted' || rec.endedBy === 'Conductor restarted') return;
-    const r = showReport(rec, appZone(this.store.data.settings), this.store.data.settings.energy);
+    // No report for a show closed after a long restart.
+    if (night.endedBy === 'Conductor restarted') return;
+    const r = showReport(night, appZone(this.store.data.settings), this.store.data.settings.energy);
     this.send({ title: r.title, message: r.message, level: 'info' });
   };
 

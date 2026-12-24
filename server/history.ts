@@ -6,9 +6,9 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { fmtEnergyCost, showWh, watts } from '../shared/power.js';
-import { controllerIssues, minutes } from '../shared/report.js';
+import { controllerIssues, longBreaks, minutes, playedSec, showNights } from '../shared/report.js';
 import { stepsOf } from '../shared/seasons.js';
-import type { ControllerInfo, EnergySettings, Group, GroupRuntime, ShowRecord } from '../shared/types.js';
+import type { ControllerInfo, EnergySettings, Group, GroupRuntime, ShowNight, ShowRecord } from '../shared/types.js';
 import type { Store } from './store.js';
 
 /** Shows kept, oldest dropped first. */
@@ -35,6 +35,7 @@ export interface DeviceSource {
   nameOf(id: string): string;
 }
 
+/** Emits "ended" with the whole night (a ShowNight) when a show is over. */
 export class ShowHistory extends EventEmitter {
   /** `${field}|${recordId}|${controllerId}` → when it went offline / out of step */
   private since = new Map<string, number>();
@@ -82,6 +83,8 @@ export class ShowHistory extends EventEmitter {
     const t = now.getTime();
     const rt = this.engine.runtime();
     const groups = new Map(this.store.data.groups.map((g) => [g.id, g]));
+    // Paused before a restart. If those shows ended meanwhile, it is too late to tell.
+    const old = new Set(this.firstTick ? this.store.data.history.filter((h) => h.unfinished) : []);
     for (const rec of this.store.data.history) {
       if (rec.end === null && !groups.has(rec.groupId)) this.close(rec, t, 'Group deleted');
     }
@@ -119,8 +122,35 @@ export class ShowHistory extends EventEmitter {
       }
       this.track(g, r, rec, t);
     }
+    this.finish(rt, old);
     this.firstTick = false;
   };
+
+  /**
+   * Tell about the shows that are over. Each pause ends a record, but the show only ends when the schedule
+   * ends it, or it is stopped or turned off. `quiet`: records whose show ended unseen.
+   */
+  private finish(rt: Record<string, GroupRuntime>, quiet: Set<ShowRecord>) {
+    const { history, groups } = this.store.data;
+    const waiting = history.filter((h) => h.unfinished);
+    while (waiting.length) {
+      const { groupId, window } = waiting[0];
+      const same = (h: ShowRecord) => h.groupId === groupId && h.window === window;
+      const mine = waiting.filter(same);
+      for (const h of mine) waiting.splice(waiting.indexOf(h), 1);
+      const deleted = !groups.some((g) => g.id === groupId);
+      const r = deleted ? undefined : rt[groupId];
+      if (r?.phase === 'rehearsal' || history.some((h) => same(h) && h.end === null)) continue;
+      // Paused, during its hours. (A show that is always on has no window.)
+      if (r?.phase === 'hold' && !r.hold?.stopped && (!window || r.windowStart)) continue;
+      this.store.update(() => mine.forEach((h) => delete h.unfinished));
+      if (mine.every((h) => quiet.has(h)) || deleted) continue;
+      // The whole night, also what was told about before a Stop. Without a window: since it was last told.
+      const [night] = showNights((window ? history.filter(same) : mine).map((h) => ({ ...h, window: window ?? 'none' })));
+      this.emit('ended', night);
+    }
+  }
+
   private firstTick = true;
 
   private track(g: Group, r: GroupRuntime, rec: ShowRecord, t: number) {
@@ -221,12 +251,11 @@ export class ShowHistory extends EventEmitter {
       this.energyAt.delete(rec.id);
       rec.end = new Date(end).toISOString();
       rec.seen = undefined;
+      rec.unfinished = true;
       for (const c of Object.values(rec.controllers)) if (typeof c.wh === 'number') c.wh = Math.round(c.wh * 10) / 10;
       const reason = restarted ? 'Conductor restarted' : endedBy;
       if (reason) rec.endedBy = reason;
     });
-    const g = this.store.data.groups.find((x) => x.id === rec.groupId);
-    this.emit('ended', rec, g);
   }
 }
 
@@ -243,19 +272,19 @@ function endReason(g: Group, r: GroupRuntime | undefined): string | undefined {
 }
 
 /** Plain-text end-of-show report. */
-export function showReport(rec: ShowRecord, timeZone: string, energy?: EnergySettings): { title: string; message: string; problems: boolean } {
+export function showReport(show: ShowRecord | ShowNight, timeZone: string, energy?: EnergySettings): { title: string; message: string; problems: boolean } {
   const fmt = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone });
-  const lines = [`${fmt(rec.start)} – ${rec.end ? fmt(rec.end) : 'now'} (${duration(rec)})${rec.manual ? ', started by hand' : ''}.`];
+  const rec: ShowNight = { breaks: [], ...show };
+  const breaks = longBreaks(rec);
+  const lines = [`${fmt(rec.start)} – ${rec.end ? fmt(rec.end) : 'now'} (${breaks.length ? 'played ' : ''}${minutes(playedSec(rec))})${rec.manual ? ', started by hand' : ''}.`];
+  if (breaks.length > 3) lines.push(`${breaks.length} breaks.`);
+  else if (breaks.length) lines.push(`${breaks.length === 1 ? 'Break' : 'Breaks'}: ${breaks.map((b) => `${fmt(b.from)} – ${fmt(b.to)}${b.reason ? ` (${b.reason})` : ''}`).join(', ')}.`);
   if (rec.endedBy) lines.push(`Ended early: ${rec.endedBy}.`);
   const issues = controllerIssues(rec);
   lines.push(...(issues.length ? issues : ['All controllers stayed in step.']));
   const wh = showWh(rec);
   if (wh !== null) lines.push(`Energy: ${fmtEnergyCost(wh, energy, 'en-US')}.`);
   return { title: `${rec.group} show report`, message: lines.join('\n'), problems: issues.length > 0 };
-}
-
-function duration(rec: ShowRecord): string {
-  return minutes(((rec.end ? Date.parse(rec.end) : Date.now()) - Date.parse(rec.start)) / 1000);
 }
 
 export { minutes };
