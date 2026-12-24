@@ -4,6 +4,7 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
+- MQTT works with a password and no user name, and Settings says what is wrong when the broker can't be reached or refuses the login. Before, it could say "Connecting…" forever.
 - The Shows page has a setup checklist: controllers, group, steps, location, and turning the conductor on. It ticks itself off, takes you to each part, and goes away when the show is set up. **Hide** puts it away for a group that doesn't need it.
 - The Activity page can show **Problems only**: the latest 200 warnings and errors. A busy show fills the full list in a few hours, so older problems couldn't be found there.
 - A night that was paused or stopped for a while is one show under Recent shows, with its breaks listed. Before, each pause made a new show. (A show that is always on has no nights, so there each pause still starts a new line.)

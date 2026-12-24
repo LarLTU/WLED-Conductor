@@ -36,6 +36,16 @@ interface DeviceSource {
   get(id: string): { online: boolean; wrongDevice?: string | null; presets: { id: number; name: string }[] } | undefined;
 }
 
+const NO_BROKER = "Can't connect to the broker. Check the address and port, and that the broker is running.";
+
+/** What a failed connection means, in place of "connect ECONNREFUSED" or, for a name with two addresses, no text at all. */
+export function brokerProblem(err: Error & { code?: string | number }): string {
+  if (err.code === 4 || err.code === 5 || err.code === 134 || err.code === 135) return 'The broker refused the user name or password.';
+  if (err.code === 'ENOTFOUND' || err.code === 'EAI_AGAIN') return "Can't find the broker on the network. Check its address.";
+  if (typeof err.code === 'string' && /^E(CONN|HOST|NET|TIMEDOUT|PIPE)/.test(err.code)) return NO_BROKER;
+  return err.message || NO_BROKER;
+}
+
 type ConnectFn = (url: string, opts: IClientOptions) => MqttClient;
 
 /** The Home Assistant entities published for each group. */
@@ -121,7 +131,8 @@ export class MqttBridge extends EventEmitter {
     const status = `${cfg.prefix}/status`;
     const client = this.connectFn(cfg.url, {
       clientId: `wled-conductor-${randomBytes(4).toString('hex')}`,
-      username: cfg.username || undefined,
+      // MQTT can't send a password without a user name; with none at all, the library would drop the connection without an error.
+      username: cfg.username || (cfg.password ? '' : undefined),
       password: cfg.password || undefined,
       reconnectPeriod: 5000,
       connectTimeout: 10_000,
@@ -145,19 +156,25 @@ export class MqttBridge extends EventEmitter {
     client.on('close', () => {
       if (this.client !== client) return;
       if (this.connected) this.log.warn('Lost the connection to the MQTT broker; retrying');
+      // Never connected, and closed without an error: it would seem to be connecting forever.
+      else if (!this.error) this.failed(NO_BROKER);
       this.connected = false;
       this.emit('change');
     });
     client.on('error', (err) => {
       if (this.client !== client) return;
-      this.error = err.message;
-      if (!this.warned.has(err.message) && this.warned.size < 20) this.log.warn(`MQTT: ${err.message}`);
-      this.warned.add(err.message);
+      this.failed(brokerProblem(err));
       this.emit('change');
     });
     client.on('message', (topic, payload) => {
       if (this.client === client) this.onMessage(topic, payload.toString('utf8'));
     });
+  }
+
+  private failed(problem: string) {
+    this.error = problem;
+    if (!this.warned.has(problem) && this.warned.size < 20) this.log.warn(`MQTT: ${problem}`);
+    this.warned.add(problem);
   }
 
   private async disconnect() {

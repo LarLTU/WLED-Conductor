@@ -188,7 +188,45 @@ test('a broker that refuses the login shows an error', async () => {
   startBridge();
   await wait(() => !!bridge.error, 'error');
   assert.equal(bridge.connected, false);
+  assert.equal(bridge.error, 'The broker refused the user name or password.');
   assert.ok(log.entries.filter((e) => e.msg.startsWith('MQTT:')).length <= 1, 'warned once');
+});
+
+test('a password without a user name is sent, and a broker that is not there shows an error', async () => {
+  const logins: [string | undefined, string][] = [];
+  broker.authenticate = (_c, user, password, done) => {
+    if (password) logins.push([user as string | undefined, password.toString()]);
+    done(null, true);
+  };
+  store.data.settings.mqtt = { ...DEFAULT_MQTT, url, username: '', password: 'secret' };
+  bridge = new MqttBridge(store, shows, devices, log);
+  bridge.start();
+  await wait(() => bridge.connected, 'connect');
+  assert.deepEqual(logins.map(([user, password]) => [user ?? '', password]), [['', 'secret']]);
+
+  // A port that was free a moment ago, by address and by a name that can have two addresses.
+  const free = createServer();
+  await new Promise<void>((r) => free.listen(0, '127.0.0.1', r));
+  const port = (free.address() as { port: number }).port;
+  await new Promise<void>((r) => free.close(() => r()));
+  for (const host of ['127.0.0.1', 'localhost']) {
+    store.update((d) => (d.settings.mqtt = { ...d.settings.mqtt, url: `mqtt://${host}:${port}` }));
+    await wait(() => !!bridge.error, `error for ${host}`);
+    assert.match(bridge.error!, /^Can't connect to the broker\./);
+    assert.equal(bridge.connected, false);
+  }
+});
+
+test('a broker that closes the connection without a word shows an error', async () => {
+  const rude = createServer((s) => s.destroy());
+  await new Promise<void>((r) => rude.listen(0, '127.0.0.1', r));
+  store.data.settings.mqtt = { ...DEFAULT_MQTT, url: `mqtt://127.0.0.1:${(rude.address() as { port: number }).port}` };
+  bridge = new MqttBridge(store, shows, devices, log);
+  bridge.start();
+  await wait(() => !!bridge.error, 'error');
+  assert.match(bridge.error!, /^Can't connect to the broker\./);
+  await bridge.stop();
+  await new Promise<void>((r) => rude.close(() => r()));
 });
 
 test('two quick setting changes leave one connection, and a command runs once', async () => {
