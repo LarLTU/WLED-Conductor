@@ -358,7 +358,8 @@ export function Dialog(props: { title: ComponentChildren; onClose: () => void; c
     // After the dialog is off the page.
     return () => void setTimeout(() => giveBackFocus(opener, near));
   }, []);
-  useEffect(() => {
+  // Before the paint, or a key pressed right as the dialog opens is lost.
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') props.onClose();
       // The keyboard can be on nothing (a button that was disabled by pressing it), and then Tab starts at the page.
