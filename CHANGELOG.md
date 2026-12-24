@@ -4,6 +4,8 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
+- The Settings page is in parts: Basics, Notifications, Advanced, and Backup and about. The cards under Advanced (Home Assistant / MQTT, energy use, controller addresses) are folded and show their state; click one to open it.
+- An edit made on the Settings page while a save is finishing is kept. Before, it was dropped without a word.
 - The Shows page has a setup checklist: controllers, group, steps, location, and turning the conductor on. It ticks itself off, takes you to each part, and goes away when the show is set up. **Hide** puts it away for a group that doesn't need it.
 - The Activity page can show **Problems only**: the latest 200 warnings and errors. A busy show fills the full list in a few hours, so older problems couldn't be found there.
 - A night that was paused or stopped for a while is one show under Recent shows, with its breaks listed. Before, each pause made a new show. (A show that is always on has no nights, so there each pause still starts a new line.)

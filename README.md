@@ -271,7 +271,7 @@ Everything else is set in the UI and stored in the data folder:
 
 ## Home Assistant / MQTT
 
-Set the broker address (e.g. `mqtt://192.168.1.10:1883`, or `mqtts://` for TLS), user name and password in **Settings → Home Assistant / MQTT**. With discovery on, each group shows up in Home Assistant as a device called "*group name* lights" with:
+Set the broker address (e.g. `mqtt://192.168.1.10:1883`, or `mqtts://` for TLS), user name and password in **Settings → Home Assistant / MQTT** (under Advanced; click it to open). With discovery on, each group shows up in Home Assistant as a device called "*group name* lights" with:
 
 - a **Show** switch (on = start the show now, off = stop),
 - **Pause**, **Resume**, **Next step** and **Lights off** buttons (Lights off turns every controller off until the next show, whatever the show does when it ends),

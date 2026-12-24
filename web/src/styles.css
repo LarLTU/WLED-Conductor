@@ -1143,6 +1143,24 @@ details.collapse[open] > summary {
   margin-bottom: 14px;
 }
 
+/* Settings: cards in parts, each under a small heading. */
+.settings {
+  display: grid;
+  gap: 30px;
+  max-width: 760px;
+}
+.part {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.part > h2 {
+  font-size: 14px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
 .slider-row {
   display: grid;
   grid-template-columns: 92px 1fr 40px;

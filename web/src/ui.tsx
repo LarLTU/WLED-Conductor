@@ -94,8 +94,13 @@ export function useUnsaved(dirty: boolean, what: string) {
  *
  * Save it through the third one: `saved` follows with the next live update, and until then a draft that
  * was changed again, also back to the old values, counts as edited so that update doesn't overwrite it.
+ * When what is saved can look different from what was sent (a hidden password, a rounded number), `send`
+ * returns it, in the shape of `saved`, and `done` puts it in the fields, unless they were changed again.
  */
-export function useEdited(draft: unknown, saved: unknown): [boolean, (touched: boolean) => void, (send: () => Promise<unknown>) => Promise<void>] {
+export function useEdited(
+  draft: unknown,
+  saved: unknown,
+): [boolean, (touched: boolean) => void, <T>(send: () => Promise<T>, done?: (saved: T) => void) => Promise<void>] {
   const [touched, setTouched] = useState(false);
   const [sent, setSent] = useState<{ draft: string; before: string } | null>(null);
   const now = JSON.stringify(draft);
@@ -112,15 +117,20 @@ export function useEdited(draft: unknown, saved: unknown): [boolean, (touched: b
   useLayoutEffect(() => {
     if (sent && !waiting) setSent(null);
   }, [sent, waiting]);
-  const save = async (send: () => Promise<unknown>) => {
+  const save = async <T,>(send: () => Promise<T>, done?: (saved: T) => void) => {
     setSent({ draft: now, before: savedNow });
+    let result: T;
     try {
-      await send();
+      result = await send();
     } catch (e) {
       setSent(null);
       throw e;
     }
-    if (latest.current === now) setTouched(false);
+    // It looks the same as before (another password, also hidden): no live update will tell.
+    if (JSON.stringify(result) === savedNow) setSent(null);
+    if (latest.current !== now) return;
+    setTouched(false);
+    done?.(result);
   };
   return [edited, setTouched, save];
 }
@@ -276,7 +286,7 @@ export function Collapse(props: { title: ComponentChildren; right?: ComponentChi
   return (
     <details class="collapse card" open={props.open}>
       <summary>
-        <div class="row">
+        <div class="row" style={{ flexWrap: 'nowrap' }}>
           <span class="chev">
             <Icon name="chev" />
           </span>

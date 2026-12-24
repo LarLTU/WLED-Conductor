@@ -1,6 +1,7 @@
 import { Icon } from '../icons';
-import { useEffect, useState } from 'preact/hooks';
-import type { AlertSettings, MqttSettings, Settings, Snapshot } from '../../../shared/types';
+import type { ComponentChildren } from 'preact';
+import { useLayoutEffect, useState } from 'preact/hooks';
+import type { AlertSettings, EnergySettings, MqttSettings, Settings, Snapshot } from '../../../shared/types';
 
 interface TelegramChat {
   id: string;
@@ -11,18 +12,23 @@ import { DEFAULT_ENERGY } from '../../../shared/power';
 import { MASKED } from '../../../shared/mask';
 import { TELEGRAM_TOKEN, telegramUrl } from '../../../shared/telegram';
 import { get, patch, post } from '../api';
-import { appZoneOf, fmtWhen, IntInput, okToLeave, reloadNow, Switch, toast, useAction, useUnsaved, zoneMismatch } from '../ui';
+import { appZoneOf, Collapse, fmtWhen, IntInput, okToLeave, reloadNow, Switch, toast, useAction, useEdited, useUnsaved, zoneMismatch } from '../ui';
 
-/** Save a location or time zone; if that would start a show right now, ask first. Returns the saved settings, or null if the user decided not to. */
-async function saveWhere(patchBody: Partial<Settings>, ok: string): Promise<Settings | null> {
+const patchSettings = (body: Partial<Settings>) => patch<Settings>('/api/settings', body);
+
+/** Follow the saved settings while the fields have no edits. Before the paint, so an edit made right after isn't overwritten. */
+function useFollow<T>(saved: T, edited: boolean, reset: (to: T) => void) {
+  useLayoutEffect(() => {
+    if (!edited) reset(saved);
+  }, [JSON.stringify(saved)]);
+}
+
+/** Before saving a location or time zone: if that would start a show right now, ask. */
+async function okToStart(patchBody: Partial<Settings>): Promise<boolean> {
   const { starts } = await post<{ starts: string[] }>('/api/settings/check', patchBody);
-  if (starts.length > 0) {
-    const which = new Intl.ListFormat('en').format(starts.map((n) => `“${n}”`));
-    if (!confirm(`Saving this starts ${which} right away and turns the lights on, because it is show time there now.\n\nSave and start?`)) return null;
-  }
-  const saved = await patch<Settings>('/api/settings', patchBody);
-  toast(ok);
-  return saved;
+  if (starts.length === 0) return true;
+  const which = new Intl.ListFormat('en').format(starts.map((n) => `“${n}”`));
+  return confirm(`Saving this starts ${which} right away and turns the lights on, because it is show time there now.\n\nSave and start?`);
 }
 
 /** Every IANA zone the browser knows, plus UTC and the saved zone if missing. */
@@ -44,7 +50,12 @@ function TimeZoneCard({ snap }: { snap: Snapshot }) {
   const saved = snap.settings.timezone;
   const zone = appZoneOf(snap);
   const mismatch = zoneMismatch(zone);
-  const save = (tz: string | null) => run(() => saveWhere({ timezone: tz }, `Time zone set to ${tz ?? snap.server.timezone}`));
+  const save = (tz: string | null) =>
+    run(async () => {
+      if (!(await okToStart({ timezone: tz }))) return;
+      await patchSettings({ timezone: tz });
+      toast(`Time zone set to ${tz ?? snap.server.timezone}`);
+    });
 
   return (
     <div class="card">
@@ -113,10 +124,14 @@ const selectHidden = (e: Event) => {
   if (input.value.includes(MASKED)) input.select();
 };
 
+/** The alert settings, always in the same order, to compare them. */
+const alertFields = ({ url, format, chatId, afterMinutes, summary }: AlertSettings): AlertSettings => ({ url, format, chatId, afterMinutes, summary });
+const mqttFields = ({ url, username, password, prefix, homeAssistant }: MqttSettings): MqttSettings => ({ url, username, password, prefix, homeAssistant });
+
 function AlertsCard({ snap }: { snap: Snapshot }) {
   const saved = snap.settings.alerts;
   const savedTelegram = saved.format === 'telegram';
-  const [a, setA] = useState<AlertSettings>(saved);
+  const [a, setAlert] = useState<AlertSettings>(saved);
   // Kept apart, so switching formats back and forth doesn't mix up a webhook address and a bot token.
   const [url, setUrl] = useState(savedTelegram ? '' : (saved.url ?? ''));
   // The browser never gets the saved token, only that there is one.
@@ -125,21 +140,23 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
   const { busy, run } = useAction();
 
   const reset = (to: AlertSettings) => {
-    setA(to);
+    setAlert(to);
     setUrl(to.format === 'telegram' ? '' : (to.url ?? ''));
     setToken(to.format === 'telegram' && to.url ? MASKED : '');
     // Chats found for another bot (an imported setup, a save in another tab) don't belong to this one.
     setChats(null);
   };
-  useEffect(() => reset(saved), [saved.url, saved.format, saved.chatId, saved.afterMinutes, saved.summary]);
-
   const telegram = a.format === 'telegram';
   const tok = token.trim();
   // The chat ID only counts for Telegram; a half-typed one left behind on another format isn't saved.
   const next: AlertSettings = telegram ? { ...a, url: tok ? telegramUrl(tok) : null, chatId: a.chatId.trim() } : { ...a, url: url.trim() || null, chatId: saved.chatId };
-  const dirty =
-    next.url !== saved.url || next.format !== saved.format || next.chatId !== saved.chatId || next.afterMinutes !== saved.afterMinutes || next.summary !== saved.summary;
+  const [dirty, setDirty, saveDraft] = useEdited(alertFields(next), alertFields(saved));
   useUnsaved(dirty, 'the alerts');
+  useFollow(alertFields(saved), dirty, reset);
+  const setA = (change: (cur: AlertSettings) => AlertSettings) => {
+    setAlert(change);
+    setDirty(true);
+  };
   // Switching format and saving with nothing filled in would quietly drop the old address and turn alerts off.
   const switchedEmpty = !next.url && !!saved.url && next.format !== saved.format;
   const badToken = !!tok && tok !== MASKED && !TELEGRAM_TOKEN.test(tok);
@@ -183,6 +200,7 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
                 onInput={(e) => {
                   setToken((e.target as HTMLInputElement).value);
                   setChats(null);
+                  setDirty(true);
                 }}
               />
             </label>
@@ -235,7 +253,16 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
           <>
             <label class="field">
               Address
-              <input type="url" placeholder={fmt.placeholder} value={url} onFocus={selectHidden} onInput={(e) => setUrl((e.target as HTMLInputElement).value)} />
+              <input
+                type="url"
+                placeholder={fmt.placeholder}
+                value={url}
+                onFocus={selectHidden}
+                onInput={(e) => {
+                  setUrl((e.target as HTMLInputElement).value);
+                  setDirty(true);
+                }}
+              />
             </label>
             <div class="muted small">
               {fmt.hint} For a protected server, put the user name and password in the address (https://user:password@…). Leave the address empty to
@@ -257,11 +284,8 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
             disabled={busy || !dirty || switchedEmpty || (telegram && badToken)}
             title={switchedEmpty ? (telegram ? 'Enter the bot token first' : 'Enter the address first') : undefined}
             onClick={() =>
-              run(async () => {
-                // Reset from what was saved: a new address or token comes back hidden, maybe looking the same as before.
-                const s = await patch<Settings>('/api/settings', { alerts: next });
-                reset(s.alerts);
-              }, next.url ? 'Alerts saved' : 'Alerts turned off')
+              // A new address or token comes back hidden.
+              run(() => saveDraft(async () => alertFields((await patchSettings({ alerts: next })).alerts), reset), next.url ? 'Alerts saved' : 'Alerts turned off')
             }>
             Save
           </button>
@@ -274,26 +298,35 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
   );
 }
 
+/** What a folded card says on its right: that it has unsaved edits, or its state. */
+const CardState = (props: { edited?: boolean; children: ComponentChildren }) =>
+  props.edited ? <span class="badge warn">Not saved</span> : <span class="muted small">{props.children}</span>;
+
 function MqttCard({ snap }: { snap: Snapshot }) {
   const saved = snap.settings.mqtt;
-  const [m, setM] = useState<MqttSettings>(saved);
+  const [m, setFields] = useState<MqttSettings>(saved);
   const { busy, run } = useAction();
-  useEffect(() => setM(saved), [saved.url, saved.username, saved.password, saved.prefix, saved.homeAssistant]);
-  const dirty = (['url', 'username', 'password', 'prefix', 'homeAssistant'] as const).some((k) => (m[k] ?? '') !== (saved[k] ?? ''));
+  const [dirty, setDirty, saveDraft] = useEdited(mqttFields(m), mqttFields(saved));
   useUnsaved(dirty, 'the MQTT settings');
+  useFollow(mqttFields(saved), dirty, setFields);
+  const setM = (change: (cur: MqttSettings) => MqttSettings) => {
+    setFields(change);
+    setDirty(true);
+  };
   const status = snap.mqtt;
   const example = snap.groups[0] ? `${m.prefix}/${snap.groups[0].id}/set` : `${m.prefix}/<group id>/set`;
 
   return (
-    <div class="card">
-      <div class="card-head">
-        <div>
-          <h2>Home Assistant / MQTT</h2>
-          <div class="muted small">Control and watch the shows from Home Assistant or anything else that speaks MQTT.</div>
-        </div>
-        {saved.url && (status.connected ? <span class="badge ok">Connected</span> : <span class="badge bad">{status.error ? 'Not connected' : 'Connecting…'}</span>)}
-      </div>
+    <Collapse
+      title="Home Assistant / MQTT"
+      right={
+        <CardState edited={dirty}>
+          {!saved.url ? 'Off' : status.connected ? <span class="badge ok">Connected</span> : status.error ? <span class="badge bad">Not connected</span> : 'Connecting…'}
+        </CardState>
+      }
+    >
       <div class="stack">
+        <div class="muted small">Control and watch the shows from Home Assistant or anything else that speaks MQTT.</div>
         <label class="field">
           Broker address
           <input
@@ -334,51 +367,50 @@ function MqttCard({ snap }: { snap: Snapshot }) {
         </div>
         <div>
           <button class="btn primary" disabled={busy || !dirty} onClick={() =>
-              run(async () => {
-                // Reset from what was saved: a new password comes back as "********" again.
-                const s = await patch<Settings>('/api/settings', { mqtt: m });
-                setM(s.mqtt);
-              }, m.url ? 'MQTT saved' : 'MQTT turned off')
+              // A new password comes back as "********" again.
+              run(() => saveDraft(async () => mqttFields((await patchSettings({ mqtt: m })).mqtt), setFields), m.url ? 'MQTT saved' : 'MQTT turned off')
             }
           >
             Save
           </button>
         </div>
       </div>
-    </div>
+    </Collapse>
   );
 }
 
+const energyFields = (e: EnergySettings = DEFAULT_ENERGY): EnergySettings => ({ price: e.price, currency: e.currency });
+
 function EnergyCard({ snap }: { snap: Snapshot }) {
-  const saved = snap.settings.energy ?? DEFAULT_ENERGY;
+  const saved = energyFields(snap.settings.energy);
   const [price, setPrice] = useState(saved.price?.toString() ?? '');
   const [currency, setCurrency] = useState(saved.currency);
   const { busy, run } = useAction();
-  useEffect(() => {
-    setPrice(saved.price?.toString() ?? '');
-    setCurrency(saved.currency);
-  }, [saved.price, saved.currency]);
   const priceN = price.trim() === '' ? null : Number(price.replace(',', '.'));
   const valid = priceN === null || (Number.isFinite(priceN) && priceN >= 0);
-  const dirty = priceN !== saved.price || currency.trim().toUpperCase() !== saved.currency;
+  const [dirty, setDirty, saveDraft] = useEdited({ price: valid ? priceN : price, currency: currency.trim().toUpperCase() }, saved);
   useUnsaved(dirty, 'the energy price');
+  const reset = (to: EnergySettings) => {
+    setPrice(to.price?.toString() ?? '');
+    setCurrency(to.currency);
+  };
+  useFollow(saved, dirty, reset);
+  const edit = (set: (text: string) => void) => (e: Event) => {
+    set((e.target as HTMLInputElement).value);
+    setDirty(true);
+  };
   return (
-    <div class="card">
-      <div class="card-head">
-        <div>
-          <h2>Energy use</h2>
-          <div class="muted small">An estimate of what each show uses, on the Activity tab and in the end-of-show report.</div>
-        </div>
-      </div>
+    <Collapse title="Energy use" right={<CardState edited={dirty}>{saved.price === null ? 'No price set' : `${saved.price} ${saved.currency} per kWh`}</CardState>}>
       <div class="stack">
+        <div class="muted small">An estimate of what each show uses, on the Activity tab and in the end-of-show report.</div>
         <div class="row">
           <label class="field">
             Price per kWh
-            <input type="text" inputMode="decimal" placeholder="0.15" value={price} onInput={(e) => setPrice((e.target as HTMLInputElement).value)} />
+            <input type="text" inputMode="decimal" placeholder="0.15" value={price} onInput={edit(setPrice)} />
           </label>
           <label class="field">
             Currency
-            <input type="text" maxLength={3} placeholder="USD" value={currency} onInput={(e) => setCurrency((e.target as HTMLInputElement).value)} />
+            <input type="text" maxLength={3} placeholder="USD" value={currency} onInput={edit(setCurrency)} />
           </label>
         </div>
         <div class="muted small">
@@ -391,19 +423,18 @@ function EnergyCard({ snap }: { snap: Snapshot }) {
             class="btn primary"
             disabled={busy || !dirty || !valid}
             onClick={() =>
-              run(async () => {
-                // Show what was saved, which can differ from what was typed (rounded, or an empty currency).
-                const s = await patch<Settings>('/api/settings', { energy: { price: priceN, currency: currency.trim() || 'USD' } });
-                setPrice(s.energy?.price?.toString() ?? '');
-                setCurrency(s.energy?.currency ?? DEFAULT_ENERGY.currency);
-              }, 'Energy price saved')
+              // What was saved can differ from what was typed (rounded, or an empty currency).
+              run(
+                () => saveDraft(async () => energyFields((await patchSettings({ energy: { price: priceN, currency: currency.trim() || 'USD' } })).energy), reset),
+                'Energy price saved',
+              )
             }
           >
             Save
           </button>
         </div>
       </div>
-    </div>
+    </Collapse>
   );
 }
 
@@ -411,14 +442,9 @@ function AddressesCard({ snap }: { snap: Snapshot }) {
   const { busy, run } = useAction();
   const on = snap.settings.followMac !== false;
   return (
-    <div class="card">
-      <div class="card-head">
-        <div>
-          <h2>Controller addresses</h2>
-          <div class="muted small">For when a router change or an expired DHCP lease gives a controller a new IP address.</div>
-        </div>
-      </div>
+    <Collapse title="Controller addresses" right={<CardState>{on ? 'Followed when they change' : 'Not followed'}</CardState>}>
       <div class="stack">
+        <div class="muted small">For when a router change or an expired DHCP lease gives a controller a new IP address.</div>
         <Switch
           checked={on}
           disabled={busy}
@@ -431,7 +457,7 @@ function AddressesCard({ snap }: { snap: Snapshot }) {
           hostname are left alone. A DHCP reservation in your router is still the best way to keep addresses fixed.
         </div>
       </div>
-    </div>
+    </Collapse>
   );
 }
 
@@ -479,16 +505,14 @@ function SetupFileCard() {
   );
 }
 
-export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passwordRequired: boolean }) {
-  const [lat, setLat] = useState(snap.settings.latitude?.toString() ?? '');
-  const [lon, setLon] = useState(snap.settings.longitude?.toString() ?? '');
+const locationFields = ({ latitude, longitude }: Settings) => ({ latitude, longitude });
+
+function LocationCard({ snap }: { snap: Snapshot }) {
+  const saved = locationFields(snap.settings);
+  const [lat, setLat] = useState(saved.latitude?.toString() ?? '');
+  const [lon, setLon] = useState(saved.longitude?.toString() ?? '');
   const [from, setFrom] = useState(snap.controllers[0]?.id ?? '');
   const { busy, run } = useAction();
-
-  useEffect(() => {
-    setLat(snap.settings.latitude?.toString() ?? '');
-    setLon(snap.settings.longitude?.toString() ?? '');
-  }, [snap.settings.latitude, snap.settings.longitude]);
 
   // Accept a comma as the decimal separator (54,68), as many keyboards type it.
   const parse = (s: string) => (s.trim() === '' ? null : Number(s.trim().replace(',', '.')));
@@ -497,118 +521,146 @@ export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passw
   const latBad = latN !== null && !(Number.isFinite(latN) && Math.abs(latN) <= 90);
   const lonBad = lonN !== null && !(Number.isFinite(lonN) && Math.abs(lonN) <= 180);
   const error = latBad ? 'Latitude must be a number from -90 to 90.' : lonBad ? 'Longitude must be a number from -180 to 180.' : (latN === null) !== (lonN === null) ? 'Enter both latitude and longitude.' : '';
-  const dirty = latN !== snap.settings.latitude || lonN !== snap.settings.longitude;
+  // What can't be read as a number is compared as it was typed.
+  const [dirty, setDirty, saveDraft] = useEdited({ latitude: latBad ? lat : latN, longitude: lonBad ? lon : lonN }, saved);
   useUnsaved(dirty, 'the location');
+  const fill = (to: { latitude: number | null; longitude: number | null }) => {
+    setLat(to.latitude?.toString() ?? '');
+    setLon(to.longitude?.toString() ?? '');
+  };
+  useFollow(saved, dirty, fill);
+  const edit = (set: (text: string) => void) => (e: Event) => {
+    set((e.target as HTMLInputElement).value);
+    setDirty(true);
+  };
+  const save = () =>
+    run(async () => {
+      const body = { latitude: latN, longitude: lonN };
+      if (!(await okToStart(body))) return; // keep what was typed
+      await saveDraft(async () => locationFields(await patchSettings(body)), fill);
+      toast(latN === null ? 'Location cleared' : 'Location saved');
+    });
 
   return (
-    <div class="stack" style={{ gap: '18px', maxWidth: '760px' }}>
-      <div class="card">
-        <div class="card-head">
-          <div>
-            <h2>Location</h2>
-            <div class="muted small">Used to work out sunset and sunrise for “Sunset → sunrise” schedules.</div>
-          </div>
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Location</h2>
+          <div class="muted small">Used to work out sunset and sunrise for “Sunset → sunrise” schedules.</div>
         </div>
-        <div class="stack">
-          <div class="row">
-            <label class="field">
-              Latitude
-              <input type="text" inputMode="decimal" placeholder="40.71" value={lat} onInput={(e) => setLat((e.target as HTMLInputElement).value)} />
-            </label>
-            <label class="field">
-              Longitude
-              <input type="text" inputMode="decimal" placeholder="-74.01" value={lon} onInput={(e) => setLon((e.target as HTMLInputElement).value)} />
-            </label>
+      </div>
+      <div class="stack">
+        <div class="row">
+          <label class="field">
+            Latitude
+            <input type="text" inputMode="decimal" placeholder="40.71" value={lat} onInput={edit(setLat)} />
+          </label>
+          <label class="field">
+            Longitude
+            <input type="text" inputMode="decimal" placeholder="-74.01" value={lon} onInput={edit(setLon)} />
+          </label>
+          <button class="btn primary" style={{ alignSelf: 'flex-end' }} disabled={busy || !dirty || !!error} onClick={save}>
+            Save
+          </button>
+        </div>
+        {error && dirty && <div class="notice bad">{error}</div>}
+        {snap.controllers.length > 0 && (
+          <div class="row tight">
+            <span class="muted small">Or copy it from a controller's Time & Macros settings:</span>
+            <select value={from} onChange={(e) => setFrom((e.target as HTMLSelectElement).value)}>
+              {snap.controllers.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
             <button
-              class="btn primary"
-              style={{ alignSelf: 'flex-end' }}
-              disabled={busy || !dirty || !!error}
+              class="btn sm"
+              disabled={busy || !from}
               onClick={() =>
                 run(async () => {
-                  const s = await saveWhere({ latitude: latN, longitude: lonN }, latN === null ? 'Location cleared' : 'Location saved');
-                  if (!s) return; // not saved: keep what was typed
-                  setLat(s.latitude?.toString() ?? '');
-                  setLon(s.longitude?.toString() ?? '');
+                  const loc = await get<{ latitude: number; longitude: number }>(`/api/controllers/${from}/location`);
+                  fill(loc);
+                  setDirty(true);
+                  toast('Copied. Check it, then press Save.');
                 })
               }
             >
-              Save
+              Copy
             </button>
           </div>
-          {error && dirty && <div class="notice bad">{error}</div>}
-          {snap.controllers.length > 0 && (
-            <div class="row tight">
-              <span class="muted small">Or copy it from a controller's Time & Macros settings:</span>
-              <select value={from} onChange={(e) => setFrom((e.target as HTMLSelectElement).value)}>
-                {snap.controllers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                class="btn sm"
-                disabled={busy || !from}
-                onClick={() =>
-                  run(async () => {
-                    const loc = await get<{ latitude: number; longitude: number }>(`/api/controllers/${from}/location`);
-                    setLat(String(loc.latitude));
-                    setLon(String(loc.longitude));
-                    toast('Copied. Check it, then press Save.');
-                  })
-                }
-              >
-                Copy
+        )}
+        {snap.sun ? (
+          <div class="notice">
+            <Icon name="sun" /> Sunset {fmtWhen(snap.sun.sunset)} · sunrise {fmtWhen(snap.sun.sunrise)}
+          </div>
+        ) : (
+          <div class="notice warn">No location set yet.</div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RunningCard({ snap, passwordRequired }: { snap: Snapshot; passwordRequired: boolean }) {
+  return (
+    <div class="card">
+      <h2 style={{ marginBottom: '10px' }}>Running the conductor</h2>
+      <div class="stack small muted">
+        <div>
+          For the smoothest shows, set each controller's <b>boot preset</b> to your “Off” preset (Config → LED Preferences) and remove any WLED timers that
+          start the playlist. The conductor turns the show on and off. A controller that reboots mid-show is put back on the right scene within a
+          second or two of coming back online.
+        </div>
+        <div>
+          {passwordRequired ? (
+            <>
+              The conductor asks for a password (set with <span class="mono">PASSWORD</span>).{' '}
+              <button class="btn sm" onClick={() => okToLeave() && void post('/api/logout').then(reloadNow)}>
+                Sign out
               </button>
-            </div>
-          )}
-          {snap.sun ? (
-            <div class="notice">
-              <Icon name="sun" /> Sunset {fmtWhen(snap.sun.sunset)} · sunrise {fmtWhen(snap.sun.sunrise)}
-            </div>
+            </>
           ) : (
-            <div class="notice warn">No location set yet.</div>
+            <>
+              No password is set. Anyone on your network can use this page. To require one, set <span class="mono">PASSWORD</span> and restart.
+            </>
           )}
         </div>
+        <div>Version {snap.server.version}</div>
       </div>
+    </div>
+  );
+}
 
-      <TimeZoneCard snap={snap} />
+/** A group of cards under a heading. */
+function Part({ title, children }: { title: string; children: ComponentChildren }) {
+  return (
+    <section class="part" aria-label={title}>
+      <h2>{title}</h2>
+      {children}
+    </section>
+  );
+}
 
-      <AlertsCard snap={snap} />
-
-      <MqttCard snap={snap} />
-
-      <EnergyCard snap={snap} />
-
-      <AddressesCard snap={snap} />
-
-      <SetupFileCard />
-
-      <div class="card">
-        <h2 style={{ marginBottom: '10px' }}>Running the conductor</h2>
-        <div class="stack small muted">
-          <div>
-            For the smoothest shows, set each controller's <b>boot preset</b> to your “Off” preset (Config → LED Preferences) and remove any WLED timers that
-            start the playlist. The conductor turns the show on and off. A controller that reboots mid-show is put back on the right scene within a
-            second or two of coming back online.
-          </div>
-          <div>
-            {passwordRequired ? (
-              <>
-                The conductor asks for a password (set with <span class="mono">PASSWORD</span>).{' '}
-                <button class="btn sm" onClick={() => okToLeave() && void post('/api/logout').then(reloadNow)}>
-                  Sign out
-                </button>
-              </>
-            ) : (
-              <>
-                No password is set. Anyone on your network can use this page. To require one, set <span class="mono">PASSWORD</span> and restart.
-              </>
-            )}
-          </div>
-          <div>Version {snap.server.version}</div>
-        </div>
-      </div>
+export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passwordRequired: boolean }) {
+  return (
+    <div class="settings">
+      <Part title="Basics">
+        <LocationCard snap={snap} />
+        <TimeZoneCard snap={snap} />
+      </Part>
+      <Part title="Notifications">
+        <AlertsCard snap={snap} />
+      </Part>
+      <Part title="Advanced">
+        <MqttCard snap={snap} />
+        <EnergyCard snap={snap} />
+        <AddressesCard snap={snap} />
+      </Part>
+      <Part title="Backup and about">
+        <SetupFileCard />
+        <RunningCard snap={snap} passwordRequired={passwordRequired} />
+      </Part>
     </div>
   );
 }
