@@ -125,7 +125,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
         </div>
       )}
       {view === null && group.seasons.length > 0 && (
-        <div class="muted small" style={{ marginBottom: 10 }}>
+        <div class="muted small" style={{ marginBottom: '10px' }}>
           These play on dates outside every season.
         </div>
       )}
@@ -210,7 +210,7 @@ export function StepsEditor(props: { group: Group; rt: GroupRuntime | undefined;
         </div>
       )}
 
-      <div class="row between" style={{ marginTop: 14 }}>
+      <div class="row between" style={{ marginTop: '14px' }}>
         <button
           class="btn sm"
           onClick={() =>

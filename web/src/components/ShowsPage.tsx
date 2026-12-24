@@ -42,7 +42,7 @@ export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: string) 
         <div class="card empty">
           <div class="big">🎄</div>
           <h2>Create your first show</h2>
-          <p class="muted" style={{ maxWidth: 520, margin: '8px auto 18px' }}>
+          <p class="muted" style={{ maxWidth: '520px', margin: '8px auto 18px' }}>
             A show group is a set of WLED controllers that always run the same preset number at the same moment. Each controller keeps its own presets, so
             preset 1 can look different on the tree and the roofline.
           </p>
@@ -91,11 +91,11 @@ function GroupView({ group, snap, goto }: { group: Group; snap: Snapshot; goto: 
   const [editingMembers, setEditingMembers] = useState(false);
 
   return (
-    <div class="stack" style={{ gap: 18 }}>
+    <div class="stack" style={{ gap: '18px' }}>
       <HeroCard group={group} rt={rt} snap={snap} presets={presets} onEditMembers={() => setEditingMembers(true)} />
       <div class="grid-2">
         <StepsEditor group={group} rt={rt} snap={snap} presets={presets} />
-        <div class="stack" style={{ gap: 18 }}>
+        <div class="stack" style={{ gap: '18px' }}>
           <ScheduleCard group={group} rt={rt} snap={snap} presets={presets} goto={goto} />
           {(group.schedule.mode === 'sun' || group.schedule.mode === 'times') && <NightsCard key={group.id} group={group} snap={snap} />}
           <BrightnessCard group={group} />
@@ -158,7 +158,7 @@ function MembersDialog({ group, snap, onClose }: { group: Group; snap: Snapshot;
             const st = snap.statuses[c.id];
             return (
               <label key={c.id} class="list-item" style={{ cursor: 'pointer' }}>
-                <input type="checkbox" checked={ids.includes(c.id)} onChange={() => toggle(c.id)} style={{ width: 18, height: 18 }} />
+                <input type="checkbox" checked={ids.includes(c.id)} onChange={() => toggle(c.id)} style={{ width: '18px', height: '18px' }} />
                 <span class={`dot ${st?.online ? 'ok' : 'bad'}`} />
                 <div class="grow">
                   <div style={{ fontWeight: 600 }}>{c.name}</div>
@@ -172,7 +172,7 @@ function MembersDialog({ group, snap, onClose }: { group: Group; snap: Snapshot;
           })}
         </div>
       )}
-      <div class="row" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
+      <div class="row" style={{ justifyContent: 'flex-end', marginTop: '16px' }}>
         <button class="btn ghost" onClick={onClose}>
           Cancel
         </button>
@@ -210,10 +210,10 @@ function GroupSettings({ group }: { group: Group }) {
     : [...RESUME_CHOICES, [group.resumeAfterMin, `After ${group.resumeAfterMin} minutes`] as [number | null, string]];
   return (
     <div class="card">
-      <label class="field" style={{ marginBottom: 16 }}>
+      <label class="field" style={{ marginBottom: '16px' }}>
         Resume a paused show
         <select
-          style={{ maxWidth: 320 }}
+          style={{ maxWidth: '320px' }}
           value={group.resumeAfterMin ?? ''}
           disabled={busy}
           onChange={(e) => {
