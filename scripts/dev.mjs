@@ -30,7 +30,7 @@ const removeDataDir = () => {
 };
 process.on('exit', removeDataDir);
 const apiEnv = mock
-  ? { ...process.env, PORT: String(apiPort), DATA_DIR: dataDir, DISCOVERY: 'off', HOST: '127.0.0.1', PASSWORD: '', ALLOWED_HOSTS: '', ALLOWED_ORIGINS: '' }
+  ? { ...process.env, PORT: String(apiPort), DATA_DIR: dataDir, DISCOVERY: 'off', HOST: '127.0.0.1', PASSWORD: '', ALLOWED_HOSTS: '', ALLOWED_ORIGINS: '', ALLOWED_FRAMES: '' }
   : { ...process.env, DATA_DIR: dataDir };
 
 const procs = [];

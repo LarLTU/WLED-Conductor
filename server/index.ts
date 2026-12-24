@@ -20,7 +20,7 @@ import { EventLog } from './log.js';
 import { MqttBridge } from './mqtt.js';
 import { appZone } from './schedule.js';
 import { Store } from './store.js';
-import { registerWeb } from './web.js';
+import { framePolicy, registerWeb } from './web.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -30,6 +30,7 @@ const DATA_DIR = path.resolve(process.env.DATA_DIR ?? 'data');
 const DISCOVERY = !/^(0|false|no|off)$/i.test(process.env.DISCOVERY ?? 'true');
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS ?? '').split(',').filter((s) => s.trim());
 const ALLOWED_HOSTS = (process.env.ALLOWED_HOSTS ?? '').split(',').filter((s) => s.trim());
+const ALLOWED_FRAMES = (process.env.ALLOWED_FRAMES ?? '').split(',').filter((s) => s.trim());
 const PASSWORD = process.env.PASSWORD || null;
 
 function findUp(rel: string): string | null {
@@ -84,7 +85,9 @@ async function main() {
 
   const webDir = [path.resolve(here, '../../web'), path.resolve(process.cwd(), 'dist/web')].find((p) => existsSync(path.join(p, 'index.html')));
   if (webDir) {
-    await registerWeb(app, webDir);
+    const frames = framePolicy(ALLOWED_FRAMES);
+    for (const site of frames.bad) log.warn(`ALLOWED_FRAMES: “${site}” is ignored. Write a site as http://homeassistant.local:8123, starting with http:// or https://, with commas between sites. Browsers don't take IPv6 addresses or names with _ here.`);
+    await registerWeb(app, webDir, frames.policy);
   } else {
     app.get('/', async () => 'WLED Conductor API is running. Build the UI with `npm run build`, or use `npm run dev`.');
   }

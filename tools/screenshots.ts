@@ -41,7 +41,7 @@ children.push(
 
 function startApp(): ChildProcess {
   const app = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
-    env: { ...process.env, PORT: String(APP_PORT), HOST: '127.0.0.1', DATA_DIR: data, DISCOVERY: 'false', PASSWORD: '', ALLOWED_HOSTS: '', TZ: 'America/New_York' },
+    env: { ...process.env, PORT: String(APP_PORT), HOST: '127.0.0.1', DATA_DIR: data, DISCOVERY: 'false', PASSWORD: '', ALLOWED_HOSTS: '', ALLOWED_FRAMES: '', TZ: 'America/New_York' },
     stdio: 'ignore',
   });
   children.push(app);

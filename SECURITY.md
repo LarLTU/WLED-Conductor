@@ -17,6 +17,7 @@ WLED Conductor is built for a home network. Keep these in mind:
 - **WLED itself has no authentication** by default. Anyone who can reach a controller can change it, with or without the conductor.
 - **Without `PASSWORD`, anyone on your network can use the conductor.** Set one if other people use your network.
 - **Don't expose the port to the internet directly.** If you want to reach it from outside, use a VPN (WireGuard, Tailscale) or a reverse proxy with HTTPS and its own authentication, and set `ALLOWED_HOSTS`.
+- **Other websites can't show the conductor inside their own page**, where they could trick you into clicking its buttons, unless you list them in `ALLOWED_FRAMES`. List only sites you run yourself.
 - **Sign-in sessions** last a year and are tied to the password. Signing out removes the session from that browser; to sign out every browser (for example after a lost phone), change `PASSWORD` and restart.
 - **The setup file** (Settings → Download setup) contains your alert address and MQTT password. Keep it private. Anyone who can use the conductor can download it, so set `PASSWORD` if that matters to you.
 - **The data folder** holds the same secrets in `conductor.json` and its copies. The conductor makes those files readable only by the user it runs as (some network shares don't support that).
