@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { registerWeb } from '../server/web.js';
+import { framePolicy, registerWeb } from '../server/web.js';
 
 const PAGE = '<!doctype html><title>WLED Conductor</title>';
 const SCRIPT = 'console.log("lights");'.repeat(50);
@@ -71,4 +71,26 @@ test('an asset of another version is not found, and is not kept', async () => {
   assert.doesNotMatch(res.body, /doctype/);
   assert.equal(res.headers['cache-control'], undefined);
   assert.equal((await get('/api/nothing')).statusCode, 404);
+});
+
+test('only the app itself and the sites allowed can show it inside their own page', async () => {
+  const none = "frame-ancestors 'self'";
+  // Also the answer that says the page is the same: the browser takes the headers from it.
+  for (const url of ['/', '/index.html', '/some/page']) {
+    const page = await get(url);
+    assert.equal(page.headers['content-security-policy'], none);
+    const again = await get(url, { 'if-none-match': String(page.headers.etag) });
+    assert.equal(again.statusCode, 304);
+    assert.equal(again.headers['content-security-policy'], none);
+  }
+
+  assert.deepEqual(framePolicy([]), { policy: none, bad: [] });
+  assert.deepEqual(framePolicy([' http://homeassistant.local:8123/ ', 'https://HA.example.com/lovelace/0', 'http://[fd00::1]:8123']), {
+    policy: `${none} http://homeassistant.local:8123 https://ha.example.com http://[fd00::1]:8123`,
+    bad: [],
+  });
+  // Nothing that means something else, or more, in the header gets into it.
+  const bad = ['homeassistant.local:8123', '192.168.1.5', 'http://', 'http://*', 'https://*.example.com', "http://a;script-src'none'", 'javascript:alert(1)'];
+  assert.deepEqual(framePolicy(bad), { policy: none, bad });
+  assert.deepEqual(framePolicy(['http://homeassistant.local:8123', '*']), { policy: 'frame-ancestors *', bad: [] });
 });

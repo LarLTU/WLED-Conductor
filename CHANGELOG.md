@@ -4,6 +4,7 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
+- Security: other websites can no longer show the app inside their own page, where they could trick you into clicking its buttons. **If you show the app on a dashboard, such as a Webpage card in Home Assistant**, set `ALLOWED_FRAMES` to the dashboard's address (for example `http://homeassistant.local:8123`) and restart, or it says "refused to connect" there.
 - The app opens faster: its files are sent compressed (about a third of the size), and the browser keeps them until the next update.
 - Easier to use with a keyboard or a screen reader: a dialog has a name, keeps the keyboard inside it, and gives it back to the button that opened it. Colored and faint text is easier to read, most of all in the light theme, and buttons are bigger on a phone.
 - MQTT works with a password and no user name, and Settings says what is wrong when the broker can't be reached or refuses the login, and keeps trying. Before, it could say "Connecting…" forever, and gave up after one refused login.

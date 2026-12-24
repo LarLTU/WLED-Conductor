@@ -1,10 +1,29 @@
-// Serves the built web app: compressed, and kept by the browser where that is safe.
+// Serves the built web app: compressed, kept by the browser where that is safe, and not shown inside other sites.
 
 import path from 'node:path';
 import fastifyStatic from '@fastify/static';
 import type { FastifyInstance } from 'fastify';
 
-export async function registerWeb(app: FastifyInstance, webDir: string): Promise<void> {
+/**
+ * The header that says which sites may show the app inside their own page: the app itself, and `sites`
+ * (ALLOWED_FRAMES, "http://homeassistant.local:8123"). Any other site could put the app, invisible, over its own
+ * buttons, and let clicks meant for those control the lights. "*" allows any site, and is sent too: without a
+ * header, a browser that kept the page goes on using the one it got with it.
+ */
+export function framePolicy(sites: string[]): { policy: string; bad: string[] } {
+  const origins: string[] = [];
+  const bad: string[] = [];
+  for (const site of sites.map((s) => s.trim())) {
+    if (site === '*') return { policy: 'frame-ancestors *', bad: [] };
+    const url = /^https?:\/\//i.test(site) && URL.canParse(site) ? new URL(site) : null;
+    // A name with * or ; in it would mean something else in the header.
+    if (url && /^[\w.:[\]-]+$/.test(url.host)) origins.push(url.origin);
+    else bad.push(site);
+  }
+  return { policy: ["frame-ancestors 'self'", ...origins].join(' '), bad };
+}
+
+export async function registerWeb(app: FastifyInstance, webDir: string, policy = framePolicy([]).policy): Promise<void> {
   const assets = path.join(webDir, 'assets') + path.sep;
   await app.register(fastifyStatic, {
     root: webDir,
@@ -16,6 +35,7 @@ export async function registerWeb(app: FastifyInstance, webDir: string): Promise
       // on every visit (a short "not modified" when it's the same), so an update shows up right away.
       reply.header('cache-control', file.startsWith(assets) ? 'public, max-age=31536000, immutable' : 'no-cache');
       reply.header('vary', 'accept-encoding');
+      reply.header('content-security-policy', policy);
     },
   });
   app.setNotFoundHandler((req, reply) => {

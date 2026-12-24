@@ -26,6 +26,18 @@ test('the build makes compressed files, and the app sends them', async ({ page }
   for (const [url, encoding] of assets) expect(['gzip', 'br'], url).toContain(encoding);
 });
 
+test('another site cannot show the app inside its own page', async ({ page, baseURL }) => {
+  await page.goto('http://127.0.0.1:9301/json/info');
+  const refused = page.waitForEvent('console', (m) => m.text().includes('frame-ancestors'));
+  await page.evaluate((app) => {
+    const frame = document.createElement('iframe');
+    frame.src = app;
+    document.body.append(frame);
+  }, baseURL!);
+  await refused;
+  await expect(page.frameLocator('iframe').getByRole('navigation')).toHaveCount(0);
+});
+
 test('add both controllers by address', async ({ page }) => {
   await page.goto('/#controllers');
   await page.getByRole('button', { name: 'Add controller', exact: true }).click();

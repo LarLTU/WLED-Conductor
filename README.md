@@ -260,6 +260,7 @@ Everything the conductor knows lives in the data folder (`/data` in the containe
 | `PASSWORD` | *(empty)* | Require this password to use the UI and API. Scripts can send it as `Authorization: Bearer <password>` or with Basic auth (any user name). After 10 wrong passwords from one address, that address is refused for 10 minutes (behind a reverse proxy every request comes from the proxy's address, so this applies to everyone). Changing it signs everyone out |
 | `ALLOWED_HOSTS` | *(empty)* | Comma-separated domain names this server may be reached by, e.g. `lights.example.com`. IP addresses, `localhost`, single-word names (`unraid`) and local names (`.local`, `.lan`, `.home.arpa`…) always work. Needed when a reverse proxy passes a public domain in the `Host` header; `*` turns the check off |
 | `ALLOWED_ORIGINS` | *(empty)* | Comma-separated extra origins allowed to use the API, e.g. `https://lights.example.com`. Only needed behind a reverse proxy that rewrites the `Host` header |
+| `ALLOWED_FRAMES` | *(empty)* | Comma-separated sites that may show the app inside their own page, e.g. `http://homeassistant.local:8123` for a Webpage card in Home Assistant. Write each one as it is in the browser's address bar, up to the port. `*` allows any site, which lets a hostile one trick you into clicking the app's buttons |
 
 Everything else is set in the UI and stored in the data folder:
 
@@ -287,6 +288,8 @@ Anything else that speaks MQTT can use the topics directly (the prefix is `wled-
 
 The group id is shown in the help text on the Settings page. Deleting a group removes its device from Home Assistant. There is also an HTTP API; see [docs/API.md](docs/API.md).
 
+To show the app itself on a Home Assistant dashboard (a Webpage card), set `ALLOWED_FRAMES` to your Home Assistant address, such as `http://homeassistant.local:8123`, and restart the conductor. If you open Home Assistant by more than one address, list them all, with commas between. If Home Assistant is opened over `https`, the app needs `https` too. And with `PASSWORD` set, you can only sign in there when both are opened by the same host name or IP address. The MQTT entities work in every case.
+
 ## Tips
 
 - **Give controllers fixed IPs** (DHCP reservations) so the conductor always finds them. If an address changes anyway, the conductor looks for the controller by its MAC address (mDNS, and a scan of its old subnet after 2 minutes) and switches to the new address. Turn this off in Settings → Controller addresses.
@@ -294,7 +297,7 @@ The group id is shown in the help text on the Settings page. Deleting a group re
 - **Steps should be regular presets**, not playlists. The conductor is the playlist now.
 - **Use the same WLED version on every controller in a group.** Effects and palettes change between WLED releases, so the same preset can look different on different firmware.
 - **Pause before testing.** Changes made in the WLED app during a show are undone within the re-sync interval. Press **Pause**, or use the manual controls, which pause automatically.
-- **Set a password** (`PASSWORD`) if anyone else uses your network, and before exposing the port anywhere. Without one, anyone on your network can use the UI. Even without a password, the API refuses requests and live-feed connections that come from other websites (checked with the browser's `Origin` header) and requests for unknown domain names (DNS rebinding), so a web page open on your network can't control the lights.
+- **Set a password** (`PASSWORD`) if anyone else uses your network, and before exposing the port anywhere. Without one, anyone on your network can use the UI. Even without a password, the API refuses requests and live-feed connections that come from other websites (checked with the browser's `Origin` header) and requests for unknown domain names (DNS rebinding), so a web page open on your network can't control the lights. Other sites can't show the app inside their own page either (see `ALLOWED_FRAMES`).
 
 ## Troubleshooting
 
@@ -309,6 +312,8 @@ The group id is shown in the help text on the Settings page. Deleting a group re
 **The same preset looks different on two controllers.** That's expected when their presets differ: each controller plays its *own* preset with that number. Use **Compare** in the preset matrix to see the differences side by side, **Copy a preset** to make them match, and run the same WLED version on all of them.
 
 **"Request from another site refused" or a refused host name behind a reverse proxy.** Set `ALLOWED_HOSTS` to the domain name you use (and `ALLOWED_ORIGINS` if the proxy rewrites the `Host` header). See [Configuration](#configuration).
+
+**The app says "refused to connect" inside a dashboard or another page.** Browsers only show it inside sites you allow. Set `ALLOWED_FRAMES` to the address of that dashboard. See [Configuration](#configuration).
 
 **Forgot the password.** It's the `PASSWORD` setting of the container or service (in `/etc/wled-conductor.env` if you used the installer). Change it and restart; everyone is signed out.
 
