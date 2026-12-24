@@ -310,13 +310,36 @@ test('a pause does not end a show: one report when it is over, about the whole n
   [n, ...more] = await told({ phase: 'hold', hold: hold(true) });
   assert.deepEqual([n.breaks.length, more.length], [1, 0]);
 
-  // Over while the conductor was off: too late to tell. The same for a group deleted while paused.
+  // Resumed without steps to play, it is still on. Paused and then stopped, it was stopped.
   await told({ ...playing, windowStart: '2026-12-11T16:00:00.000Z' });
+  await told(paused);
+  const steps = g.steps.splice(0);
+  assert.deepEqual(await told(playing), []);
+  g.steps.push(...steps);
+  assert.deepEqual(await told(playing), []);
+  assert.deepEqual(await told(paused), []);
+  [n, ...more] = await told({ hold: hold(true) });
+  assert.deepEqual([n.endedBy, n.breaks.length, more.length], ['Stopped by user', 1, 0]);
+
+  // The clock is wrong after a restart, so no show seems to be on: still paused.
+  await told({ ...playing, windowStart: '2026-12-12T16:00:00.000Z' });
   await told(paused);
   h.stop();
   h = begin();
+  assert.deepEqual(await told({ windowStart: null, hold: { ...hold(), endsAt: new Date(Date.now() + 60 * MIN).toISOString() } }), []);
+  // Over during a restart: told then, unless it is more than a day ago.
+  h.stop();
+  h = begin();
+  assert.equal((await told({ phase: 'off', hold: null })).length, 1);
+  await told({ ...playing, windowStart: '2026-12-13T16:00:00.000Z' });
+  await told(paused);
+  h.stop();
+  mock.timers.tick(25 * 60 * MIN);
+  h = begin();
   assert.deepEqual(await told({ phase: 'off', hold: null, windowStart: null }), []);
-  await told({ ...playing, windowStart: '2026-12-12T16:00:00.000Z' });
+
+  // A group deleted while paused.
+  await told({ ...playing, windowStart: '2026-12-14T16:00:00.000Z' });
   await told(paused);
   store.data.groups.splice(store.data.groups.indexOf(g), 1);
   assert.deepEqual(await told({}), []);

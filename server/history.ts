@@ -23,6 +23,7 @@ const SEEN_EVERY_MS = 5 * 60_000;
 const STARTUP_GRACE_MS = 30_000;
 /** Energy is added up between ticks; a longer gap (a stalled process, a rehearsal) counts as at most this much. */
 const MAX_ENERGY_GAP_MS = 60_000;
+const DAY_MS = 86_400_000;
 
 type TimeField = 'offlineSec' | 'outOfStepSec';
 
@@ -83,8 +84,6 @@ export class ShowHistory extends EventEmitter {
     const t = now.getTime();
     const rt = this.engine.runtime();
     const groups = new Map(this.store.data.groups.map((g) => [g.id, g]));
-    // Paused before a restart. If those shows ended meanwhile, it is too late to tell.
-    const old = new Set(this.firstTick ? this.store.data.history.filter((h) => h.unfinished) : []);
     for (const rec of this.store.data.history) {
       if (rec.end === null && !groups.has(rec.groupId)) this.close(rec, t, 'Group deleted');
     }
@@ -122,15 +121,15 @@ export class ShowHistory extends EventEmitter {
       }
       this.track(g, r, rec, t);
     }
-    this.finish(rt, old);
+    this.finish(rt, t);
     this.firstTick = false;
   };
 
   /**
    * Tell about the shows that are over. Each pause ends a record, but the show only ends when the schedule
-   * ends it, or it is stopped or turned off. `quiet`: records whose show ended unseen.
+   * ends it, or it is stopped or turned off.
    */
-  private finish(rt: Record<string, GroupRuntime>, quiet: Set<ShowRecord>) {
+  private finish(rt: Record<string, GroupRuntime>, t: number) {
     const { history, groups } = this.store.data;
     const waiting = history.filter((h) => h.unfinished);
     while (waiting.length) {
@@ -138,13 +137,24 @@ export class ShowHistory extends EventEmitter {
       const same = (h: ShowRecord) => h.groupId === groupId && h.window === window;
       const mine = waiting.filter(same);
       for (const h of mine) waiting.splice(waiting.indexOf(h), 1);
-      const deleted = !groups.some((g) => g.id === groupId);
-      const r = deleted ? undefined : rt[groupId];
-      if (r?.phase === 'rehearsal' || history.some((h) => same(h) && h.end === null)) continue;
-      // Paused, during its hours. (A show that is always on has no window.)
-      if (r?.phase === 'hold' && !r.hold?.stopped && (!window || r.windowStart)) continue;
-      this.store.update(() => mine.forEach((h) => delete h.unfinished));
-      if (mine.every((h) => quiet.has(h)) || deleted) continue;
+      const last = mine[mine.length - 1];
+      const g = groups.find((x) => x.id === groupId);
+      const r = g && rt[groupId];
+      if (r?.phase === 'rehearsal') continue;
+      // It is on, also when there are no steps to play.
+      if (r?.phase === 'show' && r.windowStart === (window ?? null)) continue;
+      // Paused, and its hours aren't over: also when the clock is still wrong after a restart, and it looks like no
+      // show is on. (A show that is always on has no window.)
+      if (r?.phase === 'hold' && r.hold && !r.hold.stopped && (!window || r.windowStart || (r.hold.endsAt && Date.parse(r.hold.endsAt) > t))) continue;
+      // Over while the conductor was off for long: a report of days ago, which only has clock times, would confuse.
+      const late = this.firstTick && t - Date.parse(last.end!) > DAY_MS;
+      this.store.update(() => {
+        mine.forEach((h) => delete h.unfinished);
+        // Paused first, and then stopped or turned off.
+        const reason = g && endReason(g, r);
+        if (reason) last.endedBy = reason;
+      });
+      if (!g || late) continue;
       // The whole night, also what was told about before a Stop. Without a window: since it was last told.
       const [night] = showNights((window ? history.filter(same) : mine).map((h) => ({ ...h, window: window ?? 'none' })));
       this.emit('ended', night);
