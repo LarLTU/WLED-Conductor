@@ -283,6 +283,10 @@ h3 {
   flex-wrap: nowrap;
   align-items: flex-start;
 }
+.setup .card-head > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .setup ol {
   list-style: none;
   margin: 0;
@@ -321,6 +325,19 @@ h3 {
 .setup .done .title {
   color: var(--muted);
   font-weight: 400;
+}
+@media (max-width: 600px) {
+  /* The button goes below the text, in line with it. */
+  .setup li {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+  .setup .what {
+    flex-basis: calc(100% - 36px);
+  }
+  .setup li .btn {
+    margin-left: 36px;
+  }
 }
 #steps {
   scroll-margin-top: 80px;

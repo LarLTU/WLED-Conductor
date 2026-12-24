@@ -436,11 +436,17 @@ test('a time zone that would start a show asks first', async ({ page }) => {
 });
 
 test('every tab fits a phone screen without sideways scrolling', async ({ page }) => {
+  // A group that isn't set up, for the setup list, with a name that can't wrap between words.
+  const made = await (await page.request.post('/api/groups', { data: { name: 'Frontyardandroofline'.repeat(3) } })).json();
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#shows');
+  await page.getByRole('button', { name: made.name }).click();
+  await expect(page.locator('.setup').getByRole('button', { name: 'Hide' })).toBeInViewport({ ratio: 1 });
   for (const tab of ['shows', 'controllers', 'activity', 'settings']) {
     await page.goto(`/#${tab}`);
     await expect(page.locator('main, .app, body').first()).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `#${tab} scrolls sideways by ${overflow}px`).toBeLessThanOrEqual(0);
   }
+  await page.request.delete(`/api/groups/${made.id}`);
 });
