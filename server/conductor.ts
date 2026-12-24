@@ -10,6 +10,7 @@ import { EventEmitter } from 'node:events';
 import { buildStatePayload } from '../shared/look.js';
 import { mapPreset, validPreset } from '../shared/presets.js';
 import { seasonAt, seasonSteps } from '../shared/seasons.js';
+import { readyToRun } from '../shared/setup.js';
 import type { Group, GroupPhase, GroupRuntime, LookPatch, NightException, Season, Settings, ShowStep } from '../shared/types.js';
 import { wallClock, zonedTime } from '../shared/tz.js';
 import type { Devices } from './devices.js';
@@ -208,6 +209,8 @@ export class Conductor extends EventEmitter {
     const sched = groupWindow(g, this.store.data.settings, now);
     st.problem = sched.problem;
     st.next = sched.next;
+    // Turned on with everything in place: the setup checklist is done, also after it is turned off again.
+    if (!g.setupDone && g.enabled && readyToRun(g, this.store.data.settings)) this.store.update(() => (g.setupDone = true));
 
     // A hold is released automatically when a scheduled show starts after it was
     // placed, so a forgotten "pause" never costs a night. The scheduled show then

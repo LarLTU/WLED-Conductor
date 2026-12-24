@@ -110,6 +110,7 @@ function addGroup(over: Partial<Group>): Group {
     presetMap: {},
     seasons: [],
     resumeAfterMin: null,
+    setupDone: true,
     ...over,
   };
   store.data.groups.push(g);
@@ -273,6 +274,21 @@ test('"Lights off" turns the power off even when the show ends with a preset tha
   await advance(1000);
   assert.equal(b.state.on, false);
   assert.deepEqual(b.sent.slice(bBefore), [{ on: false, udpn: { nn: true } }]);
+});
+
+test('the setup list is done once the conductor is on with everything in place, and stays done', async () => {
+  devices.add('a');
+  store.data.settings = { ...store.data.settings, latitude: null, longitude: null };
+  const g = addGroup({ setupDone: false, schedule: { ...DEFAULT_SCHEDULE, mode: 'sun' } });
+  conductor.start();
+  await advance(1500);
+  assert.equal(g.setupDone, false, 'sunset needs a location');
+  store.update(() => (g.schedule = { ...DEFAULT_SCHEDULE, mode: 'manual' }));
+  await advance(1500);
+  assert.equal(g.setupDone, true);
+  store.update(() => Object.assign(g, { enabled: false, controllerIds: [] }));
+  await advance(1500);
+  assert.equal(g.setupDone, true);
 });
 
 test('Stop runs the end preset; "Lights off" afterwards switches to power off', async () => {

@@ -153,6 +153,10 @@ export function groupPatch(v: unknown, current: Group): Partial<Group> {
     if (typeof v.enabled !== 'boolean') throw new BadRequest('enabled must be true or false');
     out.enabled = v.enabled;
   }
+  if (v.setupDone !== undefined) {
+    if (typeof v.setupDone !== 'boolean') throw new BadRequest('setupDone must be true or false');
+    out.setupDone = v.setupDone;
+  }
   if (v.presetMap !== undefined) out.presetMap = presetMap(v.presetMap);
   if (v.seasons !== undefined) out.seasons = seasons(v.seasons);
   if (v.resumeAfterMin !== undefined) out.resumeAfterMin = v.resumeAfterMin === null ? null : int(v.resumeAfterMin, 'Resume after (minutes)', 1, 1440);

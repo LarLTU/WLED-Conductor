@@ -28,7 +28,7 @@ For Home Assistant and other home automation, the [MQTT bridge](../README.md#hom
 | POST | `/api/controllers/:id/copy-preset` | `{fromControllerId, fromPresetId, toPresetId}` |
 | GET | `/api/controllers/:id/location` | Lat/long from the controller's settings |
 | POST | `/api/groups` | Create `{name}` |
-| PATCH/DELETE | `/api/groups/:id` | Update steps, seasons, schedule, members, presetMap, resumeAfterMin, exceptions… / delete. `exceptions` is the whole list of one-off dates: `[{date: "2026-12-24", off?: true, start?: "17:00", stop?: "01:00"}]` |
+| PATCH/DELETE | `/api/groups/:id` | Update steps, seasons, schedule, members, presetMap, resumeAfterMin, setupDone, exceptions… / delete. `exceptions` is the whole list of one-off dates: `[{date: "2026-12-24", off?: true, start?: "17:00", stop?: "01:00"}]` |
 | GET | `/api/groups/:id/upcoming` | The next 14 nights: each day's show start and stop, seasons, one-off change, and why there is no show (`skipped`, `weekday`, `dates`, `none`, `times`) |
 | POST | `/api/groups/:id/import-playlist` | `{controllerId, presetId, seasonId?}` |
 | GET | `/api/groups/:id/compare/:presetId` | A show preset on each controller (after its numbering), side by side |

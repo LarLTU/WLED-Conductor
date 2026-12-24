@@ -74,7 +74,7 @@ test('a setup saved by an older version loads with the new fields filled in', as
     JSON.stringify({
       version: 1,
       controllers: [],
-      groups: [{ id: 'g', name: 'Yard', controllerIds: [], steps: [], schedule: { mode: 'times', startOffsetMin: 0, stopOffsetMin: 0, startTime: '17:00', stopTime: '23:00' } }],
+      groups: [{ id: 'g', name: 'Yard', controllerIds: [], steps: [], schedule: { mode: 'times', startOffsetMin: 0, stopOffsetMin: 0, startTime: '17:00', stopTime: '23:00' } }, { id: 'h', name: 'Porch', controllerIds: [], steps: [{ id: 's', presetId: 1, duration: 60 }] }, { id: 'i', name: 'Edited by hand', seasons: [null, {}] }],
       settings: { latitude: 1, longitude: 2 },
       runtime: {},
     }),
@@ -86,6 +86,8 @@ test('a setup saved by an older version loads with the new fields filled in', as
   assert.equal(sch.sunStop, 'sunrise');
   assert.deepEqual(sch.days, [0, 1, 2, 3, 4, 5, 6]);
   assert.equal(sch.dateFrom, null);
+  // Only a group that was never given steps gets the setup list.
+  assert.deepEqual(s.data.groups.map((g) => g.setupDone), [false, true, false]);
   assert.equal(s.data.settings.latitude, 1);
   assert.equal(s.data.settings.timezone, null);
   assert.deepEqual(s.data.settings.alerts, { url: null, format: 'ntfy', chatId: '', afterMinutes: 5, summary: false });

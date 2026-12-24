@@ -10,6 +10,10 @@ import { DEFAULT_ENERGY } from '../shared/power.js';
 import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Controller, type Group, type NightException, type OffAction, type Settings, type ShowRecord } from '../shared/types.js';
 import { exceptions as checkNights } from './validate.js';
 
+/** Older files don't say whether a group is set up: one with steps is. (The file is not checked yet, so nothing is taken for granted.) */
+const hadSteps = (g: { steps?: unknown; seasons?: unknown }): boolean =>
+  (Array.isArray(g.steps) && g.steps.length > 0) || (Array.isArray(g.seasons) && g.seasons.some((s: { steps?: unknown } | null) => Array.isArray(s?.steps) && s.steps.length > 0));
+
 export interface PersistedRuntime {
   /** windowKey is only present in files written by older versions. */
   /** lightsOff: keep sending "off" to members that come online (Stop pressed during show hours). */
@@ -88,7 +92,7 @@ async function readData(file: string): Promise<ReadResult> {
         ...raw,
         controllers: Array.isArray(raw.controllers) ? raw.controllers : [],
         // Fill in fields added in later versions.
-        groups: Array.isArray(raw.groups) ? raw.groups.map((g: Group) => ({ ...g, schedule: { ...DEFAULT_SCHEDULE, ...g.schedule }, presetMap: g.presetMap ?? {}, seasons: Array.isArray(g.seasons) ? g.seasons : [], resumeAfterMin: g.resumeAfterMin ?? null, exceptions: savedNights(g.exceptions) })) : [],
+        groups: Array.isArray(raw.groups) ? raw.groups.map((g: Group) => ({ ...g, schedule: { ...DEFAULT_SCHEDULE, ...g.schedule }, presetMap: g.presetMap ?? {}, seasons: Array.isArray(g.seasons) ? g.seasons : [], resumeAfterMin: g.resumeAfterMin ?? null, setupDone: typeof g.setupDone === 'boolean' ? g.setupDone : hadSteps(g), exceptions: savedNights(g.exceptions) })) : [],
         settings: { ...EMPTY.settings, ...raw.settings, alerts: { ...DEFAULT_ALERTS, ...raw.settings?.alerts }, mqtt: { ...DEFAULT_MQTT, ...raw.settings?.mqtt }, energy: { ...DEFAULT_ENERGY, ...raw.settings?.energy } },
         history: Array.isArray(raw.history) ? raw.history.filter(validRecord) : [],
         runtime: raw.runtime ?? {},

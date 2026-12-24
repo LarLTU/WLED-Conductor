@@ -33,29 +33,44 @@ test('add both controllers by address', async ({ page }) => {
 
 test('build a show from a WLED playlist and run it', async ({ page }) => {
   await page.goto('/#shows');
-  await page.getByRole('button', { name: 'New show group' }).click();
+  // The checklist knows the controllers are there, and leads to the next thing to do.
+  const setup = page.locator('.setup');
+  await expect(setup).toContainText('1 of 5 done');
+  await setup.getByRole('button', { name: 'New show group' }).click();
   await page.getByRole('dialog').getByRole('textbox').fill('Yard');
   await page.getByRole('button', { name: 'Create' }).click();
 
-  await page.getByRole('button', { name: '+ Add controllers' }).click();
+  await expect(setup).toContainText('Finish setting up Yard');
+  await setup.getByRole('button', { name: 'Choose controllers' }).click();
   const members = page.getByRole('dialog');
   await members.getByRole('checkbox').nth(0).check();
   await members.getByRole('checkbox').nth(1).check();
   await members.getByRole('button', { name: 'Save' }).click();
   await expect(members).toBeHidden();
 
+  await setup.getByRole('button', { name: 'Go to the steps' }).click();
+  await expect(page.locator('#steps')).toBeFocused();
   await page.getByRole('button', { name: 'Import WLED playlist…' }).click();
   await expect(page.getByRole('dialog').getByRole('combobox')).toContainText('Christmas Show');
   await page.getByRole('dialog').getByRole('button', { name: 'Import' }).click();
   await expect(page.locator('table.steps tbody tr')).toHaveCount(7);
 
   const schedule = card(page, 'Schedule');
+  await expect(setup.getByRole('button', { name: 'Open Settings' })).toBeVisible();
   await schedule.getByRole('radio', { name: 'Manual' }).click();
   await schedule.getByRole('button', { name: 'Save' }).click();
   await expect(schedule.getByRole('button', { name: 'Save' })).toBeHidden();
 
   await expect(page.locator('.phase')).toHaveText('Off');
-  await page.getByText('Conductor off').click();
+  // A show started by hand needs no location, so only turning it on is left.
+  await expect(setup).toContainText('3 of 4 done');
+  // Not over the head of an edit that isn't saved yet.
+  await schedule.getByRole('radio', { name: 'Always' }).click();
+  await setup.getByRole('button', { name: 'Turn it on' }).click();
+  await expect(page.getByText('Save your changes to the schedule first.')).toBeVisible();
+  await schedule.getByRole('button', { name: 'Discard' }).click();
+  await setup.getByRole('button', { name: 'Turn it on' }).click();
+  await expect(setup).toBeHidden();
   await expect(page.locator('.phase')).toContainText('Stopped');
   await page.getByRole('button', { name: 'Start show now' }).click();
   await expect(page.locator('.phase')).toContainText('Running');
@@ -160,6 +175,26 @@ test('sunset times are set in words, and saved as minutes from sunset and sunris
   await stop.getByRole('combobox').selectOption('at');
   await schedule.getByRole('radio', { name: 'Manual' }).click();
   expect(await saved()).toEqual(['manual', 0, 0]);
+});
+
+test('the setup list can be hidden, and a finished group turned off does not get it back', async ({ page }) => {
+  const made = await (await page.request.post('/api/groups', { data: { name: 'Porch' } })).json();
+  await page.goto('/#shows');
+  await page.getByRole('button', { name: 'Porch' }).click();
+  await expect(page.locator('.setup')).toContainText('Finish setting up Porch');
+  await page.locator('.setup').getByRole('button', { name: 'Hide' }).click();
+  await expect(page.locator('.setup')).toBeHidden();
+  await page.reload();
+  await expect(page.locator('.now-playing')).toBeVisible();
+  await expect(page.locator('.setup')).toBeHidden();
+  await page.request.delete(`/api/groups/${made.id}`);
+
+  await page.getByRole('button', { name: 'Yard' }).click();
+  await page.getByText('Conductor on').click();
+  await expect(page.locator('.phase')).toHaveText('Off');
+  await expect(page.locator('.setup')).toBeHidden();
+  await page.getByText('Conductor off').click();
+  await expect(page.locator('.phase')).toContainText('Stopped');
 });
 
 test('an edit made while a save is finishing is kept', async ({ page }) => {
@@ -487,11 +522,17 @@ test('a time zone that would start a show asks first', async ({ page }) => {
 });
 
 test('every tab fits a phone screen without sideways scrolling', async ({ page }) => {
+  // A group that isn't set up, for the setup list, with a name that can't wrap between words.
+  const made = await (await page.request.post('/api/groups', { data: { name: 'Frontyardandroofline'.repeat(3) } })).json();
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/#shows');
+  await page.getByRole('button', { name: made.name }).click();
+  await expect(page.locator('.setup').getByRole('button', { name: 'Hide' })).toBeInViewport({ ratio: 1 });
   for (const tab of ['shows', 'controllers', 'activity', 'settings']) {
     await page.goto(`/#${tab}`);
     await expect(page.locator('main, .app, body').first()).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, `#${tab} scrolls sideways by ${overflow}px`).toBeLessThanOrEqual(0);
   }
+  await page.request.delete(`/api/groups/${made.id}`);
 });
