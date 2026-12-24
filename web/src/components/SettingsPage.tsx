@@ -145,7 +145,7 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
   const tok = token.trim();
   // The chat ID only counts for Telegram; a half-typed one left behind on another format isn't saved.
   const next: AlertSettings = telegram ? { ...a, url: tokenUrl(token), chatId: a.chatId.trim() } : { ...a, url: url.trim() || null, chatId: saved.chatId };
-  const [dirty, saveFields] = useFields(alertFields(saved), alertFields(next), (to) => fill(to as AlertSettings), ['url', 'format', 'chatId']);
+  const [dirty, saveFields] = useFields(alertFields(saved), snap.settings, alertFields(next), (to) => fill(to as AlertSettings), ['url', 'format', 'chatId']);
   useUnsaved(dirty, 'the alerts');
   // Switching format and saving with nothing filled in would quietly drop the old address and turn alerts off.
   const switchedEmpty = !next.url && !!saved.url && next.format !== saved.format;
@@ -167,7 +167,7 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
           <div class="muted small">Get a message on your phone when a controller drops out during a show or the show can't run, and again when it's fixed.</div>
         </div>
       </div>
-      <div class="stack">
+      <fieldset class="stack" disabled={busy}>
         <div class="segmented" role="radiogroup" aria-label="Send alerts to">
           {FORMATS.map((f) => (
             <button key={f.id} role="radio" aria-checked={a.format === f.id} class={a.format === f.id ? 'on' : ''} onClick={() => setA((cur) => ({ ...cur, format: f.id }))}>
@@ -273,7 +273,7 @@ function AlertsCard({ snap }: { snap: Snapshot }) {
             Send a test alert
           </button>
         </div>
-      </div>
+      </fieldset>
     </div>
   );
 }
@@ -286,7 +286,7 @@ function MqttCard({ snap }: { snap: Snapshot }) {
   const saved = snap.settings.mqtt;
   const [m, setM] = useState<MqttSettings>(saved);
   const { busy, run } = useAction();
-  const [dirty, saveFields] = useFields(mqttFields(saved), mqttFields(m), (to) => setM(to as MqttSettings));
+  const [dirty, saveFields] = useFields(mqttFields(saved), snap.settings, mqttFields(m), (to) => setM(to as MqttSettings), ['url', 'username', 'password']);
   useUnsaved(dirty, 'the MQTT settings');
   const status = snap.mqtt;
   const example = snap.groups[0] ? `${m.prefix}/${snap.groups[0].id}/set` : `${m.prefix}/<group id>/set`;
@@ -300,7 +300,7 @@ function MqttCard({ snap }: { snap: Snapshot }) {
         </CardState>
       }
     >
-      <div class="stack">
+      <fieldset class="stack" disabled={busy}>
         <div class="muted small">Control and watch the shows from Home Assistant or anything else that speaks MQTT.</div>
         <label class="field">
           Broker address
@@ -349,7 +349,7 @@ function MqttCard({ snap }: { snap: Snapshot }) {
             Save
           </button>
         </div>
-      </div>
+      </fieldset>
     </Collapse>
   );
 }
@@ -374,14 +374,14 @@ function EnergyCard({ snap }: { snap: Snapshot }) {
   const { busy, run } = useAction();
   const priceN = readNumber(price, 0, Infinity);
   const valid = typeof priceN !== 'string';
-  const [dirty, saveFields] = useFields(saved, { price: priceN, currency: currency.trim().toUpperCase() }, (to) => {
+  const [dirty, saveFields] = useFields(saved, snap.settings, { price: priceN, currency: currency.trim().toUpperCase() }, (to) => {
     setPrice(fillText(to.price, (t) => readNumber(t, 0, Infinity)));
     setCurrency(to.currency);
   });
   useUnsaved(dirty, 'the energy price');
   return (
     <Collapse title="Energy use" right={<CardState edited={dirty}>{saved.price === null ? 'No price set' : `${saved.price} ${saved.currency} per kWh`}</CardState>}>
-      <div class="stack">
+      <fieldset class="stack" disabled={busy}>
         <div class="muted small">An estimate of what each show uses, on the Activity tab and in the end-of-show report.</div>
         <div class="row">
           <label class="field">
@@ -414,7 +414,7 @@ function EnergyCard({ snap }: { snap: Snapshot }) {
             Save
           </button>
         </div>
-      </div>
+      </fieldset>
     </Collapse>
   );
 }
@@ -508,7 +508,7 @@ function LocationCard({ snap }: { snap: Snapshot }) {
         : (latN === null) !== (lonN === null)
           ? 'Enter both latitude and longitude.'
           : '';
-  const [dirty, saveFields] = useFields(saved, { latitude: latN, longitude: lonN }, (to) => {
+  const [dirty, saveFields] = useFields(saved, snap.settings, { latitude: latN, longitude: lonN }, (to) => {
     setLat(fillText(to.latitude, readLat));
     setLon(fillText(to.longitude, readLon));
   });
@@ -529,7 +529,7 @@ function LocationCard({ snap }: { snap: Snapshot }) {
           <div class="muted small">Used to work out sunset and sunrise for “Sunset → sunrise” schedules.</div>
         </div>
       </div>
-      <div class="stack">
+      <fieldset class="stack" disabled={busy}>
         <div class="row">
           <label class="field">
             Latitude
@@ -577,7 +577,7 @@ function LocationCard({ snap }: { snap: Snapshot }) {
         ) : (
           <div class="notice warn">No location set yet.</div>
         )}
-      </div>
+      </fieldset>
     </div>
   );
 }

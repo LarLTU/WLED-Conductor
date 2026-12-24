@@ -390,87 +390,106 @@ test('a saved bot token is hidden, kept when something else changes, and replace
   await expect(save).toBeDisabled();
 });
 
-test('an edit made while settings are being saved is kept', async ({ page }) => {
+test('settings are locked while they are saved, and follow changes made elsewhere', async ({ page }) => {
   const saved = async () => (await (await page.request.get('/api/export')).json()).settings;
+  const elsewhere = (data: object) => page.request.patch('/api/settings', { data });
   const before = await saved();
   await page.goto('/#settings');
   // Each save waits here until it is let through.
   const held: Route[] = [];
   await page.route('**/api/settings', (r) => void held.push(r));
-  const whileSaving = async (save: Locator, edit: () => Promise<void>, done: string) => {
+  /** Save, check that `field` can't be changed until the answer is here, and return the held request. */
+  const hold = async (save: Locator, field: Locator) => {
     await save.click();
     await expect.poll(() => held.length).toBe(1);
-    await edit();
-    await held.pop()!.continue();
-    await expect(page.getByText(done).last()).toBeVisible();
-    await expect(save).toBeEnabled();
+    await expect(field).toBeDisabled();
+    return held.pop()!;
   };
 
+  const energy = card(page, 'Energy use');
+  const price = energy.getByRole('textbox', { name: 'Price per kWh' });
+  // The cards under Advanced are folded, and say when something in them isn't saved.
+  await expect(price).toBeHidden();
+  await energy.getByRole('heading').click();
+  await price.fill('0.2');
+  await expect(energy.getByText('Not saved')).toBeVisible();
+  const savePrice = energy.getByRole('button', { name: 'Save' });
+  let request = await hold(savePrice, price);
+  // It is saved, and the currency changed elsewhere, before the answer is here: the newer one counts.
+  const response = await request.fetch();
+  await elsewhere({ energy: { price: 0.2, currency: 'EUR' } });
+  await expect(energy.getByText('Not saved')).toBeVisible();
+  await page.waitForTimeout(500); // for the live updates
+  await request.fulfill({ response });
+  await expect(energy.getByText('0.2 EUR per kWh')).toBeVisible();
+  await expect(energy.getByRole('textbox', { name: 'Currency' })).toHaveValue('EUR');
+  await expect(savePrice).toBeDisabled();
+
+  // A save that fails keeps what was typed.
+  await price.fill('0.4');
+  request = await hold(savePrice, price);
+  await elsewhere({ energy: { price: 0.3, currency: 'EUR' } });
+  await page.waitForTimeout(500);
+  await request.abort();
+  await expect(price).toBeEnabled();
+  await expect(price).toHaveValue('0.4');
+  await expect(savePrice).toBeEnabled();
+  // An edit right after a save isn't overwritten by the live update.
+  request = await hold(savePrice, price);
+  await request.continue();
+  await expect(price).toBeEnabled();
+  await price.fill('0.5');
+  await expect(energy.getByText('Not saved')).toBeVisible();
+  await expect.poll(async () => (await saved()).energy.price).toBe(0.4);
+  await page.waitForTimeout(500);
+  await expect(price).toHaveValue('0.5');
+
+  // Locked from the check whether a show would start.
   const where = card(page, 'Location');
   const lat = where.getByRole('textbox', { name: 'Latitude' });
   await lat.fill('10');
   await where.getByRole('textbox', { name: 'Longitude' }).fill('20');
-  await whileSaving(where.getByRole('button', { name: 'Save' }), () => lat.fill('11'), 'Location saved');
-  await expect.poll(async () => (await saved()).latitude).toBe(10);
-  await expect(lat).toHaveValue('11');
-  // Put back to what was saved while it is still checking whether a show would start.
   let check: Route | undefined;
   await page.route('**/api/settings/check', (r) => void (check = r));
   await where.getByRole('button', { name: 'Save' }).click();
   await expect.poll(() => !!check).toBe(true);
-  await lat.fill('10');
+  await expect(lat).toBeDisabled();
   await check!.continue();
   await expect.poll(() => held.length).toBe(1);
   await held.pop()!.continue();
-  await expect.poll(async () => (await saved()).latitude).toBe(11);
-  await expect(where.getByRole('button', { name: 'Save' })).toBeEnabled();
+  await expect(lat).toBeEnabled();
+  await expect(where.getByRole('button', { name: 'Save' })).toBeDisabled();
   await expect(lat).toHaveValue('10');
 
-  const alerts = card(page, 'Alerts');
-  await alerts.getByRole('radio', { name: 'ntfy' }).click();
-  const address = alerts.getByRole('textbox', { name: 'Address' });
-  await address.fill('http://127.0.0.1:1/one');
-  await whileSaving(alerts.getByRole('button', { name: 'Save' }), () => address.fill('http://127.0.0.1:1/two'), 'Alerts saved');
-  await expect(address).toHaveValue('http://127.0.0.1:1/two');
-
-  // The cards under Advanced are folded, and say when something in them isn't saved.
   const mqtt = card(page, 'Home Assistant / MQTT');
-  const password = mqtt.getByRole('textbox', { name: 'Password' });
-  await expect(password).toBeHidden();
-  await mqtt.getByRole('heading').click();
-  await mqtt.getByRole('textbox', { name: 'Broker address' }).fill('mqtt://127.0.0.1:1');
-  await mqtt.getByRole('textbox', { name: 'User name' }).fill('lights');
-  await password.fill('first');
+  const field = (name: string) => mqtt.getByRole('textbox', { name });
   const saveMqtt = mqtt.getByRole('button', { name: 'Save' });
-  await whileSaving(saveMqtt, () => password.fill('second'), 'MQTT saved');
-  await expect(password).toHaveValue('second');
-  await expect(mqtt.getByText('Not saved')).toBeVisible();
+  await mqtt.getByRole('heading').click();
+  await field('Broker address').fill('mqtt://127.0.0.1:1');
+  await field('User name').fill('lights');
   // Another password looks the same once saved, and then nothing is left to save.
-  await saveMqtt.click();
-  await expect.poll(() => held.length).toBe(1);
-  await held.pop()!.continue();
-  await expect(password).toHaveValue('********');
-  await expect(saveMqtt).toBeDisabled();
+  for (const password of ['first', 'second']) {
+    await field('Password').fill(password);
+    await (await hold(saveMqtt, field('Password'))).continue();
+    await expect(field('Password')).toHaveValue('********');
+    await expect(saveMqtt).toBeDisabled();
+    expect((await saved()).mqtt.password).toBe(password);
+  }
   await expect(mqtt.getByText('Not connected')).toBeVisible();
-  expect((await saved()).mqtt.password).toBe('second');
-
-  // A field changed elsewhere follows, and one that was edited here keeps its edit.
-  await mqtt.getByRole('textbox', { name: 'User name' }).fill('lamps');
-  await page.request.patch('/api/settings', { data: { mqtt: { ...(await saved()).mqtt, prefix: 'elsewhere' } } });
-  await expect(mqtt.getByRole('textbox', { name: 'Topic prefix' })).toHaveValue('elsewhere');
-  await expect(mqtt.getByRole('textbox', { name: 'User name' })).toHaveValue('lamps');
-  await expect(saveMqtt).toBeEnabled();
-
-  const energy = card(page, 'Energy use');
-  await energy.getByRole('heading').click();
-  const price = energy.getByRole('textbox', { name: 'Price per kWh' });
-  await price.fill('0.2');
-  await whileSaving(energy.getByRole('button', { name: 'Save' }), () => price.fill('0.3'), 'Energy price saved');
-  await expect(price).toHaveValue('0.3');
+  // A field changed elsewhere follows, and one that was edited here keeps its edit...
+  await field('Password').fill('third');
+  await elsewhere({ mqtt: { ...(await saved()).mqtt, prefix: 'elsewhere' } });
+  await expect(field('Topic prefix')).toHaveValue('elsewhere');
+  await expect(field('Password')).toHaveValue('third');
+  // ...but a password typed for one broker never goes to another.
+  await elsewhere({ mqtt: { ...(await saved()).mqtt, url: 'mqtt://127.0.0.1:2' } });
+  await expect(field('Broker address')).toHaveValue('mqtt://127.0.0.1:2');
+  await expect(field('Password')).toHaveValue('********');
+  await expect(saveMqtt).toBeDisabled();
 
   await page.unrouteAll();
-  const { latitude, longitude, alerts: a, mqtt: m, energy: e } = before;
-  await page.request.patch('/api/settings', { data: { latitude, longitude, alerts: a, mqtt: m, energy: e } });
+  const { latitude, longitude, mqtt: m, energy: e } = before;
+  await elsewhere({ latitude, longitude, mqtt: m, energy: e });
 });
 
 test('leaving with unsaved changes asks first', async ({ page }) => {
