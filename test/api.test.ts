@@ -1,15 +1,16 @@
 // HTTP API: host allow-list, same-origin guard, password, health, setup export/import.
 
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, test } from 'node:test';
-import fastifyWebsocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { WebSocket } from 'ws';
 import { Alerts } from '../server/alerts.js';
-import { registerApi } from '../server/api.js';
+import { MAX_LIVE_MESSAGE, registerApi } from '../server/api.js';
 import { Auth, hostAllowed } from '../server/auth.js';
 import { Backups } from '../server/backups.js';
 import { Audit } from '../server/audit.js';
@@ -32,7 +33,7 @@ afterEach(async () => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-async function server(opts: { password?: string; allowedHosts?: string[]; allowedOrigins?: string[] } = {}) {
+async function server(opts: { password?: string; allowedHosts?: string[]; allowedOrigins?: string[]; output?: string[] } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'wledc-api-'));
   dirs.push(dir);
   const store = new Store(dir);
@@ -44,8 +45,7 @@ async function server(opts: { password?: string; allowedHosts?: string[]; allowe
   const alerts = new Alerts(store, devices, conductor, log, history);
   const auth = new Auth(opts.password ?? null, dir);
   await auth.init();
-  const app = Fastify();
-  await app.register(fastifyWebsocket);
+  const app = Fastify(opts.output ? { logger: { level: 'warn', stream: { write: (line: string) => void opts.output!.push(line) } } } : {});
   const backups = new Backups(path.join(dir, 'backups'));
   const audit = new Audit(store, devices, backups, log);
   await registerApi(app, {
@@ -98,6 +98,43 @@ test('host allow-list: IPs and local names pass, other domains need ALLOWED_HOST
   assert.ok(log.entries.some((e) => /Refused a request for rebind\.attacker\.example/.test(e.msg)));
   // A host named in ALLOWED_ORIGINS is allowed too.
   assert.equal((await app.inject({ url: '/api/snapshot', headers: { host: 'lights.example.com' } })).statusCode, 200);
+});
+
+test('the live feed closes a connection that sends a large message', async () => {
+  const output: string[] = [];
+  const { app } = await server({ output });
+  const url = `${(await app.listen({ port: 0, host: '127.0.0.1' })).replace('http', 'ws')}/api/live`;
+  const open = async () => {
+    const ws = new WebSocket(url);
+    const [first] = await once(ws, 'message');
+    assert.equal(JSON.parse(String(first)).type, 'snapshot');
+    return ws;
+  };
+  const watching = await open();
+
+  // A message up to the limit is ignored: the answer to the ping shows the connection still works.
+  const small = await open();
+  small.send('x'.repeat(MAX_LIVE_MESSAGE));
+  small.ping();
+  await once(small, 'pong', { signal: AbortSignal.timeout(3000) });
+
+  const large = await open();
+  large.send('x'.repeat(MAX_LIVE_MESSAGE + 1));
+  await once(large, 'close', { signal: AbortSignal.timeout(3000) });
+
+  // In pieces too: the limit is for the whole message.
+  const pieces = await open();
+  for (let i = 0; i < 5; i++) pieces.send('x'.repeat(1000), { fin: false });
+  await once(pieces, 'close', { signal: AbortSignal.timeout(3000) });
+
+  // The others stay connected and still get updates.
+  const update = once(watching, 'message', { signal: AbortSignal.timeout(3000) });
+  const made = await app.inject({ method: 'POST', url: '/api/groups', headers: HOST, payload: { name: 'Garage' } });
+  assert.equal(made.statusCode, 200);
+  assert.match(String((await update)[0]), /Garage/);
+  // Someone else's bad message isn't logged as a fault of the server.
+  assert.deepEqual(output, []);
+  for (const ws of [watching, small]) ws.terminate();
 });
 
 test('same-origin guard refuses changes from other sites', async () => {
