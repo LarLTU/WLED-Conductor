@@ -20,7 +20,7 @@ export function ManualControls({ group, rt, presets }: { group: Group; rt: Group
         {live && (
           <div class="notice">
             Using these puts the show on hold so it won't undo your changes. Press Resume when you're done
-            {group.schedule.mode === 'sun' || group.schedule.mode === 'times' ? ', or it resumes by itself at the next show' : ''}.
+            {rt?.windowEnd ? '. If you forget, the hold ends when this show does' : group.schedule.mode === 'sun' || group.schedule.mode === 'times' ? ', or it resumes by itself at the next show' : ''}.
           </div>
         )}
         <div class="row">

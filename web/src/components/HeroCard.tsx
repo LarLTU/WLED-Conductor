@@ -61,11 +61,15 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
     title = rt?.hold?.reason ?? 'On hold';
     const autoResume = group.schedule.mode === 'sun' || group.schedule.mode === 'times';
     const timer = rt?.hold?.resumesAt;
-    const ends = timer
-      ? `, and resumes on its own ${fmtWhen(timer, now)}`
-      : autoResume
-        ? ', and resumes on its own when the next show starts'
-        : ' until you press Resume';
+    const showEnd = rt?.hold?.endsAt;
+    const ends =
+      timer && (!showEnd || timer < showEnd)
+        ? `, and resumes on its own ${fmtWhen(timer, now)}`
+        : showEnd
+          ? ` until this show ends ${fmtWhen(showEnd, now)}. Then ${group.offAction.type === 'preset' ? 'its end preset runs' : 'the lights go off'}`
+          : autoResume
+            ? ', and resumes on its own when the next show starts'
+            : ' until you press Resume';
     sub = rt?.hold?.powerOff
       ? `Since ${fmtClock(rt.hold.since)}. The lights stay off ${autoResume ? 'until the next show starts' : 'until you start the show or press Resume'}.`
       : `Since ${fmtClock(rt?.hold?.since)}. The conductor isn't touching the lights${ends}.`;

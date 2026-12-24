@@ -246,6 +246,16 @@ export class Conductor extends EventEmitter {
     const windowKey = window ? window.start.toISOString() : null;
     if (rt.anchor && rt.anchor.windowKey !== windowKey) this.store.update(() => (rt.anchor = null));
 
+    // A pause ends with the show it was placed in, so a forgotten one doesn't leave the lights on
+    // until the next show. One placed outside a show keeps going until the next show starts.
+    if (rt.hold && !rt.hold.lightsOff && g.enabled) {
+      if (window?.end && !rt.hold.inShow) this.store.update(() => (rt.hold!.inShow = true));
+      else if (!window && rt.hold.inShow) {
+        this.store.update(() => (rt.hold = null));
+        this.log.info(`${g.name}: the paused show ended, pause over`);
+      }
+    }
+
     const members = g.controllerIds;
     let phase: GroupPhase;
     if (!g.enabled) phase = 'disabled';
@@ -1000,12 +1010,18 @@ export class Conductor extends EventEmitter {
 
   /**
    * The schedule or location changed. Restart any hold's clock so that the edit
-   * itself doesn't count as "a new show started" and release it.
+   * itself doesn't count as "a new show started" and release it. Nor does an edit
+   * that leaves no show on count as the paused show ending.
    */
   scheduleEdited(groupIds: string[], opts: { tick?: boolean } = {}) {
     for (const id of groupIds) {
       const rt = this.store.runtimeFor(id);
-      if (rt.hold) this.store.update(() => (rt.hold!.since = new Date().toISOString()));
+      if (rt.hold) {
+        this.store.update(() => {
+          rt.hold!.since = new Date().toISOString();
+          delete rt.hold!.inShow; // set again by the next tick if a show is still on
+        });
+      }
     }
     if (opts.tick !== false) this.tick();
   }
@@ -1034,7 +1050,7 @@ export class Conductor extends EventEmitter {
         presetId: st.step?.presetId ?? null,
         inSync: { ...st.inSync },
         notes: { ...st.notes },
-        hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason, resumesAt: iso(resumesAt(g, rt)), powerOff: !!rt.hold.powerOff } : null,
+        hold: rt.hold ? { since: rt.hold.since, reason: rt.hold.reason, resumesAt: iso(resumesAt(g, rt)), endsAt: rt.hold.lightsOff ? null : (st.window?.end?.toISOString() ?? null), powerOff: !!rt.hold.powerOff } : null,
         playingManually: !!rt.forced,
         inShow: st.phase === 'show' || (st.phase === 'rehearsal' && !!st.window && !rt.hold && g.enabled),
         rehearsal: st.rehearsal ? { endsAt: new Date(st.rehearsal.start + st.rehearsal.steps.length * st.rehearsal.stepSec * 1000).toISOString(), stepSec: st.rehearsal.stepSec } : null,
