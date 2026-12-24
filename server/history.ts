@@ -6,9 +6,9 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { fmtEnergyCost, showWh, watts } from '../shared/power.js';
-import { controllerIssues, minutes } from '../shared/report.js';
+import { controllerIssues, longBreaks, minutes, playedSec, showNights } from '../shared/report.js';
 import { stepsOf } from '../shared/seasons.js';
-import type { ControllerInfo, EnergySettings, Group, GroupRuntime, ShowRecord } from '../shared/types.js';
+import type { ControllerInfo, EnergySettings, Group, GroupRuntime, ShowNight, ShowRecord } from '../shared/types.js';
 import type { Store } from './store.js';
 
 /** Shows kept, oldest dropped first. */
@@ -23,6 +23,7 @@ const SEEN_EVERY_MS = 5 * 60_000;
 const STARTUP_GRACE_MS = 30_000;
 /** Energy is added up between ticks; a longer gap (a stalled process, a rehearsal) counts as at most this much. */
 const MAX_ENERGY_GAP_MS = 60_000;
+const DAY_MS = 86_400_000;
 
 type TimeField = 'offlineSec' | 'outOfStepSec';
 
@@ -35,6 +36,7 @@ export interface DeviceSource {
   nameOf(id: string): string;
 }
 
+/** Emits "ended" with the whole night (a ShowNight) when a show is over. */
 export class ShowHistory extends EventEmitter {
   /** `${field}|${recordId}|${controllerId}` → when it went offline / out of step */
   private since = new Map<string, number>();
@@ -119,8 +121,46 @@ export class ShowHistory extends EventEmitter {
       }
       this.track(g, r, rec, t);
     }
+    this.finish(rt, t);
     this.firstTick = false;
   };
+
+  /**
+   * Tell about the shows that are over. Each pause ends a record, but the show only ends when the schedule
+   * ends it, or it is stopped or turned off.
+   */
+  private finish(rt: Record<string, GroupRuntime>, t: number) {
+    const { history, groups } = this.store.data;
+    const waiting = history.filter((h) => h.unfinished);
+    while (waiting.length) {
+      const { groupId, window } = waiting[0];
+      const same = (h: ShowRecord) => h.groupId === groupId && h.window === window;
+      const mine = waiting.filter(same);
+      for (const h of mine) waiting.splice(waiting.indexOf(h), 1);
+      const last = mine[mine.length - 1];
+      const g = groups.find((x) => x.id === groupId);
+      const r = g && rt[groupId];
+      if (r?.phase === 'rehearsal') continue;
+      // It is on, also when there are no steps to play.
+      if (r?.phase === 'show' && r.windowStart === (window ?? null)) continue;
+      // Paused, and its hours aren't over: also when the clock is still wrong after a restart, and it looks like no
+      // show is on. (A show that is always on has no window.)
+      if (r?.phase === 'hold' && r.hold && !r.hold.stopped && (!window || r.windowStart || (r.hold.endsAt && Date.parse(r.hold.endsAt) > t))) continue;
+      // Over while the conductor was off for long: a report of days ago, which only has clock times, would confuse.
+      const late = this.firstTick && t - Date.parse(last.end!) > DAY_MS;
+      this.store.update(() => {
+        mine.forEach((h) => delete h.unfinished);
+        // Paused first, and then stopped or turned off.
+        const reason = g && endReason(g, r);
+        if (reason) last.endedBy = reason;
+      });
+      if (!g || late) continue;
+      // The whole night, also what was told about before a Stop. Without a window: since it was last told.
+      const [night] = showNights((window ? history.filter(same) : mine).map((h) => ({ ...h, window: window ?? 'none' })));
+      this.emit('ended', night);
+    }
+  }
+
   private firstTick = true;
 
   private track(g: Group, r: GroupRuntime, rec: ShowRecord, t: number) {
@@ -221,12 +261,11 @@ export class ShowHistory extends EventEmitter {
       this.energyAt.delete(rec.id);
       rec.end = new Date(end).toISOString();
       rec.seen = undefined;
+      rec.unfinished = true;
       for (const c of Object.values(rec.controllers)) if (typeof c.wh === 'number') c.wh = Math.round(c.wh * 10) / 10;
       const reason = restarted ? 'Conductor restarted' : endedBy;
       if (reason) rec.endedBy = reason;
     });
-    const g = this.store.data.groups.find((x) => x.id === rec.groupId);
-    this.emit('ended', rec, g);
   }
 }
 
@@ -243,19 +282,19 @@ function endReason(g: Group, r: GroupRuntime | undefined): string | undefined {
 }
 
 /** Plain-text end-of-show report. */
-export function showReport(rec: ShowRecord, timeZone: string, energy?: EnergySettings): { title: string; message: string; problems: boolean } {
+export function showReport(show: ShowRecord | ShowNight, timeZone: string, energy?: EnergySettings): { title: string; message: string; problems: boolean } {
   const fmt = (iso: string) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone });
-  const lines = [`${fmt(rec.start)} – ${rec.end ? fmt(rec.end) : 'now'} (${duration(rec)})${rec.manual ? ', started by hand' : ''}.`];
+  const rec: ShowNight = { breaks: [], ...show };
+  const breaks = longBreaks(rec);
+  const lines = [`${fmt(rec.start)} – ${rec.end ? fmt(rec.end) : 'now'} (${breaks.length ? 'played ' : ''}${minutes(playedSec(rec))})${rec.manual ? ', started by hand' : ''}.`];
+  if (breaks.length > 3) lines.push(`${breaks.length} breaks.`);
+  else if (breaks.length) lines.push(`${breaks.length === 1 ? 'Break' : 'Breaks'}: ${breaks.map((b) => `${fmt(b.from)} – ${fmt(b.to)}${b.reason ? ` (${b.reason})` : ''}`).join(', ')}.`);
   if (rec.endedBy) lines.push(`Ended early: ${rec.endedBy}.`);
   const issues = controllerIssues(rec);
   lines.push(...(issues.length ? issues : ['All controllers stayed in step.']));
   const wh = showWh(rec);
   if (wh !== null) lines.push(`Energy: ${fmtEnergyCost(wh, energy, 'en-US')}.`);
   return { title: `${rec.group} show report`, message: lines.join('\n'), problems: issues.length > 0 };
-}
-
-function duration(rec: ShowRecord): string {
-  return minutes(((rec.end ? Date.parse(rec.end) : Date.now()) - Date.parse(rec.start)) / 1000);
 }
 
 export { minutes };

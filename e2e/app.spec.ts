@@ -720,7 +720,55 @@ test('leaving with unsaved changes asks first', async ({ page }) => {
   expect(asked[5]).toContain('the schedule and the season');
   await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('Easter');
   await expect(page).toHaveURL(/#shows$/);
+
+  // Closing the dialog asks about the dialog only: with Escape, the X, or a click outside.
+  const outside = () => page.mouse.click(5, 5);
+  for (const close of [() => page.keyboard.press('Escape'), () => dialog.getByRole('button', { name: 'Close' }).click(), outside]) {
+    const before = asked.length;
+    await close();
+    await expect.poll(() => asked.length).toBe(before + 1);
+    expect(asked[before]).toBe('Your changes to the season are not saved. Close and lose them?');
+    await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('Easter');
+  }
+  answer = true;
   await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  // Cancel means it, and without changes there is nothing to ask.
+  await page.getByRole('button', { name: '+ Season' }).click();
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('Easter');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  await page.getByRole('button', { name: '+ Season' }).click();
+  // Selecting text and letting go of the mouse outside isn't a click outside.
+  const box = (await dialog.getByRole('textbox', { name: 'Name' }).boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(5, 5);
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
+  await page.mouse.down();
+  await page.mouse.move(box.x + 20, box.y + box.height / 2);
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
+  await outside();
+  await expect(dialog).toBeHidden();
+  expect(asked.length).toBe(10);
+  asked.length = 6;
+  answer = false;
+  // While it is saving, Escape neither closes it nor says that the changes are not saved.
+  await page.getByRole('button', { name: '+ Season' }).click();
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('Easter');
+  let save: Route | undefined;
+  await page.route('**/api/groups/*', (r) => void (save = r));
+  await dialog.getByRole('button', { name: 'Add season' }).click();
+  await expect.poll(() => !!save).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  await save!.abort();
+  await page.unroute('**/api/groups/*');
+  await expect(dialog.getByRole('button', { name: 'Add season' })).toBeEnabled();
+  expect(asked.length).toBe(6);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
 
   // And another group, or reloading the page (the browser asks that one itself).
   const other = await (await page.request.post('/api/groups', { data: { name: 'Roof' } })).json();
