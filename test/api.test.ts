@@ -382,7 +382,7 @@ test('restore settings uploads cfg.json and restarts the controller', async () =
   }
 });
 
-test('restore settings: a reply cut off by the restart is a success; a broken upload says not to turn it off', async () => {
+test('restore settings: an upload that is cut off or fails is not called a success, and does not restart the controller', async () => {
   const opts = { cutUploadReply: true, refuseUploads: 0 };
   const garage = await fakeWled({ 'presets.json': { '0': {} }, 'cfg.json': { id: { name: 'Garage' }, nw: {} } }, opts);
   try {
@@ -393,7 +393,8 @@ test('restore settings: a reply cut off by the restart is a success; a broken up
     const cfg = (await app.inject({ url: '/api/controllers/garage/backups', headers: HOST })).json().find((b: { kind: string }) => b.kind === 'cfg');
     const restore = () => app.inject({ method: 'POST', url: '/api/controllers/garage/restore-cfg', headers: HOST, payload: { backupId: cfg.id } });
     const cut = await restore();
-    assert.equal(cut.statusCode, 200, cut.body);
+    assert.equal(cut.statusCode, 400);
+    assert.match(cut.json().error, /before confirming the upload.*Don't turn it off/);
     assert.equal(garage.uploads.length, 1);
 
     opts.refuseUploads = 500;
@@ -403,6 +404,7 @@ test('restore settings: a reply cut off by the restart is a success; a broken up
 
     opts.refuseUploads = 401;
     assert.equal((await restore()).json().error, 'Garage refused the upload: HTTP 401 on /upload');
+    assert.deepEqual(garage.states, [], 'no restart was sent');
   } finally {
     await garage.close();
   }

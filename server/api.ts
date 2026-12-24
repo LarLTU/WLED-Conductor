@@ -536,7 +536,10 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       throw new BadRequest(`Couldn't back up the current settings first, so nothing was changed: ${e.message}`);
     });
     await uploadFile(c.host, '/cfg.json', JSON.stringify(parsed)).catch((e: Error) => {
-      if (replyCutOff(e)) return; // it is already restarting
+      // Restarting by itself, or cut off halfway? It can't be told from here, so don't claim it worked or restart it.
+      if (replyCutOff(e)) {
+        throw new BadRequest(`${c.name} dropped the connection before confirming the upload. That is normal if it is restarting. Don't turn it off; check its settings in a minute, and restore this backup again if they are wrong.`);
+      }
       // Refused outright (e.g. its settings are locked with a PIN): nothing was written.
       if (e instanceof WledHttpError && e.status && e.status < 500) throw new BadRequest(`${c.name} refused the upload: ${uploadProblem(c.host, e)}`);
       throw new BadRequest(`Upload failed, and ${c.name}'s settings file may be damaged (${uploadProblem(c.host, e)}). Don't turn it off; restore this backup again as soon as it answers.`);
