@@ -4,6 +4,8 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
+- The Settings page is in parts: Basics, Notifications, Advanced, and Backup and about. The cards under Advanced (Home Assistant / MQTT, energy use, controller addresses) are folded and show their state; click one to open it.
+- The fields of a settings card are locked for the moment it takes to save. Before, something typed in that moment was dropped without a word. When another tab or an imported setup changes a card you are editing, the card takes over the new settings, as before, and now says so.
 - The app opens faster: its files are sent compressed (about a third of the size), and the browser keeps them until the next update.
 - Easier to use with a keyboard or a screen reader: a dialog has a name, keeps the keyboard inside it, and gives it back to the button that opened it. Colored and faint text is easier to read, most of all in the light theme, and buttons are bigger on a phone.
 - MQTT works with a password and no user name, and Settings says what is wrong when the broker can't be reached or refuses the login, and keeps trying. Before, it could say "Connecting…" forever, and gave up after one refused login.

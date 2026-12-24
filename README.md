@@ -204,7 +204,7 @@ Open `http://localhost:8080`. Your setup is kept in a Docker volume, not a folde
 Home Assistant OS (also on Home Assistant Green and Yellow) only runs add-ons, so the conductor can't run on it. Run it on another machine that stays on, such as a Raspberry Pi, a NAS or a mini PC, and connect it to Home Assistant over MQTT:
 
 1. In Home Assistant, install the **Mosquitto broker** add-on and the **MQTT** integration, if you don't have them yet.
-2. In the conductor's **Settings → Home Assistant / MQTT**, enter `mqtt://<home-assistant-ip>:1883` and the user name and password of a Home Assistant user. Use the IP address: the conductor may not find `homeassistant.local`.
+2. In the conductor's **Settings → Home Assistant / MQTT** (under Advanced; click it to open), enter `mqtt://<home-assistant-ip>:1883` and the user name and password of a Home Assistant user. Use the IP address: the conductor may not find `homeassistant.local`.
 
 Each show group then shows up as a device in Home Assistant (see [Home Assistant / MQTT](#home-assistant--mqtt)). If Home Assistant runs in Docker on a Linux machine, you can run the conductor next to it with [Docker Compose](#docker-compose).
 
@@ -271,7 +271,7 @@ Everything else is set in the UI and stored in the data folder:
 
 ## Home Assistant / MQTT
 
-Set the broker address (e.g. `mqtt://192.168.1.10:1883`, or `mqtts://` for TLS), user name and password in **Settings → Home Assistant / MQTT**. With discovery on, each group shows up in Home Assistant as a device called "*group name* lights" with:
+Set the broker address (e.g. `mqtt://192.168.1.10:1883`, or `mqtts://` for TLS), user name and password in **Settings → Home Assistant / MQTT** (under Advanced; click it to open). With discovery on, each group shows up in Home Assistant as a device called "*group name* lights" with:
 
 - a **Show** switch (on = start the show now, off = stop),
 - **Pause**, **Resume**, **Next step** and **Lights off** buttons (Lights off turns every controller off until the next show, whatever the show does when it ends),
@@ -285,11 +285,11 @@ Anything else that speaks MQTT can use the topics directly (the prefix is `wled-
 | `wled-conductor/<group id>/state` | JSON: `phase`, `showing`, `paused`, `enabled`, `step`, `steps`, `season`, `preset`, `preset_name`, `show_ends`, `next_show`, `online`, `controllers` (retained, sent on change) |
 | `wled-conductor/<group id>/set` | `start`, `stop`, `lights-off`, `pause`, `resume`, `next`, `prev` (also `ON` / `OFF`, or JSON `{"action": "pause"}`) |
 
-The group id is shown in the help text on the Settings page. Deleting a group removes its device from Home Assistant. There is also an HTTP API; see [docs/API.md](docs/API.md).
+The group id is shown in the help text under Settings → Home Assistant / MQTT. Deleting a group removes its device from Home Assistant. There is also an HTTP API; see [docs/API.md](docs/API.md).
 
 ## Tips
 
-- **Give controllers fixed IPs** (DHCP reservations) so the conductor always finds them. If an address changes anyway, the conductor looks for the controller by its MAC address (mDNS, and a scan of its old subnet after 2 minutes) and switches to the new address. Turn this off in Settings → Controller addresses.
+- **Give controllers fixed IPs** (DHCP reservations) so the conductor always finds them. If an address changes anyway, the conductor looks for the controller by its MAC address (mDNS, and a scan of its old subnet after 2 minutes) and switches to the new address. Turn this off in Settings → Controller addresses, under Advanced.
 - **Boot preset = Off** on every controller. A controller that reboots during the day stays dark, and one that reboots mid-show is put back on the right step within a second or two of reconnecting.
 - **Steps should be regular presets**, not playlists. The conductor is the playlist now.
 - **Use the same WLED version on every controller in a group.** Effects and palettes change between WLED releases, so the same preset can look different on different firmware.
