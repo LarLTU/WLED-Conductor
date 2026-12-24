@@ -125,6 +125,86 @@ export function useEdited(draft: unknown, saved: unknown): [boolean, (touched: b
   return [edited, setTouched, save];
 }
 
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The fields of a settings card. Lock them while saving (`busy`), so nothing typed meanwhile can be lost. The
+ * answer goes in the fields: it can look different from what was sent (a hidden password, a rounded number).
+ *
+ * When the settings are changed elsewhere, the whole card takes them over and says so if that replaced edits:
+ * its fields belong together (a broker and its password, a bot and its chat). In the second after a save it
+ * waits with that, because a live update from just before the save can still come in.
+ *
+ * `what` names the card ("the MQTT settings"), `update` changes with every live update, `draft` is what the
+ * fields mean, in the shape of `saved`, and `fill` puts values in the fields. Returns whether there are edits,
+ * and a function to save: `send` returns what was saved, or null if it wasn't.
+ */
+export function useFields<T>(what: string, saved: T, update: unknown, draft: unknown, fill: (to: T) => void): [boolean, (send: () => Promise<T | null>) => Promise<boolean>] {
+  /** What the fields show without edits. */
+  const [base, setBase] = useState(saved);
+  const now = useRef({ saved, base, draft, fill });
+  now.current = { saved, base, draft, fill };
+  const saving = useRef(false);
+  /** A live update came in during the save. */
+  const missed = useRef(false);
+  /** Until when a live update can be from before the last save. */
+  const doubtUntil = useRef(0);
+  const doubt = () => Math.max(0, doubtUntil.current - performance.now());
+  /** Set while `saved` differs from the card, but may be from before the last save. */
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopTimer = () => {
+    clearTimeout(timer.current ?? undefined);
+    timer.current = null;
+  };
+
+  /** Take over what was changed elsewhere, if anything. */
+  const follow = (): 'same' | 'followed' | 'replaced edits' => {
+    stopTimer();
+    const c = now.current;
+    if (same(c.saved, c.base)) return 'same';
+    setBase(c.saved);
+    c.fill(c.saved);
+    return same(c.draft, c.base) || same(c.draft, c.saved) ? 'followed' : 'replaced edits';
+  };
+  const replaced = `Your unsaved changes to ${what} were replaced, because of a change made elsewhere.`;
+  const followAndTell = () => {
+    if (follow() === 'replaced edits') toast(replaced);
+  };
+  // Before the paint, so a save can't come in between.
+  useLayoutEffect(() => {
+    if (saving.current) missed.current = true;
+    else if (same(saved, base)) stopTimer();
+    else if (doubt() === 0) followAndTell();
+    else timer.current ??= setTimeout(followAndTell, doubt());
+  }, [update]);
+  useEffect(() => stopTimer, []);
+
+  const save = async (send: () => Promise<T | null>) => {
+    saving.current = true;
+    try {
+      // Never save over a change made elsewhere that the card doesn't show yet.
+      if (timer.current !== null) {
+        stopTimer();
+        await new Promise((r) => setTimeout(r, doubt()));
+        if (follow() === 'replaced edits') throw new Error(replaced);
+      }
+      const result = await send();
+      if (!result) return false;
+      setBase(result);
+      now.current.fill(result);
+      doubtUntil.current = performance.now() + 1000;
+      return true;
+    } finally {
+      saving.current = false;
+      if (missed.current) timer.current = setTimeout(followAndTell, doubt());
+      missed.current = false;
+    }
+  };
+  const edited = !same(draft, base);
+  useUnsaved(edited, what);
+  return [edited, save];
+}
+
 /** useUnsaved for a dialog, whose fields start from what is saved: unsaved once they differ from that. */
 export function useUnsavedFields(fields: unknown, what: string) {
   const now = JSON.stringify(fields);
@@ -217,14 +297,16 @@ export function Slider(props: {
 /**
  * Whole-number input that never rewrites what you're typing. A half-typed value
  * like "-" or "" stays on screen; the parent only hears about valid numbers,
- * and the field snaps back to the last valid value when it loses focus.
+ * and the field snaps back to the last valid value when it loses focus. It also shows `value` when `filled`
+ * changes: what was typed was replaced.
  */
-export function IntInput(props: { value: number; onChange: (v: number) => void; min?: number; max?: number; label?: string }) {
+export function IntInput(props: { value: number; onChange: (v: number) => void; min?: number; max?: number; label?: string; filled?: number }) {
   const [text, setText] = useState(String(props.value));
   const focused = useRef(false);
   useEffect(() => {
     if (!focused.current) setText(String(props.value));
   }, [props.value]);
+  useEffect(() => setText(String(props.value)), [props.filled]);
   return (
     <input
       type="number"
@@ -315,7 +397,7 @@ export function Collapse(props: { title: ComponentChildren; right?: ComponentChi
   return (
     <details class="collapse card" open={props.open}>
       <summary>
-        <div class="row">
+        <div class="row" style={{ flexWrap: 'nowrap' }}>
           <span class="chev">
             <Icon name="chev" />
           </span>
