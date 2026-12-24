@@ -640,6 +640,71 @@ test('Find chat ID needs a token, and a malformed one is refused before anything
   assert.match(wrongType.json().error, /token must be text/);
 });
 
+test('alert and MQTT secrets never reach the browser, and saving the hidden version keeps them', async () => {
+  const { app, store } = await server();
+  const patch = (payload: object) => app.inject({ method: 'PATCH', url: '/api/settings', headers: HOST, payload });
+  const token = `123456789:${'A'.repeat(35)}`;
+  const cases = [
+    { format: 'telegram', chatId: '42', url: `https://api.telegram.org/bot${token}`, secret: token, shown: 'https://api.telegram.org/bot********' },
+    { format: 'discord', url: 'https://discord.com/api/webhooks/1/s3cret', secret: 's3cret', shown: 'https://discord.com/********' },
+    { format: 'json', url: 'http://user:s3cret@ha.local:8123/api/webhook/x', secret: 's3cret', shown: 'http://ha.local:8123/********' },
+    { format: 'json', url: 'http://10.0.0.5/?key=s3cret', secret: 's3cret', shown: 'http://10.0.0.5/********' },
+    { format: 'ntfy', url: 'https://me:s3cret@ntfy.example.com/lights', secret: 's3cret', shown: 'https://me:********@ntfy.example.com/lights' },
+    { format: 'ntfy', url: 'https://tk_s3cret@ntfy.example.com/lights?auth=s3cret', secret: 's3cret', shown: 'https://********@ntfy.example.com/lights?********' },
+    { format: 'ntfy', url: 'https://ntfy.sh/my-lights', secret: null, shown: 'https://ntfy.sh/my-lights' },
+  ];
+  for (const { secret, shown, ...alerts } of cases) {
+    const saved = await patch({ alerts });
+    assert.equal(saved.statusCode, 200, saved.body);
+    assert.equal(saved.json().alerts.url, shown);
+    const snap = await app.inject({ url: '/api/snapshot', headers: HOST });
+    assert.equal(snap.json().settings.alerts.url, shown);
+    if (secret) for (const r of [saved, snap]) assert.ok(!r.body.includes(secret), `${alerts.url} leaked`);
+
+    // What the Settings page sends when something else on the card changes.
+    assert.equal((await patch({ alerts: { ...saved.json().alerts, afterMinutes: 7 } })).statusCode, 200);
+    assert.equal(store.data.settings.alerts.url, alerts.url);
+    assert.equal(store.data.settings.alerts.afterMinutes, 7);
+  }
+
+  // The saved password can't be pointed at another server by editing the hidden address.
+  await patch({ alerts: { format: 'ntfy', url: 'https://me:s3cret@ntfy.example.com/lights' } });
+  const moved = await patch({ alerts: { url: 'https://me:********@evil.example/lights' } });
+  assert.equal(moved.statusCode, 400);
+  assert.match(moved.json().error, /whole address again/);
+  assert.equal(store.data.settings.alerts.url, 'https://me:s3cret@ntfy.example.com/lights');
+
+  for (const url of ['https://me:*******@ntfy.example.com/lights', 'https://me:****x****@ntfy.example.com/lights']) assert.equal((await patch({ alerts: { url } })).statusCode, 400, url);
+
+  // Switching a webhook to ntfy, which shows its path, doesn't reveal it.
+  await patch({ alerts: { format: 'discord', url: 'https://discord.com/api/webhooks/1/s3cret' } });
+  for (const alerts of [{ format: 'ntfy' }, { format: 'ntfy', url: 'https://discord.com/********' }]) {
+    const r = await patch({ alerts });
+    assert.equal(r.statusCode, 400);
+    assert.ok(!r.body.includes('s3cret'));
+  }
+  assert.equal(store.data.settings.alerts.format, 'discord');
+  // Typing the whole address again does it, also when it is the same one (saved under the wrong format, say).
+  await patch({ alerts: { format: 'json', url: 'https://ntfy.sh/my-lights' } });
+  assert.equal((await patch({ alerts: { format: 'ntfy', url: 'https://ntfy.sh/my-lights' } })).json().alerts?.url, 'https://ntfy.sh/my-lights');
+  // One asterisk in a new password isn't mistaken for the hidden one.
+  for (const pw of ['Abc*123', 'Def*456']) assert.equal((await patch({ alerts: { url: `https://me:${pw}@ntfy.example.com/lights` } })).statusCode, 200, pw);
+  assert.equal(store.data.settings.alerts.url, 'https://me:Def*456@ntfy.example.com/lights');
+  await patch({ alerts: { format: 'ntfy', url: 'https://me:s3cret@ntfy.example.com/lights' } });
+
+  const mqtt = await patch({ mqtt: { url: 'mqtt://ha:s3cret@10.0.0.9:1883', username: '', password: 'pw-s3cret' } });
+  assert.equal(mqtt.json().mqtt.url, 'mqtt://ha:********@10.0.0.9:1883');
+  assert.ok(!mqtt.body.includes('s3cret'));
+  assert.equal((await patch({ mqtt: { ...mqtt.json().mqtt, prefix: 'yard' } })).statusCode, 200);
+  assert.deepEqual([store.data.settings.mqtt.url, store.data.settings.mqtt.password, store.data.settings.mqtt.prefix], ['mqtt://ha:s3cret@10.0.0.9:1883', 'pw-s3cret', 'yard']);
+  assert.equal((await patch({ mqtt: { url: 'mqtt://ha:********@10.0.0.10:1883' } })).statusCode, 400);
+
+  // Clearing still turns them off, and the setup file still has everything.
+  assert.match((await app.inject({ url: '/api/export', headers: HOST })).body, /me:s3cret@/);
+  assert.equal((await patch({ alerts: { url: null }, mqtt: { url: null } })).statusCode, 200);
+  assert.equal(store.data.settings.alerts.url, null);
+});
+
 test('settings/check says which shows a location would start, and saves nothing', async () => {
   const { app, store, conductor } = await server();
   conductor.startsWith = (patch) => (patch.latitude === 40.71 ? [{ name: 'Yard' } as never] : []);

@@ -1,7 +1,7 @@
 // Saved-setup durability: recovery from the backup copy, and the activity log file.
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -90,4 +90,36 @@ test('a setup saved by an older version loads with the new fields filled in', as
   assert.equal(s.data.settings.timezone, null);
   assert.deepEqual(s.data.settings.alerts, { url: null, format: 'ntfy', chatId: '', afterMinutes: 5, summary: false });
   assert.deepEqual(s.data.history, []);
+});
+
+test("a setup that belongs to another user stops the start and isn't set aside", { skip: process.platform === 'win32' || process.getuid?.() === 0 }, async () => {
+  await saved();
+  const before = readdirSync(dir).sort();
+  // A test can't give the files away, and the conductor can chmod its own back: block the folder instead.
+  chmodSync(dir, 0o600);
+  try {
+    await assert.rejects(new Store(dir).load(), /belongs to another user/);
+  } finally {
+    chmodSync(dir, 0o700);
+  }
+  assert.deepEqual(readdirSync(dir).sort(), before);
+});
+
+test('setup files are readable by their owner only, also ones an older version wrote', { skip: process.platform === 'win32' }, async () => {
+  const mode = (name: string) => (statSync(path.join(dir, name)).mode & 0o777).toString(8);
+  const old = ['conductor.json', 'conductor.json.bak', 'conductor.json.tmp', 'conductor.before-import-20250101T000000Z.json', 'conductor.json.corrupt-1'];
+  for (const n of [...old, 'other.json']) {
+    writeFileSync(path.join(dir, n), '{}');
+    chmodSync(path.join(dir, n), 0o664);
+  }
+  const s = new Store(dir);
+  await s.load();
+  for (const n of old) assert.equal(mode(n), '600', n);
+  assert.equal(mode('other.json'), '664', 'other files are left alone');
+
+  s.update((d) => (d.settings.latitude = 1));
+  await s.flush();
+  await s.saveCopy('before-import');
+  for (const n of readdirSync(dir).filter((x) => x.startsWith('conductor'))) assert.equal(mode(n), '600', n);
+  assert.equal(JSON.parse(readFileSync(path.join(dir, 'conductor.json.bak'), 'utf8')).settings.latitude, 1);
 });

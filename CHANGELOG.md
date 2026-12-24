@@ -4,6 +4,8 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
+- Security: the alert address no longer goes to the browser with its secrets in it. Settings shows `********` in place of a Telegram bot token, a webhook's path, or a password in an ntfy or MQTT address. To change one, enter the whole address or token again. Refresh any page you left open during the update. Before, anyone who could open the app could read them on the Settings page.
+- Security: `conductor.json` and its copies are now readable only by the user the conductor runs as, because they hold your alert address and MQTT password. If a backup program reads the data folder as another user, run it as root or as that user, or back up with Settings → **Download setup**. If you change which user the conductor runs as, make that user the owner of the data folder: it now stops with a message, rather than starting empty, when it can't read the files.
 - Leaving a page with unsaved changes (another tab, another group, Back, or closing the browser tab) asks first. Before, edited steps, schedules and settings were lost without a word.
 - Fixed spacing and widths across the app: buttons and notices no longer touch the text above them, the sign-in form and Settings page have their intended width, and labels such as “Stop at” and “Days the show starts” look like the other labels.
 - A paused show now ends at its usual time: the lights go off, or the group's end preset runs. Before, a forgotten pause left the lights on until the next show started. A pause or manual change made outside show hours still lasts until the next show or Resume, and the card says when a pause will end.

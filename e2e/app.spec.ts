@@ -153,6 +153,47 @@ test('a season with its own show times', async ({ page }) => {
   await expect.poll(async () => (await (await page.request.get('/api/snapshot')).json()).groups[0].seasons[0].schedule).toBeNull();
 });
 
+test('a saved bot token is hidden, kept when something else changes, and replaced when typed over', async ({ page }) => {
+  const saved = async () => (await (await page.request.get('/api/export')).json()).settings.alerts;
+  const TOKENS = ['A', 'B'].map((c) => `123456789:${c.repeat(35)}`);
+  await page.goto('/#settings');
+  const alerts = card(page, 'Alerts');
+  const token = alerts.getByRole('textbox', { name: 'Bot token' });
+  const save = alerts.getByRole('button', { name: 'Save' });
+  // Save is also disabled while it is saving; this button only works once the save is done and the page has heard back.
+  const settled = () => expect(alerts.getByRole('button', { name: 'Send a test alert' })).toBeEnabled();
+
+  await alerts.getByRole('radio', { name: 'Telegram' }).click();
+  await token.fill(TOKENS[0]);
+  await alerts.getByRole('textbox', { name: 'Chat ID' }).fill('42');
+  await save.click();
+  await settled();
+  await expect(token).toHaveValue('********');
+  await expect(save).toBeDisabled();
+  expect((await saved()).url).toContain(TOKENS[0]);
+
+  await page.reload();
+  await expect(token).toHaveValue('********');
+  await expect(alerts.getByText("doesn't look like a bot token")).toBeHidden();
+  await expect(alerts.getByRole('button', { name: 'Find chat ID' })).toBeEnabled();
+  await alerts.getByRole('textbox', { name: 'Chat ID' }).fill('43');
+  await save.click();
+  await settled();
+  expect(await saved()).toMatchObject({ chatId: '43', url: expect.stringContaining(TOKENS[0]) });
+
+  await token.click();
+  await page.keyboard.type(TOKENS[1]);
+  await save.click();
+  await settled();
+  await expect(token).toHaveValue('********');
+  expect((await saved()).url).toContain(TOKENS[1]);
+
+  await token.fill('');
+  await save.click();
+  await expect.poll(async () => (await saved()).url).toBeNull();
+  await expect(save).toBeDisabled();
+});
+
 test('leaving with unsaved changes asks first', async ({ page }) => {
   const asked: string[] = [];
   let answer = false;

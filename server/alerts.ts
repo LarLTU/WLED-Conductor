@@ -337,8 +337,10 @@ export async function postAlert(cfg: AlertSettings, m: AlertMessage): Promise<vo
   // Only the status matters; don't hold the connection open reading the body.
   await res.body?.cancel().catch(() => {});
   if (res.status >= 300 && res.status < 400) {
+    // Only where to: the rest may repeat the secret in the address, and this text is shown and logged.
     const to = res.headers.get('location');
-    throw new Error(`the address redirects${to ? ` to ${to.slice(0, 200)}` : ''}; use that address instead`);
+    const at = to && URL.canParse(to, url) ? new URL(to, url).origin : '';
+    throw new Error(`the address redirects${at ? ` to ${at}` : ''}; use the address it redirects to instead`);
   }
   if (!res.ok) throw new Error(`HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}`);
 }

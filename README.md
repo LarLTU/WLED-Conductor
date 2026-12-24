@@ -243,7 +243,7 @@ To try something in the WLED app during a show, press **Pause** first, otherwise
 
 Read the [changelog](CHANGELOG.md) before moving to a new major version (2.0 and so on).
 
-Everything the conductor knows lives in the data folder (`/data` in the container, `DATA_DIR` otherwise). To back it up, copy that folder, or use Settings → **Download setup**, which is a single file you can import on another machine. Copies of your controllers' presets and settings are in `backups/` inside it.
+Everything the conductor knows lives in the data folder (`/data` in the container, `DATA_DIR` otherwise). To back it up, copy that folder (as root, or as the user the conductor runs as: `conductor.json` holds your alert and MQTT secrets, so other users can't read it), or use Settings → **Download setup**, which is a single file you can import on another machine. Copies of your controllers' presets and settings are in `backups/` inside it.
 
 ## Configuration
 

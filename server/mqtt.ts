@@ -323,5 +323,5 @@ export class MqttBridge extends EventEmitter {
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'group';
-/** The broker address without a password, for log lines. */
-const redact = (url: string) => url.replace(/\/\/[^@/]*@/, '//');
+/** The broker address without a user name, password or query, for log lines. */
+const redact = (url: string) => url.replace(/\/\/[^@/]*@/, '//').replace(/[?#].*$/, '');
