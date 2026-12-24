@@ -72,7 +72,7 @@ test('problems are kept after a busy show has pushed them out of the activity lo
   const file = path.join(dir, 'activity.jsonl');
   const log = new EventLog(file);
   // The old problem is in the previous file, after a rotation.
-  writeFileSync(path.join(dir, 'activity.1.jsonl'), JSON.stringify({ at: '2026-12-01T20:00:00.000Z', level: 'error', msg: 'Tree: offline' }) + '\n');
+  writeFileSync(path.join(dir, 'activity.1.jsonl'), JSON.stringify({ at: '2026-12-01T20:00:00.000Z', level: 'error', msg: 'Tree: offline' }) + '\n{"at":"2026-12-01T2'); // and a torn last line
   log.warn('Garage: could not send');
   log.warn('Garage: could not send');
   for (let i = 0; i < 700; i++) log.info(`step ${i}`);

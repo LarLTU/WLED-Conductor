@@ -23,8 +23,10 @@ export function controllerIssues(rec: ShowRecord): string[] {
     .filter((x): x is string => !!x);
 }
 
-/** Shorter breaks than this aren't worth telling. */
-const MIN_BREAK_MS = 60_000;
+const breakMs = (b: ShowNight['breaks'][number]) => Date.parse(b.to) - Date.parse(b.from);
+
+/** The breaks worth telling: a minute or longer. */
+export const longBreaks = (n: ShowNight) => n.breaks.filter((b) => breakMs(b) >= 60_000);
 
 /**
  * Each pause or stop ends a show's record. Put the records of one night (the same group and scheduled
@@ -43,9 +45,7 @@ export function showNights(history: ShowRecord[]): ShowNight[] {
       if (key) byWindow.set(key, n);
       continue;
     }
-    if (night.end && Date.parse(r.start) - Date.parse(night.end) >= MIN_BREAK_MS) {
-      night.breaks.push({ from: night.end, to: r.start, reason: night.endedBy });
-    }
+    if (night.end) night.breaks.push({ from: night.end, to: r.start, reason: night.endedBy });
     night.group = r.group;
     night.end = r.end;
     night.endedBy = r.endedBy;
@@ -72,5 +72,5 @@ const copyControllers = (r: ShowRecord): ShowRecord['controllers'] => Object.fro
 /** Seconds a night's show played, up to `now` while it runs, without the breaks. */
 export function playedSec(n: ShowNight, now = Date.now()): number {
   const total = (n.end ? Date.parse(n.end) : now) - Date.parse(n.start);
-  return n.breaks.reduce((ms, b) => ms - (Date.parse(b.to) - Date.parse(b.from)), total) / 1000;
+  return n.breaks.reduce((ms, b) => ms - breakMs(b), total) / 1000;
 }

@@ -29,7 +29,8 @@ export class EventLog extends EventEmitter {
   async load(): Promise<void> {
     if (!this.file) return;
     // The previous file too: the current one is short just after a rotation, and problems can be far back.
-    let text = await readFile(this.rotated(), 'utf8').catch(() => '');
+    // The line break keeps a torn last line in it from spoiling the next one.
+    let text = (await readFile(this.rotated(), 'utf8').catch(() => '')) + '\n';
     try {
       text += await readFile(this.file, 'utf8');
       this.size = (await stat(this.file)).size;

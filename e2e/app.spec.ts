@@ -2,7 +2,7 @@
 // add controllers, build a show from a WLED playlist, run it, compare a preset,
 // add a season with its own show times, and the phone layout.
 
-import { expect, type Locator, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, type Route, test } from '@playwright/test';
 
 const TREE = 'http://127.0.0.1:9301';
 const GARAGE = 'http://127.0.0.1:9302';
@@ -536,6 +536,32 @@ test('the Activity page can show only the problems', async ({ page }) => {
   // A new problem shows up on its own, at the top.
   await refuse('two.example.com');
   await expect(log.locator('.log-row').first()).toContainText('two.example.com');
+
+  // Problems that have left the full list are still there.
+  for (let i = 0; i < 80; i++) {
+    const g = await (await page.request.post('/api/groups', { data: { name: `Filler ${i}` } })).json();
+    await page.request.delete(`/api/groups/${g.id}`);
+  }
+  await log.getByRole('radio', { name: 'Everything' }).click();
+  await expect(log.locator('.log-row').first()).toContainText('Deleted group Filler 79');
+  await expect(log.locator('.log-row', { hasText: 'example.com' })).toHaveCount(0);
+  await log.getByRole('radio', { name: 'Problems only' }).click();
+  await expect(log.locator('.log-row', { hasText: 'one.example.com' })).toBeVisible();
+
+  // On a slow connection it says it is loading, and an answer counts also when a newer problem has come in since.
+  const held: Route[] = [];
+  await page.route('**/api/log/problems', (r) => void held.push(r));
+  await page.reload();
+  await log.getByRole('radio', { name: 'Problems only' }).click();
+  await expect(log.getByText('Loading…')).toBeVisible();
+  await expect.poll(() => held.length).toBe(1);
+  await refuse('slow.example.com');
+  await expect.poll(() => held.length).toBe(2);
+  await held[0].continue();
+  await expect(log.locator('.log-row', { hasText: 'one.example.com' })).toBeVisible();
+  await expect(log.locator('.log-row').first()).toContainText('slow.example.com');
+  await held[1].continue();
+  await page.unroute('**/api/log/problems');
 
   // When the older ones can't be loaded it says so, and still shows what the page has.
   await page.route('**/api/log/problems', (r) => r.abort());

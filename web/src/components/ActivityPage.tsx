@@ -1,18 +1,30 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { fmtCost, fmtEnergy, showWh } from '../../../shared/power';
-import { controllerIssues, minutes, playedSec } from '../../../shared/report';
+import { controllerIssues, longBreaks, minutes, playedSec } from '../../../shared/report';
 import type { EnergySettings, LogEntry, ShowNight, Snapshot } from '../../../shared/types';
 import { get } from '../api';
 import { fmtClock, fmtWhen, fmtStamp } from '../ui';
 
-/** Breaks listed per show; the rest are counted. */
-const BREAKS_SHOWN = 3;
+/** "8:15 PM to 8:40 PM (Paused by user)" */
+const breakText = (b: ShowNight['breaks'][number]) => `${fmtClock(b.from)} to ${fmtClock(b.to)}${b.reason ? ` (${b.reason})` : ''}`;
 
-/** "Breaks: 8:15 PM to 8:40 PM (Paused by user), …" */
-function breaksText(n: ShowNight): string {
-  const shown = n.breaks.slice(0, BREAKS_SHOWN).map((b) => `${fmtClock(b.from)} to ${fmtClock(b.to)}${b.reason ? ` (${b.reason})` : ''}`);
-  const more = n.breaks.length - shown.length;
-  return `${n.breaks.length === 1 ? 'Break' : 'Breaks'}: ${shown.join(', ')}${more > 0 ? `, and ${more} more` : ''}`;
+/** When a night's show was paused or stopped for a while; many breaks fold away. */
+function Breaks({ breaks }: { breaks: ShowNight['breaks'] }) {
+  if (breaks.length <= 3) {
+    return (
+      <div class="muted small">
+        {breaks.length === 1 ? 'Break' : 'Breaks'}: {breaks.map(breakText).join(', ')}
+      </div>
+    );
+  }
+  return (
+    <details class="muted small">
+      <summary>{breaks.length} breaks</summary>
+      {breaks.map((b) => (
+        <div key={b.from}>{breakText(b)}</div>
+      ))}
+    </details>
+  );
 }
 
 /** "1.23 kWh · $0.19", with the per-controller split as a tooltip. */
@@ -53,6 +65,7 @@ function EnergyTotals({ totals, energy }: { totals: Snapshot['energy']; energy: 
 
 function ShowRow({ r, energy }: { r: ShowNight; energy: EnergySettings | undefined }) {
   const issues = controllerIssues(r);
+  const breaks = longBreaks(r);
   const wh = showWh(r);
   const split = Object.values(r.controllers)
     .filter((c) => typeof c.wh === 'number')
@@ -62,7 +75,7 @@ function ShowRow({ r, energy }: { r: ShowNight; energy: EnergySettings | undefin
     <div class="log-row">
       <span class="t">{fmtWhen(r.start)}</span>
       <span class="m">
-        <b>{r.group}</b> until {r.end ? fmtClock(r.end) : 'now'} ({r.breaks.length ? 'played ' : ''}{minutes(playedSec(r))}){r.manual ? ', started by hand' : ''}
+        <b>{r.group}</b> until {r.end ? fmtClock(r.end) : 'now'} ({breaks.length ? 'played ' : ''}{minutes(playedSec(r))}){r.manual ? ', started by hand' : ''}
         {r.end === null && <span class="badge accent" style={{ marginLeft: '8px' }}>Running</span>}
         {r.endedBy && <span class="muted"> · {r.endedBy}</span>}
         {wh !== null && (
@@ -71,7 +84,7 @@ function ShowRow({ r, energy }: { r: ShowNight; energy: EnergySettings | undefin
             <Energy wh={wh} energy={energy} title={split} />
           </>
         )}
-        {r.breaks.length > 0 && <div class="muted small">{breaksText(r)}</div>}
+        {breaks.length > 0 && <Breaks breaks={breaks} />}
         <div class="small">
           {issues.length ? (
             <span class="badge warn">{issues.join(' · ')}</span>
@@ -94,25 +107,31 @@ function useProblems(snap: Snapshot, on: boolean) {
   const [fetched, setFetched] = useState<LogEntry[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const asked = useRef(0);
+  const answered = useRef(0);
   useEffect(() => {
     if (!on) return;
-    let current = true;
+    const n = ++asked.current;
     setFailed(false);
     get<LogEntry[]>('/api/log/problems').then(
-      (l) => current && setFetched(l),
-      () => current && setFailed(true),
+      (l) => {
+        // Use every answer newer than the last one, also when another request has started since:
+        // with problems coming in faster than the answers, there would never be a list otherwise.
+        if (n < answered.current) return;
+        answered.current = n;
+        setFetched(l);
+      },
+      () => n === asked.current && setFailed(true),
     );
-    return () => void (current = false);
   }, [on, snap.lastProblem, attempt]);
-  // The log is always up to date, so take what it covers from there.
+  const retry = () => setAttempt((n) => n + 1);
+
+  const latest = fetched?.[fetched.length - 1]?.at ?? '';
+  if (fetched && latest >= (snap.lastProblem ?? '')) return { problems: fetched, loading: false, failed: false, retry };
+  // There are newer ones than were fetched: take what the snapshot's log covers from there.
   const from = snap.log[0]?.at ?? '';
   const older = (fetched ?? []).filter((e) => e.at < from);
-  return {
-    problems: [...older, ...snap.log.filter((e) => e.level !== 'info')],
-    loading: !fetched && !failed,
-    failed,
-    retry: () => setAttempt((n) => n + 1),
-  };
+  return { problems: [...older, ...snap.log.filter((e) => e.level !== 'info')], loading: !failed, failed, retry };
 }
 
 export function ActivityPage({ snap }: { snap: Snapshot }) {

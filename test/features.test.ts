@@ -11,7 +11,7 @@ import { DEFAULT_ALERTS, DEFAULT_MQTT, DEFAULT_SCHEDULE, type Group, type GroupR
 import { type AlertMessage, Alerts, findTelegramChats, postAlert } from '../server/alerts.js';
 import { AutoBackup, type Backups } from '../server/backups.js';
 import { minutes, ShowHistory, showReport } from '../server/history.js';
-import { playedSec, showNights } from '../shared/report.js';
+import { longBreaks, playedSec, showNights } from '../shared/report.js';
 import { EventLog } from '../server/log.js';
 import { Store } from '../server/store.js';
 import { settingsPatch, volts } from '../server/validate.js';
@@ -228,9 +228,12 @@ test('a night that was paused is shown as one show, with its breaks', async () =
   assert.equal(nights.length, 1);
   assert.equal(nights[0].end, null, 'still running');
   assert.equal(nights[0].endedBy, undefined);
-  assert.deepEqual(nights[0].breaks, [{ from: store.data.history[0].end, to: store.data.history[1].start, reason: 'Paused by user' }]);
+  assert.equal(nights[0].breaks.length, 2);
+  assert.deepEqual(longBreaks(nights[0]), [{ from: store.data.history[0].end, to: store.data.history[1].start, reason: 'Paused by user' }]);
   assert.equal(nights[0].controllers.a.resyncs, 2);
-  assert.equal(minutes(playedSec(nights[0], Date.now())), '30 min', 'the pause does not count');
+  const recorded = store.data.history.reduce((sec, r) => sec + ((r.end ? Date.parse(r.end) : Date.now()) - Date.parse(r.start)) / 1000, 0);
+  assert.equal(playedSec(nights[0], Date.now()), recorded, 'no pause counts, not even a short one');
+  assert.equal(minutes(recorded), '30 min');
   assert.equal(store.data.history[0].controllers.a.resyncs, 1, 'the records themselves are left alone');
 
   // The next night is another show.
