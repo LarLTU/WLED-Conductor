@@ -102,11 +102,11 @@ test('host allow-list: IPs and local names pass, other domains need ALLOWED_HOST
 
 test('the live feed closes a connection that sends a large message', async () => {
   const output: string[] = [];
-  const { app } = await server({ output });
+  const { app, conductor } = await server({ output });
   const url = `${(await app.listen({ port: 0, host: '127.0.0.1' })).replace('http', 'ws')}/api/live`;
   const open = async () => {
     const ws = new WebSocket(url);
-    const [first] = await once(ws, 'message');
+    const [first] = await once(ws, 'message', { signal: AbortSignal.timeout(3000) });
     assert.equal(JSON.parse(String(first)).type, 'snapshot');
     return ws;
   };
@@ -135,6 +135,15 @@ test('the live feed closes a connection that sends a large message', async () =>
   // Someone else's bad message isn't logged as a fault of the server.
   assert.deepEqual(output, []);
   for (const ws of [watching, small]) ws.terminate();
+
+  // A real fault still is.
+  const { runtime } = conductor;
+  conductor.runtime = () => {
+    throw new Error('broken on purpose');
+  };
+  await once(new WebSocket(url), 'close', { signal: AbortSignal.timeout(3000) });
+  conductor.runtime = runtime;
+  assert.match(output.join(''), /broken on purpose/);
 });
 
 test('same-origin guard refuses changes from other sites', async () => {
