@@ -4,7 +4,6 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
-- **Problems only** on the Activity page loads the older problems by itself when the connection comes back. Before, it waited for you to press Try again.
 - Security: when you change the MQTT broker address, or turn MQTT back on, Settings asks for the password again. Before, the saved password was sent to whatever server the new address led to. (The setup file still has the password in it, and anyone who can open the app can download that; set `PASSWORD` to prevent it.) A script that changes `mqtt.url` through the API must send `mqtt.password` along.
 - Security: other websites can no longer show the app inside their own page, where they could trick you into clicking its buttons. **If you show the app on a dashboard, such as a Webpage card in Home Assistant**, set `ALLOWED_FRAMES` to the dashboard's address (for example `http://homeassistant.local:8123`) and restart, or it says "refused to connect" there.
 - The Settings page is in parts: Basics, Notifications, Advanced, and Backup and about. The cards under Advanced (Home Assistant / MQTT, energy use, controller addresses) are folded and show their state; click one to open it.
