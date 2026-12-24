@@ -49,7 +49,7 @@ It runs on anything that runs Docker or Node.js 22+: a Raspberry Pi, a mini PC, 
 - 🎄 **Shows**:
   - Ordered steps (preset + duration), built by hand or **imported from an existing WLED playlist preset**.
   - **Seasons**: give a group its own steps for Halloween, Christmas or any other yearly date range. On other dates it plays the everyday steps. A season can also have its **own show times** (for example, later nights on Christmas Eve), with or without its own steps; a season with only times keeps the steps that would play anyway (another season's, or the everyday steps). A show that runs past midnight keeps the steps it started with.
-  - Schedules: sunset → sunrise with minute offsets, sunset → a set stop time (a curfew such as 23:00), fixed daily times (runs past midnight), always on, or manual only.
+  - Schedules: sunset → sunrise, or some minutes before or after either; sunset → a set stop time (a curfew such as 23:00), fixed daily times (runs past midnight), always on, or manual only.
   - Pick the **days of the week** and a yearly **date range** (e.g. Dec 1 – Jan 6), so the show stops by itself after the season.
   - **One-off dates**: skip a night (a party, a storm, a trip), add a show on a date the schedule would skip, or give one night other times (until 1:00 on New Year's Eve), without touching the schedule. "Skip tonight" and "+30 min" are on the show card; past dates clear themselves.
   - A **next 14 nights** preview with each night's start and stop time, which season's steps play, and why a night has no show.

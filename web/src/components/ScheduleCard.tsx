@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { Group, GroupRuntime, OffAction, Schedule, Snapshot } from '../../../shared/types';
 import { patch } from '../api';
 import type { PresetRow } from '../model';
-import { appZoneOf, fmtClock, IntInput, offsetLabel, useAction, useEdited, useUnsaved, zoneMismatch } from '../ui';
+import { appZoneOf, fmtClock, IntInput, useAction, useEdited, useUnsaved, zoneMismatch } from '../ui';
 
 const MODES: { id: Schedule['mode']; label: string }[] = [
   { id: 'sun', label: 'Sunset → sunrise' },
@@ -133,22 +133,44 @@ export function ScheduleCard(props: { group: Group; rt: GroupRuntime | undefined
           </div>
         </div>
 
-        <label class="field">
-          Re-sync a controller at most every
-          <div class="row tight">
-            <IntInput
-              min={2}
-              max={600}
-              value={interval}
-              onChange={(n) => {
-                setInterval_(n);
-                setDirty(true);
-              }}
-            />
-            <span class="muted">seconds</span>
-          </div>
-        </label>
+        <details class="advanced">
+          <summary>Advanced</summary>
+          <label class="field">
+            Re-sync a controller at most every
+            <div class="row tight">
+              <IntInput
+                min={2}
+                max={600}
+                value={interval}
+                onChange={(n) => {
+                  setInterval_(n);
+                  setDirty(true);
+                }}
+              />
+              <span class="muted">seconds</span>
+            </div>
+          </label>
+          <div class="muted small">A controller that restarted or was changed by hand is put back on the show. This is the shortest time between two tries.</div>
+        </details>
       </div>
+    </div>
+  );
+}
+
+/** A time before or after sunset or sunrise: "15 minutes before sunset". Stored as minutes, negative = before. */
+function OffsetInput(props: { label: string; event: 'sunset' | 'sunrise'; value: number; onChange: (n: number) => void }) {
+  const { label, event, value, onChange } = props;
+  const when = value === 0 ? 'at' : value < 0 ? 'before' : 'after';
+  const mins = Math.abs(value);
+  const signed = (w: string, n: number) => (w === 'at' ? 0 : w === 'before' ? -n : n);
+  return (
+    <div class="row tight" role="group" aria-label={`${label} time`}>
+      {when !== 'at' && <IntInput min={1} max={720} value={mins} label={`${label}: minutes ${when} ${event}`} onChange={(n) => onChange(signed(when, n))} />}
+      <select aria-label={`${label}: at, before or after ${event}`} value={when} onChange={(e) => onChange(signed((e.target as HTMLSelectElement).value, mins || 15))}>
+        <option value="at">At {event}</option>
+        <option value="before">{when === 'at' ? 'Before' : `${mins === 1 ? 'minute' : 'minutes'} before`} {event}</option>
+        <option value="after">{when === 'at' ? 'After' : `${mins === 1 ? 'minute' : 'minutes'} after`} {event}</option>
+      </select>
     </div>
   );
 }
@@ -176,10 +198,10 @@ export function TimesEditor(props: { sched: Schedule; onChange: (p: Partial<Sche
           </div>
         ) : null}
         <div class="row" style={{ alignItems: 'flex-start' }}>
-          <label class="field">
-            Start (minutes from sunset)
-            <IntInput min={-720} max={720} value={sched.startOffsetMin} onChange={(n) => set('startOffsetMin', n)} />
-          </label>
+          <div class="field">
+            Start
+            <OffsetInput label="Start" event="sunset" value={sched.startOffsetMin} onChange={(n) => set('startOffsetMin', n)} />
+          </div>
           <div class="field">
             Stop at
             <div class="segmented" role="radiogroup" aria-label="Stop at">
@@ -190,35 +212,26 @@ export function TimesEditor(props: { sched: Schedule; onChange: (p: Partial<Sche
                 A set time
               </button>
             </div>
+            {sched.sunStop === 'time' ? (
+              <input type="time" aria-label="Stop time" value={sched.stopTime} onInput={(e) => set('stopTime', (e.target as HTMLInputElement).value)} />
+            ) : (
+              <OffsetInput label="Stop" event="sunrise" value={sched.stopOffsetMin} onChange={(n) => set('stopOffsetMin', n)} />
+            )}
           </div>
-          {sched.sunStop === 'time' ? (
-            <label class="field">
-              Stop time
-              <input type="time" value={sched.stopTime} onInput={(e) => set('stopTime', (e.target as HTMLInputElement).value)} />
-            </label>
-          ) : (
-            <label class="field">
-              Stop (minutes from sunrise)
-              <IntInput min={-720} max={720} value={sched.stopOffsetMin} onChange={(n) => set('stopOffsetMin', n)} />
-            </label>
-          )}
         </div>
         {sun && sched.sunStop === 'time' && (
           <div class="muted small">
-            Sunset {fmtClock(sun.sunset)}
-            {sched.startOffsetMin ? ` ${offsetLabel(sched.startOffsetMin)}` : ''} → show starts{' '}
-            <b>{fmtClock(new Date(new Date(sun.sunset).getTime() + sched.startOffsetMin * 60000).toISOString())}</b> and ends at <b>{wallTime(sched.stopTime)}</b>{' '}
-            ({zone} time). A stop time after noon is the same evening, and there's no show on nights when the show would start after it. A stop
-            time before noon is the next morning.
+            Sunset is at {fmtClock(sun.sunset)}, so the show runs from{' '}
+            <b>{fmtClock(new Date(new Date(sun.sunset).getTime() + sched.startOffsetMin * 60000).toISOString())}</b> to <b>{wallTime(sched.stopTime)}</b> ({zone} time).{' '}
+            A stop time before noon is the next morning. One after noon is the same evening, and nights when the show would start later than that
+            are skipped.
           </div>
         )}
         {sun && sched.sunStop !== 'time' && (
           <div class="muted small">
-            Sunset {fmtClock(sun.sunset)}
-            {sched.startOffsetMin ? ` ${offsetLabel(sched.startOffsetMin)}` : ''} → show starts{' '}
-            <b>{fmtClock(new Date(new Date(sun.sunset).getTime() + sched.startOffsetMin * 60000).toISOString())}</b>. Sunrise {fmtClock(sun.sunrise)}
-            {sched.stopOffsetMin ? ` ${offsetLabel(sched.stopOffsetMin)}` : ''} → ends{' '}
-            <b>{fmtClock(new Date(new Date(sun.sunrise).getTime() + sched.stopOffsetMin * 60000).toISOString())}</b>. Negative numbers mean earlier.
+            Sunset is at {fmtClock(sun.sunset)} and sunrise at {fmtClock(sun.sunrise)}, so the show runs from{' '}
+            <b>{fmtClock(new Date(new Date(sun.sunset).getTime() + sched.startOffsetMin * 60000).toISOString())}</b> to{' '}
+            <b>{fmtClock(new Date(new Date(sun.sunrise).getTime() + sched.stopOffsetMin * 60000).toISOString())}</b>.
           </div>
         )}
       </>

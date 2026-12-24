@@ -347,5 +347,3 @@ export function fmtAgo(iso: string | null | undefined, now = Date.now()): string
 }
 
 export const rgbCss = (c: number[] | undefined) => (c ? `rgb(${c[0] ?? 0},${c[1] ?? 0},${c[2] ?? 0})` : 'transparent');
-
-export const offsetLabel = (min: number) => (min === 0 ? '' : `${min > 0 ? '+' : '−'}${Math.abs(min)} min`);

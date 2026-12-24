@@ -1016,6 +1016,18 @@ input[type='color'] {
   }
 }
 
+details.advanced > summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--muted);
+  font-weight: 600;
+}
+details.advanced[open] > summary {
+  margin-bottom: 12px;
+}
+details.advanced .muted.small {
+  margin-top: 8px;
+}
 details.collapse > summary {
   list-style: none;
   cursor: pointer;
