@@ -251,38 +251,51 @@ export function IntInput(props: { value: number; onChange: (v: number) => void; 
   );
 }
 
-const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex="0"]';
+
+/** Put the keyboard back where it was before a dialog, or near it: what was done can remove the button that opened it, also a moment later. */
+function giveBackFocus(opener: Element | null, near: HTMLElement | null) {
+  const give = () => {
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const to = opener instanceof HTMLElement && opener.isConnected ? opener : near?.isConnected ? near : document.querySelector('main');
+    if (to && to !== opener && !to.hasAttribute('tabindex')) to.tabIndex = -1;
+    to?.focus({ preventScroll: true });
+  };
+  give();
+  setTimeout(give, 1000); // after the live update
+}
 
 export function Dialog(props: { title: ComponentChildren; onClose: () => void; children: ComponentChildren; wide?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const title = useId();
-  // The keyboard goes to the dialog, and back to the button that opened it when it closes.
   useLayoutEffect(() => {
+    const dialog = box.current!;
     const opener = document.activeElement;
-    const start = box.current!.querySelector<HTMLElement>('[autofocus]') ?? box.current!;
-    if (!box.current!.contains(opener)) start.focus();
-    return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-    };
+    const near = opener?.closest<HTMLElement>('.card') ?? null;
+    if (!dialog.contains(opener)) (dialog.querySelector<HTMLElement>('[autofocus]') ?? dialog).focus();
+    // After the dialog is off the page.
+    return () => void setTimeout(() => giveBackFocus(opener, near));
   }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') props.onClose();
-      if (e.key !== 'Tab') return;
-      // Tab goes round inside the dialog, not to the page behind it.
-      const all = [...box.current!.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.getClientRects().length > 0);
-      const at = document.activeElement;
-      const outside = !at || !box.current!.contains(at);
-      const edge = e.shiftKey ? at === all[0] || at === box.current : at === all[all.length - 1];
-      if (!outside && !edge) return;
-      e.preventDefault();
-      all[e.shiftKey ? all.length - 1 : 0]?.focus();
+      // The keyboard can be on nothing (a button that was disabled by pressing it), and then Tab starts at the page.
+      if (e.key === 'Tab' && !box.current!.parentElement!.contains(document.activeElement)) {
+        e.preventDefault();
+        box.current!.focus();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [props.onClose]);
+  // Tab leaving the dialog lands on one of the edges around it, which send it round.
+  const toLast = () => {
+    const all = [...box.current!.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.getClientRects().length > 0);
+    (all[all.length - 1] ?? box.current!).focus();
+  };
   return (
     <div class="overlay" onClick={(e) => e.target === e.currentTarget && props.onClose()}>
+      <span tabIndex={0} aria-hidden="true" onFocus={toLast} />
       <div ref={box} class={`dialog ${props.wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={title} tabIndex={-1}>
         <div class="dialog-head">
           <h2 id={title}>{props.title}</h2>
@@ -292,6 +305,7 @@ export function Dialog(props: { title: ComponentChildren; onClose: () => void; c
         </div>
         {props.children}
       </div>
+      <span tabIndex={0} aria-hidden="true" onFocus={() => box.current!.focus()} />
     </div>
   );
 }

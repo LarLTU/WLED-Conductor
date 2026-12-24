@@ -40,6 +40,10 @@ for (const [theme, c] of Object.entries(themes)) {
     for (const [name, wash, part] of [['ok', 'ok', 0.16], ['warn', 'warn', 0.16], ['bad', 'bad', 0.16], ['hold', 'hold', 0.18], ['accent-strong', 'accent', 0.18]] as const) {
       for (const on of ['panel', 'panel-2']) check(`${name} badge on ${on}`, rgb(c[name]), over(rgb(c[wash]), part, rgb(c[on])));
     }
+    // The state on the show card, at the strongest point of the card's wash, and a link in a warning.
+    for (const name of ['ok', 'hold', 'info', 'accent-strong']) check(`${name} state`, rgb(c[name]), over(rgb(c[name]), 0.16, rgb(c.panel)));
+    check('state without a color', rgb(c.muted), over(rgb(c.faint), 0.16, rgb(c.panel)));
+    for (const [name, wash] of [['accent-strong', 'warn'], ['accent-strong', 'bad'], ['text', 'warn'], ['muted', 'warn']]) check(`${name} in a ${wash} notice`, rgb(c[name]), over(rgb(c[wash]), 0.09, rgb(c.panel)));
     check('main button', rgb(c['accent-ink']), rgb(c.accent));
     assert.deepEqual(low, []);
   });
