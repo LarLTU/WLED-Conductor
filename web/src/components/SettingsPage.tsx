@@ -343,7 +343,10 @@ function MqttCard({ snap }: { snap: Snapshot }) {
           </label>
         </div>
         {passwordAgain && (
-          <div class="notice warn">The saved password isn’t sent to a new broker address. Enter the password again, or clear it if this broker needs none.</div>
+          <div class="notice warn">
+            {base.url ? 'The saved password isn’t sent to a new broker address. Enter the password again' : 'To turn MQTT back on, enter the password again'}, or clear it if this
+            broker needs none.
+          </div>
         )}
         <Switch checked={m.homeAssistant} onChange={(v) => setM((cur) => ({ ...cur, homeAssistant: v }))} label="Add each group to Home Assistant automatically (MQTT discovery)" />
         {status.error && saved.url && !status.connected && <div class="notice bad">{status.error}</div>}
@@ -354,7 +357,7 @@ function MqttCard({ snap }: { snap: Snapshot }) {
           MQTT off.
         </div>
         <div>
-          <button class="btn primary" disabled={busy || !dirty || passwordAgain} title={passwordAgain ? 'Enter the password first' : undefined} onClick={() =>
+          <button class="btn primary" disabled={busy || !dirty || passwordAgain} title={passwordAgain ? 'Enter or clear the password first' : undefined} onClick={() =>
               // A new password comes back as "********" again.
               run(() => saveFields(async () => mqttFields((await patchSettings({ mqtt: m })).mqtt)), m.url ? 'MQTT saved' : 'MQTT turned off')
             }

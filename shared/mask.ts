@@ -40,12 +40,12 @@ export const maskAlerts = (a: AlertSettings): AlertSettings => ({ ...a, url: mas
 
 /** Where a broker address leads: protocol, server, port, path and query, without the login. Not `new URL`: older browsers can't take an mqtt:// address apart. */
 function brokerAt(url: string): string | null {
-  const m = /^(mqtts?|wss?):\/\/(?:[^/?#]*@)?([^/?#]+)([^#]*)/i.exec(url.trim());
+  const m = /^(mqtts?|wss?):\/\/(?:[^/?#]*@)?([^/?#]+)([^?#]*)([^#]*)/i.exec(url.trim());
   if (!m) return null;
   const protocol = m[1].toLowerCase();
   const port = { mqtt: 1883, mqtts: 8883, ws: 80, wss: 443 }[protocol];
   const server = m[2].toLowerCase();
-  return `${protocol}://${/:\d+$/.test(server) ? server : `${server}:${port}`}${m[3].replace(/\/$/, '')}`;
+  return `${protocol}://${/:\d+$/.test(server) ? server : `${server}:${port}`}${m[3].replace(/\/$/, '')}${m[4]}`;
 }
 
 /**
