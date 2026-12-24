@@ -10,7 +10,7 @@ import { EventEmitter } from 'node:events';
 import { buildStatePayload } from '../shared/look.js';
 import { mapPreset, validPreset } from '../shared/presets.js';
 import { seasonAt, seasonSteps } from '../shared/seasons.js';
-import type { Group, GroupPhase, GroupRuntime, LookPatch, NightException, Season, ShowStep } from '../shared/types.js';
+import type { Group, GroupPhase, GroupRuntime, LookPatch, NightException, Season, Settings, ShowStep } from '../shared/types.js';
 import { wallClock, zonedTime } from '../shared/tz.js';
 import type { Devices } from './devices.js';
 import type { EventLog } from './log.js';
@@ -482,10 +482,10 @@ export class Conductor extends EventEmitter {
    * midnight into a new season keeps its steps until it ends). Shows with no
    * fixed start ("always") follow today's date.
    */
-  private seasonFor(g: Group, window: Window | null, now: Date): Season | null {
+  private seasonFor(g: Group, window: Window | null, now: Date, settings = this.store.data.settings): Season | null {
     // An open-ended show ("always", or started by hand outside the schedule) follows today's date.
     const ref = window && window.end !== null && window.start.getTime() > 0 ? window.start : now;
-    return seasonAt(g, ref, appZone(this.store.data.settings));
+    return seasonAt(g, ref, appZone(settings));
   }
 
   private presetLabel(g: Group, presetId: number): string {
@@ -1008,6 +1008,23 @@ export class Conductor extends EventEmitter {
       if (rt.hold) this.store.update(() => (rt.hold!.since = new Date().toISOString()));
     }
     if (opts.tick !== false) this.tick();
+  }
+
+  /** The groups whose show would start right now if these settings (location, time zone) were saved. */
+  startsWith(patch: Partial<Settings>): Group[] {
+    const { settings, groups } = this.store.data;
+    const now = new Date();
+    return groups.filter((g) => {
+      if (!g.enabled || g.controllerIds.length === 0) return false;
+      const rt = this.store.runtimeFor(g.id);
+      if (rt.hold || rt.forced) return false; // on hold it stays on hold (see scheduleEdited)
+      // Whether steps play now: a show can also be on with none, outside its seasons.
+      const plays = (s: Settings) => {
+        const show = groupWindow(g, s, now).current;
+        return !!show && seasonSteps(g, this.seasonFor(g, show, now, s)).length > 0;
+      };
+      return !plays(settings) && plays({ ...settings, ...patch });
+    });
   }
 
   /** Called when group settings change in a way that should re-apply the current step. */
