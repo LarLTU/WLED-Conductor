@@ -80,10 +80,10 @@ It runs on anything that runs Docker or Node.js 22+: a Raspberry Pi, a mini PC, 
 - 🏠 **Home Assistant / MQTT**: each group appears in Home Assistant as a device with a Show switch, Pause / Resume / Next / Lights off buttons and status sensors (MQTT discovery), so the show can follow presence, a wall switch or an automation. See [Home Assistant / MQTT](#home-assistant--mqtt).
 - 📦 **Setup file**: download your whole setup (controllers, groups, shows, schedules, settings) from Settings and import it on another machine.
 - 🔒 **Optional password** (`PASSWORD`), and a host allow-list that blocks DNS-rebinding attacks.
-- 📊 **Recent shows** on the Activity tab: when each show ran, and per controller how long it was offline, how long it was out of step (e.g. a missing preset) and how often it had to be put back on the show.
+- 📊 **Recent shows** on the Activity tab: when each show ran, and per controller how long it was offline, how long it was out of step (e.g. a missing preset) and how often it had to be put back on the show. A night with pauses is one show, with its breaks listed.
 
   <img src="docs/screenshots/activity.png" width="720" alt="Recent shows on the Activity tab, with energy use and cost per night and a night when one controller was offline">
-- 📝 **Activity log** of scene changes, re-syncs and connection events, kept across restarts.
+- 📝 **Activity log** of scene changes, re-syncs and connection events, kept across restarts, with a **Problems only** view that goes further back.
 
 ## Install
 

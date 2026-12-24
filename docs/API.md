@@ -9,6 +9,7 @@ For Home Assistant and other home automation, the [MQTT bridge](../README.md#hom
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/snapshot` | Everything the UI shows |
+| GET | `/api/log/problems` | The latest 200 warnings and errors, oldest first: they go back further than the `log` in the snapshot |
 | GET | `/api/health` | Health check (503 if the show engine has stopped) |
 | GET | `/api/session` | Whether a password is required and whether this browser is signed in |
 | POST | `/api/login` · `/api/logout` | `{password}` sign in (sets a cookie) · sign out |
