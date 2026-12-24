@@ -27,7 +27,7 @@ import type { Store } from './store.js';
 import * as v from './validate.js';
 import { BadRequest } from './validate.js';
 import { exportSetup, parseSetup } from './setup.js';
-import { getJson, normalizeHost, playlistToSteps, postState, uploadFile, type RawPresets } from './wled/client.js';
+import { getJson, normalizeHost, playlistToSteps, postState, replyCutOff, uploadFile, uploadProblem, WledHttpError, type RawPresets } from './wled/client.js';
 
 export interface Ctx {
   store: Store;
@@ -275,7 +275,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     try {
       info = await getJson(host, '/json/info', 4000);
     } catch (err) {
-      throw new BadRequest(`Couldn't reach a WLED controller at ${host} (${(err as Error).message.replace(`${host}: `, '')})`);
+      throw new BadRequest(`Couldn't reach a WLED controller at ${host}. ${(err as Error).message.replace(`${host}: `, '')}`);
     }
     if (!info || typeof info.ver !== 'string') throw new BadRequest(`${host} answered, but it doesn't look like WLED`);
     if (info.mac && store.data.controllers.some((c) => c.mac === info.mac)) {
@@ -441,7 +441,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
         throw new BadRequest(`Couldn't back up current presets first, so nothing was changed: ${e.message}`);
       });
       await uploadFile(c.host, '/presets.json', JSON.stringify(parsed)).catch((e: Error) => {
-        throw new BadRequest(`Upload failed: ${e.message}`);
+        throw new BadRequest(`Upload to ${c.name} failed: ${uploadProblem(c.host, e)}`);
       });
       log.info(`Restored presets on ${c.name}`);
       await new Promise((r) => setTimeout(r, 800));
@@ -483,7 +483,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       });
       target[String(toId)] = lookOnly(preset);
       await uploadFile(to.host, '/presets.json', JSON.stringify(target)).catch((e: Error) => {
-        throw new BadRequest(`Upload to ${to.name} failed: ${e.message}`);
+        throw new BadRequest(`Upload to ${to.name} failed: ${uploadProblem(to.host, e)}`);
       });
       log.info(`Copied preset ${fromId} from ${from.name} to ${to.name} as preset ${toId}`);
       await new Promise((r) => setTimeout(r, 800));
@@ -536,7 +536,13 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       throw new BadRequest(`Couldn't back up the current settings first, so nothing was changed: ${e.message}`);
     });
     await uploadFile(c.host, '/cfg.json', JSON.stringify(parsed)).catch((e: Error) => {
-      throw new BadRequest(`Upload failed: ${e.message}`);
+      // Restarting by itself, or cut off halfway? It can't be told from here, so don't claim it worked or restart it.
+      if (replyCutOff(e)) {
+        throw new BadRequest(`${c.name} dropped the connection before confirming the upload. That is normal if it is restarting. Don't turn it off; check its settings in a minute, and restore this backup again if they are wrong.`);
+      }
+      // Refused outright (e.g. its settings are locked with a PIN): nothing was written.
+      if (e instanceof WledHttpError && e.status && e.status < 500) throw new BadRequest(`${c.name} refused the upload: ${uploadProblem(c.host, e)}`);
+      throw new BadRequest(`Upload failed, and ${c.name}'s settings file may be damaged (${uploadProblem(c.host, e)}). Don't turn it off; restore this backup again as soon as it answers.`);
     });
     // WLED reads cfg.json at boot.
     ctx.health?.expectRestart(c.id);
@@ -585,7 +591,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       offAction: { type: 'power-off' },
       brightness: null,
       checkInterval: 10,
-      // New groups start paused so adding controllers never switches lights off unexpectedly.
+      // New groups start with the conductor off so adding controllers never switches lights off unexpectedly.
       enabled: false,
       createdAt: new Date().toISOString(),
       presetMap: {},
@@ -619,7 +625,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
         }
       }
     });
-    if (enabledChanged) log.info(`${g.name}: conductor ${g.enabled ? 'enabled' : 'paused (hands off)'}`);
+    if (enabledChanged) log.info(`${g.name}: conductor ${g.enabled ? 'turned on' : 'turned off'}`);
     // Before anything ticks, so the schedule edit itself can't release a hold (seasons can have show times too).
     if (patch.schedule || patch.seasons || patch.exceptions) conductor.scheduleEdited([g.id], { tick: false });
     if (briChanged) conductor.brightnessChanged(g.id);

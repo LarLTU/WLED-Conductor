@@ -48,7 +48,7 @@ export class Devices extends EventEmitter {
         this.emit('rebooted', c.id);
       });
       conn.on('offline', () => {
-        this.log.warn(`${this.nameOf(c.id)} went offline${conn.error ? ` (${conn.error})` : ''}`);
+        this.log.warn(`${this.nameOf(c.id)} went offline${conn.error ? `: ${conn.error}` : ''}`);
         this.emit('offline', c.id);
       });
       this.conns.set(c.id, conn);

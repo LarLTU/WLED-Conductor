@@ -2,7 +2,7 @@
 // All sun math is done in UTC so daylight-saving changes don't matter.
 
 import { stepsSeasonOn, timesSeasonOn, usesSeasonTimes } from '../shared/seasons.js';
-import { ALL_DAYS, type Group, type NightException, type Schedule, type Season, type Settings, type UpcomingNight } from '../shared/types.js';
+import { ALL_DAYS, NO_LOCATION, type Group, type NightException, type Schedule, type Season, type Settings, type UpcomingNight } from '../shared/types.js';
 import { canonicalZone, localZone, wallClock, zonedTime } from '../shared/tz.js';
 
 const DAY_MS = 86_400_000;
@@ -210,7 +210,7 @@ export function computeWindow(schedule: Schedule, settings: Settings, now: Date,
     case 'sun': {
       const { latitude: lat, longitude: lon } = settings;
       if (lat == null || lon == null) {
-        return { current: null, next: null, problem: 'Set your location in Settings to use sunset/sunrise.', config: true };
+        return { current: null, next: null, problem: NO_LOCATION, config: true };
       }
       if (schedule.sunStop === 'time' && !parseHHMM(schedule.stopTime)) return { current: null, next: null, problem: 'The stop time must look like 23:00.', config: true };
       candidates = (from, to) => sunWindows(now, lat, lon, schedule, tz, from, to);

@@ -70,7 +70,7 @@ export function ShowsPage({ snap, goto }: { snap: Snapshot; goto: (tab: TabId) =
             const rt = snap.runtime[g.id];
             return (
               <button key={g.id} class={`pill ${g.id === group.id ? 'active' : ''}`} onClick={() => g.id !== group.id && okToLeave() && setSelected(g.id)}>
-                <span class={`dot ${rt?.phase === 'show' ? 'ok' : rt?.phase === 'rehearsal' ? 'accent' : rt?.phase === 'hold' ? 'warn' : ''}`} />
+                <span class={`dot ${rt?.phase === 'show' && rt.stepIndex !== null ? 'ok' : rt?.phase === 'rehearsal' ? 'accent' : rt?.phase === 'hold' && !rt.hold?.stopped ? 'warn' : ''}`} />
                 {g.name}
               </button>
             );
@@ -129,7 +129,7 @@ function NewGroupDialog({ onClose, onCreated }: { onClose: () => void; onCreated
           <input type="text" value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} autoFocus />
         </label>
         <p class="muted small" style={{ margin: 0 }}>
-          New groups start paused, so adding controllers won't change your lights until you turn the conductor on.
+          New groups start switched off, so adding controllers won't change your lights until you turn the conductor on.
         </p>
         <div class="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" class="btn ghost" onClick={onClose}>

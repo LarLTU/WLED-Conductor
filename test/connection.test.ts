@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { afterEach, beforeEach, test } from 'node:test';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { connectionProblem, getJson, type WledHttpError } from '../server/wled/client.js';
 import { DeviceConnection, timing } from '../server/wled/connection.js';
 
 const DEFAULTS = { ...timing };
@@ -153,11 +154,50 @@ test('a controller that stops answering stays online through the grace time, the
   await wait(() => !conn!.online, 'offline', 2000);
   assert.ok(Date.now() - failedAt >= timing.onlineGrace - 60, 'not before the grace time');
   assert.equal(conn.state, null);
-  assert.match(conn.error ?? '', /HTTP 500/);
+  // Refused socket retries in the meantime don't replace the reason with their own.
+  const attempts = fake.wsAttempts.length;
+  const reasons = new Set<string | undefined>();
+  await wait(() => (reasons.add(conn!.error ?? undefined), fake!.wsAttempts.length >= attempts + 2), 'socket retries', 5000);
+  assert.deepEqual([...reasons], ['HTTP 500 on /json/si']);
 
   fake.failing = false;
   await wait(() => conn!.online, 'back online');
   assert.deepEqual(events, ['online', 'offline', 'online']);
+});
+
+test('a controller that can\'t be reached says what to check, not an error code', async () => {
+  timing.poll = 50;
+  fake = await fakeWled({ ws: false });
+  conn = new DeviceConnection('c1', fake.host);
+  conn.start();
+  await wait(() => conn!.online, 'online');
+  await fake.close();
+  await wait(() => !conn!.online, 'offline', 3000);
+  assert.equal(conn.status().error, 'Not responding. Check its power and Wi-Fi.');
+
+  // The code stays on the error, for the config upload that has to tell a cut-off reply from no answer.
+  await assert.rejects(getJson(fake.host, '/json/info'), (e: WledHttpError) => {
+    assert.equal(e.code, 'ECONNREFUSED');
+    assert.equal(e.message, `${fake!.host}: Not responding. Check its power and Wi-Fi.`);
+    return true;
+  });
+  await assert.rejects(getJson('127.0.0.1:99999', '/json/info'), /That address doesn't work/);
+  assert.equal(connectionProblem('ENOTFOUND'), "Can't find it on the network. Check its address.");
+});
+
+test('a reply that stops halfway counts as not responding', async () => {
+  const srv = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.write('{"state":');
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const host = `127.0.0.1:${(srv.address() as { port: number }).port}`;
+  try {
+    await assert.rejects(getJson(host, '/json/si', 200), { message: `${host}: Not responding. Check its power and Wi-Fi.` });
+  } finally {
+    srv.closeAllConnections();
+    await new Promise((r) => srv.close(r));
+  }
 });
 
 test('the socket is preferred: pushed state arrives and commands go over it', async () => {

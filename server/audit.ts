@@ -13,7 +13,7 @@ import type { Devices } from './devices.js';
 import type { EventLog } from './log.js';
 import type { Store } from './store.js';
 import { BadRequest } from './validate.js';
-import { getJson, postState, uploadFile } from './wled/client.js';
+import { getJson, postState, replyCutOff, uploadFile, uploadProblem } from './wled/client.js';
 
 type Json = Record<string, any>;
 
@@ -375,18 +375,18 @@ export class Audit extends EventEmitter {
         return;
       } catch (e) {
         err = e as Error;
-        // 0.14 and later restart as soon as the upload ends, which can cut off the reply: then it arrived.
-        if (/ECONNRESET|UND_ERR_SOCKET|socket hang up|other side closed|terminated/i.test(err.message)) return;
+        if (replyCutOff(err)) return;
       }
     }
     const restored = await uploadFile(c.host, '/cfg.json', was).then(
       () => true,
       () => false,
     );
+    const why = uploadProblem(c.host, err);
     throw new BadRequest(
       restored
-        ? `Upload to ${c.name} failed, so its settings were put back as they were: ${err!.message}`
-        : `Upload to ${c.name} failed and its settings file may be damaged: ${err!.message}. Don't turn it off; restore its settings from Backups as soon as it answers.`,
+        ? `Upload to ${c.name} failed, so its settings were put back as they were (${why}).`
+        : `Upload to ${c.name} failed and its settings file may be damaged (${why}). Don't turn it off; restore its settings from Backups as soon as it answers.`,
     );
   }
 }

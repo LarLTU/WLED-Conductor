@@ -1,21 +1,33 @@
 import { Icon } from '../icons';
 import { useState } from 'preact/hooks';
 import { hasAnySteps, stepsOf } from '../../../shared/seasons';
-import type { Group, GroupRuntime, Snapshot } from '../../../shared/types';
+import { NO_LOCATION, type Group, type GroupRuntime, type Snapshot } from '../../../shared/types';
 import { patch, post } from '../api';
 import { presetName, type PresetRow } from '../model';
 import { appZoneOf, Dialog, fmtAgo, fmtClock, fmtDur, fmtWhen, IntInput, Switch, useAction } from '../ui';
 import { dateIn, dayPhrase, fmtDay, setNight } from './NightsCard';
 import { useNow } from '../api';
 
-const PHASE_LABEL: Record<GroupRuntime['phase'], string> = {
-  show: 'Show running',
-  off: 'Waiting for showtime',
-  hold: 'On hold',
-  disabled: 'Conductor paused',
-  empty: 'No controllers',
-  rehearsal: 'Rehearsal',
-};
+/** What the group is doing, in a word or two. */
+function stateLabel(group: Group, rt: GroupRuntime | undefined): string {
+  switch (rt?.phase ?? 'off') {
+    case 'show':
+      // Show hours, but no steps to play now.
+      if (rt?.stepIndex == null) return hasAnySteps(group) ? 'Nothing to play' : "Can't start yet";
+      return 'Running';
+    case 'rehearsal':
+      return 'Rehearsal';
+    case 'hold':
+      return rt?.hold?.stopped ? 'Stopped' : 'Paused';
+    case 'disabled':
+      return 'Off';
+    case 'empty':
+      return 'No controllers';
+    default:
+      if (!hasAnySteps(group) || (rt?.problem && !rt.nextStart)) return "Can't start yet";
+      return group.schedule.mode === 'manual' ? 'Stopped' : 'Waiting for showtime';
+  }
+}
 
 export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; snap: Snapshot; presets: Map<number, PresetRow>; onEditMembers: () => void }) {
   const { group, rt, snap, presets } = props;
@@ -33,7 +45,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
   // A rehearsal gives every step the same short time.
   const stepLen = phase === 'rehearsal' ? (rt?.rehearsal?.stepSec ?? 1) : (step?.duration ?? 1);
   const pct = step ? Math.min(100, Math.max(0, (1 - remaining / stepLen) * 100)) : 0;
-  const heroClass = phase === 'show' || phase === 'hold' || phase === 'off' || phase === 'rehearsal' ? phase : '';
+  const heroClass = (phase === 'show' && step) || phase === 'hold' || phase === 'off' || phase === 'rehearsal' ? phase : '';
   const canRehearse = hasAnySteps(group) && (phase === 'show' || phase === 'off' || phase === 'hold');
   // One-off nights: skip the next show, run tonight's longer, and undo a skip.
   const onSchedule = group.schedule.mode === 'sun' || group.schedule.mode === 'times';
@@ -45,21 +57,40 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
   // Skipped nights from today up to the next show, so a skip can be taken back from here.
   const skipped = onSchedule ? (group.exceptions ?? []).filter((e) => e.off && e.date >= today && (!nextDate || e.date < nextDate)).slice(0, 3) : [];
 
+  /** Stopped with the group's end preset on, instead of the lights off. */
+  const endPreset = rt?.hold?.endPreset ?? null;
+  /** What a rehearsal goes back to. */
+  const endsLit = rt?.hold?.stopped ? endPreset !== null : group.offAction.type === 'preset';
+  const after = endsLit ? 'Then the end preset comes on' : 'Then the lights go off';
+  const rehearsalEnds = rt?.hold ? `${after} and the group stays ${rt.hold.stopped ? 'stopped' : 'paused'}.` : rt?.inShow ? 'Then the show carries on.' : `${after} until the next show.`;
+
   let title = '';
   let sub = '';
   if (phase === 'show') {
-    title = step ? presetName(step.presetId, presets) : 'No steps yet';
+    title = step ? presetName(step.presetId, presets) : hasAnySteps(group) ? 'No steps for today' : 'No steps yet';
     sub = step ? `Step ${rt!.stepIndex! + 1} of ${steps.length} · preset ${step.presetId} · ${fmtDur(remaining)} left` : 'Add steps below';
   } else if (phase === 'rehearsal') {
     title = step ? presetName(step.presetId, presets) : 'Rehearsal';
     const ends = rt?.rehearsal ? Math.max(0, (Date.parse(rt.rehearsal.endsAt) - now) / 1000) : 0;
     sub = step ? `Step ${rt!.stepIndex! + 1} of ${steps.length} · preset ${step.presetId} · ${fmtDur(remaining)} left · rehearsal ends in ${fmtDur(ends)}` : '';
   } else if (phase === 'off') {
-    title = rt?.nextStart ? `Next show ${fmtWhen(rt.nextStart, now)}` : group.schedule.mode === 'manual' ? 'Starts when you press Start' : 'Lights off';
-    sub = rt?.nextStart && rt.nextStop ? `Runs until ${fmtWhen(rt.nextStop, now)}` : '';
+    if (!hasAnySteps(group)) {
+      title = 'No steps yet';
+      sub = 'Add at least one step below, so there is something to play.';
+    } else if (rt?.nextStart) {
+      title = `Next show ${fmtWhen(rt.nextStart, now)}`;
+      sub = rt.nextStop ? `Runs until ${fmtWhen(rt.nextStop, now)}` : '';
+    } else if (rt?.problem) {
+      title = 'No show planned';
+      sub = 'You can still start it by hand.';
+    } else {
+      title = group.schedule.mode === 'manual' ? 'Starts when you press Start' : 'Lights off';
+    }
+  } else if (phase === 'hold' && rt?.hold?.stopped) {
+    title = endPreset !== null ? `End preset: ${presetName(endPreset, presets)}` : 'Lights off';
+    sub = `Since ${fmtClock(rt.hold.since)}. ${endPreset !== null ? 'It stays on' : 'The lights stay off'} until ${onSchedule && rt.nextStart ? 'the next show starts' : 'you start the show or press Resume'}.`;
   } else if (phase === 'hold') {
-    title = rt?.hold?.reason ?? 'On hold';
-    const autoResume = group.schedule.mode === 'sun' || group.schedule.mode === 'times';
+    title = rt?.hold?.reason ?? 'Paused';
     const timer = rt?.hold?.resumesAt;
     const showEnd = rt?.hold?.endsAt;
     const ends =
@@ -67,26 +98,30 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
         ? `, and resumes on its own ${fmtWhen(timer, now)}`
         : showEnd
           ? ` until this show ends ${fmtWhen(showEnd, now)}. Then ${group.offAction.type === 'preset' ? 'its end preset runs' : 'the lights go off'}`
-          : autoResume
+          : onSchedule
             ? ', and resumes on its own when the next show starts'
             : ' until you press Resume';
-    sub = rt?.hold?.powerOff
-      ? `Since ${fmtClock(rt.hold.since)}. The lights stay off ${autoResume ? 'until the next show starts' : 'until you start the show or press Resume'}.`
-      : `Since ${fmtClock(rt?.hold?.since)}. The conductor isn't touching the lights${ends}.`;
+    sub = `Since ${fmtClock(rt?.hold?.since)}. The conductor isn't touching the lights${ends}.`;
   } else if (phase === 'disabled') {
-    title = 'Hands off';
-    sub = 'The conductor is leaving these controllers alone. Turn it on when the show is set up.';
+    title = 'The conductor is off';
+    sub = 'It leaves these controllers alone. Turn it on when the show is set up.';
   } else {
     title = 'Add controllers to this group';
   }
+
+  const lightsOffButton = (
+    <button class="btn danger" disabled={busy} onClick={() => act('lights-off')} title={onSchedule ? 'Turn every controller off until the next show' : 'Turn every controller off until you start the show or press Resume'}>
+      <Icon name="stop" /> Lights off
+    </button>
+  );
 
   return (
     <div class={`card hero ${heroClass}`}>
       <div class="hero-top">
         <div style={{ minWidth: 0 }}>
           <div class="phase">
-            <span class={`dot ${phase === 'show' ? 'ok pulse' : phase === 'rehearsal' ? 'accent pulse' : phase === 'hold' ? 'warn' : ''}`} />
-            {PHASE_LABEL[phase]}
+            <span class={`dot ${phase === 'show' && step ? 'ok pulse' : phase === 'rehearsal' ? 'accent pulse' : phase === 'hold' && !rt?.hold?.stopped ? 'warn' : ''}`} />
+            {stateLabel(group, rt)}
             {rt?.playingManually && <span class="badge accent">started by hand</span>}
             {season && (phase === 'show' || phase === 'off' || phase === 'rehearsal') && <span class="badge">{season.name}</span>}
           </div>
@@ -103,7 +138,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
             </div>
           ))}
           {phase === 'rehearsal' && (
-            <div class="muted small">{rt?.hold ? 'Then the lights go off and the group stays paused.' : rt?.inShow ? 'Then the show carries on.' : 'Then the lights go off until the next show.'}</div>
+            <div class="muted small">{rehearsalEnds}</div>
           )}
         </div>
         <Switch
@@ -116,7 +151,10 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
 
       {rt?.problem && (
         <div class="notice warn" style={{ marginTop: '12px', position: 'relative' }}>
-          <Icon name="warn" /> {rt.problem}
+          <Icon name="warn" />
+          <span>
+            {rt.problem} {rt.problem.includes(NO_LOCATION) && <a href="#settings">Open Settings</a>}
+          </span>
         </div>
       )}
 
@@ -175,12 +213,7 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
               </button>
             </>
           )}
-          {canRehearse && (
-            <button class="btn" disabled={busy} onClick={() => setRehearsing(true)} title="Play every step for a few seconds to check each preset on every controller">
-              Rehearse…
-            </button>
-          )}
-          {phase === 'hold' && rt?.hold?.powerOff && (
+          {phase === 'hold' && rt?.hold?.stopped && (
             <>
               <button class="btn primary big" disabled={busy || !hasAnySteps(group)} onClick={() => act('start')}>
                 <Icon name="play" fill /> Start show now
@@ -188,17 +221,21 @@ export function HeroCard(props: { group: Group; rt: GroupRuntime | undefined; sn
               <button class="btn" disabled={busy} onClick={() => act('resume')} title={onSchedule ? 'Let the schedule run the lights again' : 'Let the conductor run the lights again'}>
                 Resume
               </button>
+              {endPreset !== null && lightsOffButton}
             </>
           )}
-          {phase === 'hold' && !rt?.hold?.powerOff && (
+          {phase === 'hold' && !rt?.hold?.stopped && (
             <>
               <button class="btn primary big" disabled={busy} onClick={() => act('resume')}>
                 <Icon name="play" fill /> Resume
               </button>
-              <button class="btn danger" disabled={busy} onClick={() => act('lights-off')} title={onSchedule ? 'Turn every controller off until the next show' : 'Turn every controller off until you start the show or press Resume'}>
-                <Icon name="stop" /> Lights off
-              </button>
+              {lightsOffButton}
             </>
+          )}
+          {canRehearse && (
+            <button class="btn" disabled={busy} onClick={() => setRehearsing(true)} title="Play every step for a few seconds to check each preset on every controller">
+              Rehearse…
+            </button>
           )}
         </div>
       )}

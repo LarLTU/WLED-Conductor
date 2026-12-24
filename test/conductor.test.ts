@@ -283,11 +283,19 @@ test('Stop runs the end preset; "Lights off" afterwards switches to power off', 
   conductor.stopNow('g1');
   await advance(500);
   assert.equal(rt().hold?.reason, 'Stopped by user');
+  assert.equal(rt().hold?.stopped, true);
   assert.equal(rt().hold?.powerOff, false);
   assert.deepEqual(a.sent.at(-1), { ps: 1, udpn: { nn: true } });
   assert.equal(a.state.on, true, 'the end preset keeps the lights on');
+  assert.equal(rt().hold?.endPreset, 1);
+  // Editing the end action afterwards changes nothing on the lights, so the card keeps naming what is on.
+  store.update((d) => (d.groups[0].offAction = { type: 'power-off' }));
+  await advance(500);
+  assert.equal(rt().hold?.endPreset, 1);
+  assert.equal(a.state.on, true);
   conductor.lightsOff('g1');
   await advance(500);
+  assert.equal(rt().hold?.endPreset, null);
   assert.deepEqual(a.sent.at(-1), { on: false, udpn: { nn: true } });
   assert.equal(a.state.on, false);
 });

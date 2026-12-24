@@ -213,7 +213,7 @@ test('settings restore only accepts a settings backup of that controller', async
 });
 
 /** A tiny stand-in for a WLED controller's file endpoints. */
-async function fakeWled(files: Record<string, unknown>) {
+async function fakeWled(files: Record<string, unknown>, opts: { cutUploadReply?: boolean; refuseUploads?: number } = {}) {
   const uploads: { name: string; body: string }[] = [];
   const states: unknown[] = [];
   const srv: Server = createServer((req, res) => {
@@ -225,11 +225,16 @@ async function fakeWled(files: Record<string, unknown>) {
         res.setHeader('Content-Type', 'application/json');
         return res.end(JSON.stringify(files[req.url.slice(1)]));
       }
+      if (req.method === 'POST' && req.url === '/upload' && opts.refuseUploads) {
+        res.statusCode = opts.refuseUploads;
+        return res.end();
+      }
       if (req.method === 'POST' && req.url === '/upload') {
         const name = /filename="([^"]+)"/.exec(body)?.[1] ?? '';
         const json = body.slice(body.indexOf('\r\n\r\n') + 4, body.lastIndexOf('\r\n--'));
         uploads.push({ name, body: json });
         files[name.replace(/^\//, '')] = JSON.parse(Buffer.from(json, 'latin1').toString('utf8'));
+        if (opts.cutUploadReply) return void res.socket?.destroy();
         return res.end('ok');
       }
       if (req.method === 'POST' && req.url === '/json/state') {
@@ -372,6 +377,34 @@ test('restore settings uploads cfg.json and restarts the controller', async () =
     assert.equal(r.statusCode, 200, r.body);
     assert.equal((garage.files['cfg.json'] as { id: { name: string } }).id.name, 'Garage');
     assert.deepEqual(garage.states.at(-1), { rb: true });
+  } finally {
+    await garage.close();
+  }
+});
+
+test('restore settings: an upload that is cut off or fails is not called a success, and does not restart the controller', async () => {
+  const opts = { cutUploadReply: true, refuseUploads: 0 };
+  const garage = await fakeWled({ 'presets.json': { '0': {} }, 'cfg.json': { id: { name: 'Garage' }, nw: {} } }, opts);
+  try {
+    const { app, store, devices } = await server();
+    store.update((d) => d.controllers.push({ id: 'garage', name: 'Garage', host: garage.host, addedAt: '' }));
+    devices.sync();
+    await app.inject({ method: 'POST', url: '/api/controllers/garage/backups', headers: HOST });
+    const cfg = (await app.inject({ url: '/api/controllers/garage/backups', headers: HOST })).json().find((b: { kind: string }) => b.kind === 'cfg');
+    const restore = () => app.inject({ method: 'POST', url: '/api/controllers/garage/restore-cfg', headers: HOST, payload: { backupId: cfg.id } });
+    const cut = await restore();
+    assert.equal(cut.statusCode, 400);
+    assert.match(cut.json().error, /before confirming the upload.*Don't turn it off/);
+    assert.equal(garage.uploads.length, 1);
+
+    opts.refuseUploads = 500;
+    const broken = await restore();
+    assert.equal(broken.statusCode, 400);
+    assert.match(broken.json().error, /may be damaged \(HTTP 500 on \/upload\)\. Don't turn it off/);
+
+    opts.refuseUploads = 401;
+    assert.equal((await restore()).json().error, 'Garage refused the upload: HTTP 401 on /upload');
+    assert.deepEqual(garage.states, [], 'no restart was sent');
   } finally {
     await garage.close();
   }
@@ -587,6 +620,43 @@ test('one-off dates: set-night changes one date, upcoming lists the nights, bad 
   await app.inject({ method: 'PATCH', url: `/api/groups/${g.id}`, headers: HOST, payload: { schedule: { mode: 'always' } } });
   assert.match((await act({ action: 'set-night', date: day, night: { off: true } })).json().error, /only for a show on a schedule/);
   assert.match((await act({ action: 'extend', minutes: 0 })).json().error, /1 to 720/);
+});
+
+test('a settings fix whose reply is cut off by the restart counts as sent, once', async () => {
+  const wled = await fakeWled(
+    {
+      'json/si': { info: { ver: '0.15.0', name: 'Tree', mac: 'aabbcc001122' }, state: { on: false, bri: 128, ps: -1, pl: -1, seg: [] } },
+      'cfg.json': { id: { name: 'Tree' }, nw: {}, if: { sync: { send: { en: true, dir: true } } }, def: { ps: 0, on: false } },
+      'presets.json': { '0': {} },
+    },
+    { cutUploadReply: true },
+  );
+  try {
+    const { app, store, devices } = await server();
+    store.update((d) => d.controllers.push({ id: 'tree', name: 'Tree', host: wled.host, addedAt: '' }));
+    devices.sync();
+    const deadline = Date.now() + 3000;
+    while (!devices.get('tree')?.online && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    await app.inject({ method: 'POST', url: '/api/controllers/tree/check-settings', headers: HOST });
+    const fixed = await app.inject({ method: 'POST', url: '/api/controllers/tree/fix-settings', headers: HOST, payload: { checks: ['udp-send'] } });
+    assert.equal(fixed.statusCode, 200, fixed.body);
+    assert.equal(wled.uploads.length, 1, 'not sent again, and the old settings not put back');
+  } finally {
+    await wled.close();
+  }
+});
+
+test('a settings upload that fails for good says not to turn the controller off, and nothing about its power', async () => {
+  const { audit } = await server();
+  // A controller that is gone: the upload and putting the old file back are both refused.
+  const gone = await fakeWled({});
+  await gone.close();
+  const c = { id: 'tree', name: 'Tree', host: gone.host };
+  await assert.rejects((audit as unknown as { upload(c: object, text: string, was: string): Promise<void> }).upload(c, '{}', '{}'), (e: Error) => {
+    assert.match(e.message, /may be damaged \(it stopped responding\)\. Don't turn it off;/);
+    assert.doesNotMatch(e.message, /power/);
+    return true;
+  });
 });
 
 test('WLED settings check: found on the controller, fixed after a backup, then the controller restarts', async () => {

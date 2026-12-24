@@ -229,7 +229,7 @@ export class DeviceConnection extends EventEmitter {
       if (msg.state) this.applyState(msg.state);
       this.setOnline(true);
     });
-    const onDown = (why?: string) => {
+    const onDown = () => {
       if (this.ws !== ws) return;
       this.ws = null;
       // A socket that was open is a sign of life; a failed attempt to open one is not.
@@ -237,7 +237,6 @@ export class DeviceConnection extends EventEmitter {
       if (this.pingTimer) clearInterval(this.pingTimer);
       this.pingTimer = null;
       if (this.transport === 'ws') this.transport = null;
-      if (why) this.error = why;
       // Polling keeps status fresh while the socket is down; retry the socket with backoff.
       if (!this.stopped) {
         this.wsRetryTimer = setTimeout(() => this.connectWs(), this.wsRetryDelay);
@@ -245,8 +244,9 @@ export class DeviceConnection extends EventEmitter {
         void this.poll();
       }
     };
-    ws.on('error', (err: Error & { code?: string }) => onDown(err.code ?? err.message));
-    ws.on('close', () => onDown());
+    // The poll that follows records why the controller can't be reached; the socket's own error would only hide it.
+    ws.on('error', onDown);
+    ws.on('close', onDown);
   }
 
   private startPolling() {
