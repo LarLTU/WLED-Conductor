@@ -12,6 +12,18 @@ import { TELEGRAM_TOKEN, telegramToken, telegramUrl } from '../../../shared/tele
 import { get, patch, post } from '../api';
 import { appZoneOf, fmtWhen, IntInput, okToLeave, reloadNow, Switch, toast, useAction, useUnsaved, zoneMismatch } from '../ui';
 
+/** Save a location or time zone; if that would start a show right now, ask first. Returns the saved settings, or null if the user decided not to. */
+async function saveWhere(patchBody: Partial<Settings>, ok: string): Promise<Settings | null> {
+  const { starts } = await post<{ starts: string[] }>('/api/settings/check', patchBody);
+  if (starts.length > 0) {
+    const which = new Intl.ListFormat('en').format(starts.map((n) => `“${n}”`));
+    if (!confirm(`Saving this starts ${which} right away and turns the lights on, because it is show time there now.\n\nSave and start?`)) return null;
+  }
+  const saved = await patch<Settings>('/api/settings', patchBody);
+  toast(ok);
+  return saved;
+}
+
 /** Every IANA zone the browser knows, plus UTC and the saved zone if missing. */
 function zoneList(saved: string | null): string[] {
   let zones: string[] = [];
@@ -31,7 +43,7 @@ function TimeZoneCard({ snap }: { snap: Snapshot }) {
   const saved = snap.settings.timezone;
   const zone = appZoneOf(snap);
   const mismatch = zoneMismatch(zone);
-  const save = (tz: string | null) => run(() => patch('/api/settings', { timezone: tz }), `Time zone set to ${tz ?? snap.server.timezone}`);
+  const save = (tz: string | null) => run(() => saveWhere({ timezone: tz }, `Time zone set to ${tz ?? snap.server.timezone}`));
 
   return (
     <div class="card">
@@ -44,7 +56,11 @@ function TimeZoneCard({ snap }: { snap: Snapshot }) {
       <div class="stack">
         <label class="field">
           Time zone
-          <select value={saved ?? ''} disabled={busy} onChange={(e) => save((e.target as HTMLSelectElement).value || null)}>
+          <select value={saved ?? ''} disabled={busy} onChange={(e) => {
+            const select = e.target as HTMLSelectElement;
+            void save(select.value || null);
+            select.value = saved ?? ''; // until the saved value comes back, in case it isn't saved
+          }}>
             <option value="">Server's time zone ({snap.server.timezone})</option>
             {zoneList(saved).map((z) => (
               <option key={z} value={z}>
@@ -499,10 +515,11 @@ export function SettingsPage({ snap, passwordRequired }: { snap: Snapshot; passw
               disabled={busy || !dirty || !!error}
               onClick={() =>
                 run(async () => {
-                  const s = await patch<Settings>('/api/settings', { latitude: latN, longitude: lonN });
+                  const s = await saveWhere({ latitude: latN, longitude: lonN }, latN === null ? 'Location cleared' : 'Location saved');
+                  if (!s) return; // not saved: keep what was typed
                   setLat(s.latitude?.toString() ?? '');
                   setLon(s.longitude?.toString() ?? '');
-                }, latN === null ? 'Location cleared' : 'Location saved')
+                })
               }
             >
               Save

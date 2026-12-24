@@ -251,6 +251,46 @@ test('leaving with unsaved changes asks first', async ({ page }) => {
   expect(asked.length).toBe(8);
 });
 
+test('a time zone that would start a show asks first', async ({ page }) => {
+  // A group whose show is on in Johannesburg (UTC+2 all year) but not in UTC.
+  const at = (min: number) => new Date(Date.now() + min * 60_000).toISOString().slice(11, 16);
+  await page.request.patch('/api/settings', { data: { timezone: 'UTC' } });
+  const { controllers, groups } = await (await page.request.get('/api/snapshot')).json();
+  const group = await (await page.request.post('/api/groups', { data: { name: 'Zone test' } })).json();
+  await page.request.patch(`/api/groups/${group.id}`, {
+    data: {
+      enabled: true,
+      controllerIds: [controllers[0].id],
+      steps: [{ presetId: 1, duration: 60 }],
+      schedule: { ...group.schedule, mode: 'times', startTime: at(90), stopTime: at(150), startOffsetMin: 0, stopOffsetMin: 0 },
+    },
+  });
+
+  await page.goto('/#settings');
+  const zone = card(page, 'Time zone').getByRole('combobox');
+  await expect(zone).toHaveValue('UTC');
+  let asked = '';
+  page.once('dialog', (d) => {
+    asked = d.message();
+    void d.dismiss();
+  });
+  await zone.selectOption('Africa/Johannesburg');
+  await expect.poll(() => asked).toContain('“Zone test”');
+  await expect(zone).toHaveValue('UTC');
+  const phase = async () => (await (await page.request.get('/api/snapshot')).json()).runtime[group.id].phase;
+  expect(await phase()).toBe('off');
+
+  page.once('dialog', (d) => void d.accept());
+  await zone.selectOption('Africa/Johannesburg');
+  await expect(zone).toHaveValue('Africa/Johannesburg');
+  await expect.poll(phase).toBe('show');
+
+  // Give the controller back to the group the other tests use.
+  await page.request.delete(`/api/groups/${group.id}`);
+  await page.request.patch(`/api/groups/${groups[0].id}`, { data: { controllerIds: groups[0].controllerIds } });
+  await page.request.patch('/api/settings', { data: { timezone: null } });
+});
+
 test('every tab fits a phone screen without sideways scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   for (const tab of ['shows', 'controllers', 'activity', 'settings']) {

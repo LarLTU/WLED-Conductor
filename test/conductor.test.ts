@@ -759,6 +759,167 @@ test('the resume timer does not restart a stopped show, and is off by default', 
   assert.equal(rt().phase, 'hold');
 });
 
+// ------------------------------------------------------------- a pause ends with its show
+
+const UNTIL_1210 = { ...DEFAULT_SCHEDULE, mode: 'times' as const, startTime: '11:00', stopTime: '12:10', startOffsetMin: 0, stopOffsetMin: 0 };
+
+test('a paused show ends at its usual time and the lights go off', async () => {
+  for (const how of ['pause', 'manual'] as const) {
+    store.data.groups = [];
+    store.data.runtime = {};
+    mock.timers.setTime(NOON);
+    const a = devices.add('a');
+    addGroup({ schedule: UNTIL_1210 });
+    conductor.start();
+    await advance(500);
+    if (how === 'pause') conductor.hold('g1', 'Paused by user');
+    else conductor.manual('g1', { type: 'preset', presetId: 3 });
+    await advance(100);
+    assert.equal(rt().hold?.endsAt, new Date(2026, 11, 7, 12, 10).toISOString());
+    await advance(9 * 60_000);
+    assert.equal(rt().phase, 'hold', 'still paused before closing time');
+    assert.equal(a.state.on, true);
+    await advance(62_000);
+    assert.equal(rt().phase, 'off', how);
+    assert.equal(rt().hold, null);
+    assert.equal(a.state.on, false, 'lights off');
+    conductor.stop();
+  }
+});
+
+test('a pause ends with its show after a restart that missed the end', async () => {
+  const a = devices.add('a');
+  addGroup({ schedule: UNTIL_1210 });
+  conductor.start();
+  await advance(500);
+  conductor.hold('g1', 'Paused by user');
+  await advance(100);
+  conductor.stop();
+  mock.timers.setTime(new Date(2026, 11, 7, 13, 0).getTime());
+  conductor = new Conductor(store, devices as unknown as Devices, new EventLog());
+  conductor.start();
+  await advance(500);
+  assert.equal(rt().phase, 'off');
+  assert.equal(a.state.on, false);
+});
+
+test('a change made by hand outside show hours stays until the next show', async () => {
+  const a = devices.add('a');
+  addGroup({ schedule: { ...UNTIL_1210, startTime: '13:00', stopTime: '14:00' } });
+  conductor.start();
+  await advance(500);
+  conductor.manual('g1', { type: 'preset', presetId: 3 });
+  assert.equal(rt().hold?.endsAt, null);
+  await advance(20 * 60_000);
+  assert.equal(rt().phase, 'hold');
+  assert.equal(a.state.ps, 3);
+});
+
+test('editing the schedule or skipping the night does not end a pause early, but it still ends when the show would have', async () => {
+  const a = devices.add('a');
+  const g = addGroup({ schedule: UNTIL_1210 });
+  conductor.start();
+  await advance(500);
+  conductor.hold('g1', 'Paused by user');
+  await advance(100);
+  store.update(() => (g.schedule = { ...UNTIL_1210, startTime: '20:00', stopTime: '21:00' }));
+  conductor.scheduleEdited(['g1']);
+  await advance(2000);
+  assert.equal(rt().phase, 'hold');
+  assert.equal(a.state.on, true);
+  await advance(10 * 60_000);
+  assert.equal(rt().phase, 'off');
+  assert.equal(a.state.on, false);
+});
+
+test('a clock that is wrong at startup does not end a pause', async () => {
+  devices.add('a');
+  addGroup({ schedule: UNTIL_1210 });
+  conductor.start();
+  await advance(500);
+  conductor.hold('g1', 'Paused by user');
+  await advance(100);
+  conductor.stop();
+  // Back up with the clock an hour or more behind, before the show; then the time is set right.
+  mock.timers.setTime(new Date(2026, 11, 7, 10, 30).getTime());
+  conductor = new Conductor(store, devices as unknown as Devices, new EventLog());
+  conductor.start();
+  await advance(2000);
+  assert.equal(rt().phase, 'hold');
+  mock.timers.setTime(NOON + 60_000);
+  await advance(2000);
+  assert.equal(rt().phase, 'hold');
+});
+
+test('lights switched off by hand stay off at closing time instead of the end preset turning them on', async () => {
+  const a = devices.add('a');
+  addGroup({ schedule: UNTIL_1210, offAction: { type: 'preset', presetId: 3 } }); // a preset with lights on
+  conductor.start();
+  await advance(500);
+  conductor.manual('g1', { type: 'power', on: false });
+  await advance(11 * 60_000);
+  assert.equal(a.state.on, false);
+  assert.equal(rt().phase, 'hold');
+  // Turned on in the WLED app later: still left alone.
+  a.tamper({ on: true });
+  await advance(60_000);
+  assert.equal(rt().phase, 'hold');
+  assert.equal(a.state.on, true);
+});
+
+test('Stop and "Lights off" still last past the end of the show', async () => {
+  devices.add('a');
+  addGroup({ schedule: UNTIL_1210 });
+  conductor.start();
+  await advance(500);
+  conductor.stopNow('g1');
+  assert.equal(rt().hold?.endsAt, null);
+  await advance(11 * 60_000);
+  assert.equal(rt().hold?.reason, 'Stopped by user');
+});
+
+// ------------------------------------------------------------- would saving a location start a show?
+
+test('startsWith lists only the shows that new settings would start now', () => {
+  mock.timers.setTime(Date.UTC(2026, 11, 7, 23, 0)); // evening in New York, midnight in Vilnius
+  store.data.settings = { ...store.data.settings, latitude: null, longitude: null, timezone: 'UTC' };
+  devices.add('a');
+  const NYC = { latitude: 40.71, longitude: -74.01 };
+  const g = addGroup({ schedule: { ...DEFAULT_SCHEDULE, mode: 'sun' } });
+  const names = (patch: Parameters<Conductor['startsWith']>[0]) => conductor.startsWith(patch).map((x) => x.name);
+
+  assert.deepEqual(names(NYC), ['Test']);
+  assert.equal(store.data.settings.latitude, null, 'nothing is saved');
+  assert.deepEqual(names({ latitude: 0, longitude: 180 }), [], 'daytime there');
+  assert.deepEqual(names({ latitude: null, longitude: null }), []);
+
+  for (const over of [{ enabled: false }, { controllerIds: [] }, { steps: [] }] as Partial<Group>[]) {
+    const was = { ...g };
+    Object.assign(g, over);
+    assert.deepEqual(names(NYC), [], JSON.stringify(over));
+    Object.assign(g, was);
+  }
+
+  conductor.hold('g1', 'Paused by user');
+  assert.deepEqual(names(NYC), [], 'on hold it stays on hold');
+  store.runtimeFor('g1').hold = null;
+
+  Object.assign(store.data.settings, NYC);
+  assert.deepEqual(names({ latitude: 40.8 }), [], 'the show is already on');
+
+  // Set times follow the time zone.
+  g.schedule = { ...DEFAULT_SCHEDULE, mode: 'times', startTime: '18:00', stopTime: '22:00', startOffsetMin: 0, stopOffsetMin: 0 };
+  assert.deepEqual(names({ timezone: 'America/New_York' }), ['Test']);
+  assert.deepEqual(names({ timezone: 'Europe/Vilnius' }), []);
+
+  // "Always on", but steps only in a season: a zone where the season has begun starts it.
+  g.schedule = { ...DEFAULT_SCHEDULE, mode: 'always' };
+  g.seasons = [{ id: 'x', name: 'From the 8th', dateFrom: '12-08', dateTo: '12-25', steps: g.steps, schedule: null }];
+  g.steps = [];
+  assert.deepEqual(names({ timezone: 'Europe/Vilnius' }), ['Test'], 'already the 8th there');
+  assert.deepEqual(names({ timezone: 'America/New_York' }), []);
+});
+
 // ------------------------------------------------------------- review fixes
 
 test('Pause after Stop keeps it stopped; a manual change after Stop ends "lights off" and starts the timer', async () => {
