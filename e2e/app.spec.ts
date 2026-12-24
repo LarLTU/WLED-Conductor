@@ -746,11 +746,29 @@ test('leaving with unsaved changes asks first', async ({ page }) => {
   await page.mouse.move(5, 5);
   await page.mouse.up();
   await expect(dialog).toBeVisible();
+  await page.mouse.down();
+  await page.mouse.move(box.x + 20, box.y + box.height / 2);
+  await page.mouse.up();
+  await expect(dialog).toBeVisible();
   await outside();
   await expect(dialog).toBeHidden();
   expect(asked.length).toBe(10);
   asked.length = 6;
   answer = false;
+  // While it is saving, Escape neither closes it nor says that the changes are not saved.
+  await page.getByRole('button', { name: '+ Season' }).click();
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('Easter');
+  let save: Route | undefined;
+  await page.route('**/api/groups/*', (r) => void (save = r));
+  await dialog.getByRole('button', { name: 'Add season' }).click();
+  await expect.poll(() => !!save).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  await save!.abort();
+  await page.unroute('**/api/groups/*');
+  await expect(dialog.getByRole('button', { name: 'Add season' })).toBeEnabled();
+  expect(asked.length).toBe(6);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
 
   // And another group, or reloading the page (the browser asks that one itself).
   const other = await (await page.request.post('/api/groups', { data: { name: 'Roof' } })).json();

@@ -352,12 +352,13 @@ function giveBackFocus(opener: Element | null, near: HTMLElement | null) {
   setTimeout(give, 1000); // after the live update
 }
 
-/** `unsaved` names the edits in it (from useUnsavedFields): Escape, the X or a click outside then asks first. A Cancel button doesn't. */
-export function Dialog(props: { title: ComponentChildren; onClose: () => void; children: ComponentChildren; wide?: boolean; unsaved?: string | null }) {
+/** `unsaved` names the edits in it (from useUnsavedFields): Escape, the X or a click outside then asks first. While it is saving (`busy`) they do nothing. A Cancel button always closes it. */
+export function Dialog(props: { title: ComponentChildren; onClose: () => void; children: ComponentChildren; wide?: boolean; unsaved?: string | null; busy?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
-  /** The mouse went down outside the dialog: selecting text and letting go out there isn't a click outside. */
-  const downOutside = useRef(false);
+  /** The mouse went down and up outside the dialog: selecting text across its edge isn't a click outside. */
+  const pressedOutside = useRef(false);
   const close = () => {
+    if (props.busy) return;
     if (!props.unsaved || confirm(`Your changes to ${props.unsaved} are not saved. Close and lose them?`)) props.onClose();
   };
   const title = useId();
@@ -382,14 +383,19 @@ export function Dialog(props: { title: ComponentChildren; onClose: () => void; c
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [props.onClose, props.unsaved]);
+  }, [props.onClose, props.unsaved, props.busy]);
   // Tab leaving the dialog lands on one of the edges around it, which send it round.
   const toLast = () => {
     const all = [...box.current!.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.getClientRects().length > 0);
     (all[all.length - 1] ?? box.current!).focus();
   };
   return (
-    <div class="overlay" onMouseDown={(e) => (downOutside.current = e.target === e.currentTarget)} onClick={(e) => e.target === e.currentTarget && downOutside.current && close()}>
+    <div
+      class="overlay"
+      onMouseDown={(e) => (pressedOutside.current = e.target === e.currentTarget)}
+      onMouseUp={(e) => (pressedOutside.current &&= e.target === e.currentTarget)}
+      onClick={(e) => e.target === e.currentTarget && pressedOutside.current && close()}
+    >
       <span tabIndex={0} aria-hidden="true" onFocus={toLast} />
       <div ref={box} class={`dialog ${props.wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={title} tabIndex={-1}>
         <div class="dialog-head">

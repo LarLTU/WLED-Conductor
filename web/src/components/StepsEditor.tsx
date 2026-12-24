@@ -305,7 +305,7 @@ function SeasonDialog(props: { group: Group; snap: Snapshot; season: Season | nu
   };
 
   return (
-    <Dialog title={season ? `Edit ${season.name}` : 'New season'} onClose={onClose} unsaved={unsaved}>
+    <Dialog title={season ? `Edit ${season.name}` : 'New season'} onClose={onClose} unsaved={unsaved} busy={busy}>
       <form
         class="stack"
         onSubmit={(e) => {
@@ -392,14 +392,14 @@ function SeasonDialog(props: { group: Group; snap: Snapshot; season: Season | nu
                 </button>
                 {group.seasons.length > 1 && (
                   <>
-                    <button type="button" class="btn ghost icon sm" aria-label="Move up in the list" disabled={busy || index === 0} onClick={() => move(-1)}>
+                    <button type="button" class="btn ghost icon sm" aria-label="Move up in the list" disabled={busy || !!unsaved || index === 0} title={unsaved ? 'Save first' : undefined} onClick={() => move(-1)}>
                       <Icon name="up" />
                     </button>
                     <button
                       type="button"
                       class="btn ghost icon sm"
                       aria-label="Move down in the list"
-                      disabled={busy || index === group.seasons.length - 1}
+                      disabled={busy || !!unsaved || index === group.seasons.length - 1} title={unsaved ? 'Save first' : undefined}
                       onClick={() => move(1)}
                     >
                       <Icon name="down" />

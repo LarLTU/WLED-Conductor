@@ -380,7 +380,7 @@ function EditDialog({ c, onClose }: { c: Controller; onClose: () => void }) {
   const { busy, run } = useAction();
   const voltOptions = VOLT_CHOICES.includes(volts) ? VOLT_CHOICES : [...VOLT_CHOICES, volts].sort((a, b) => a - b);
   return (
-    <Dialog title={`Edit ${c.name}`} onClose={onClose} unsaved={unsaved}>
+    <Dialog title={`Edit ${c.name}`} onClose={onClose} unsaved={unsaved} busy={busy}>
       <form
         class="stack"
         onSubmit={async (e) => {

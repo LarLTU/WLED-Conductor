@@ -187,7 +187,7 @@ function NightDialog(props: { group: Group; date: string; fixed: boolean; today:
     if (ok) props.onClose();
   };
   return (
-    <Dialog title={props.fixed ? fmtDay(props.date, props.today) : 'Add a one-off date'} onClose={props.onClose} unsaved={unsaved}>
+    <Dialog title={props.fixed ? fmtDay(props.date, props.today) : 'Add a one-off date'} onClose={props.onClose} unsaved={unsaved} busy={busy}>
       <form class="stack" onSubmit={submit}>
         {!props.fixed && (
           <>
