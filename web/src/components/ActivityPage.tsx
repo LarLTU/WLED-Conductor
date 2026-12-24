@@ -101,9 +101,9 @@ function ShowRow({ r, energy }: { r: ShowNight; energy: EnergySettings | undefin
 
 /**
  * The latest warnings and errors, oldest first. The snapshot's log only covers a few hours of a busy
- * show, so the older ones are fetched, again whenever there is a new problem.
+ * show, so the older ones are fetched, again whenever there is a new problem or the connection is back.
  */
-function useProblems(snap: Snapshot, on: boolean) {
+function useProblems(snap: Snapshot, on: boolean, connected: boolean) {
   const [fetched, setFetched] = useState<LogEntry[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -125,6 +125,11 @@ function useProblems(snap: Snapshot, on: boolean) {
     );
   }, [on, snap.lastProblem, attempt]);
   const retry = () => setAttempt((n) => n + 1);
+  const was = useRef(connected);
+  useEffect(() => {
+    if (connected && !was.current) retry();
+    was.current = connected;
+  }, [connected]);
 
   const latest = fetched?.[fetched.length - 1]?.at ?? '';
   if (fetched && latest >= (snap.lastProblem ?? '')) return { problems: fetched, loading: false, failed: false, retry };
@@ -134,9 +139,9 @@ function useProblems(snap: Snapshot, on: boolean) {
   return { problems: [...older, ...snap.log.filter((e) => e.level !== 'info')], loading: !failed, failed, retry };
 }
 
-export function ActivityPage({ snap }: { snap: Snapshot }) {
+export function ActivityPage({ snap, connected }: { snap: Snapshot; connected: boolean }) {
   const [problemsOnly, setProblemsOnly] = useState(false);
-  const { problems, loading, failed, retry } = useProblems(snap, problemsOnly);
+  const { problems, loading, failed, retry } = useProblems(snap, problemsOnly, connected);
   const entries = [...(problemsOnly ? problems : snap.log)].reverse();
   const energy = snap.settings.energy;
   const hasEnergy = snap.energy.all > 0 || snap.history.some((r) => showWh(r) !== null);

@@ -2,7 +2,7 @@
 // add controllers, build a show from a WLED playlist, run it, compare a preset,
 // add a season with its own show times, and the phone layout.
 
-import { expect, type Locator, type Page, type Route, test } from '@playwright/test';
+import { expect, type Locator, type Page, type Route, type WebSocketRoute, test } from '@playwright/test';
 
 const TREE = 'http://127.0.0.1:9301';
 const GARAGE = 'http://127.0.0.1:9302';
@@ -836,6 +836,22 @@ test('the Activity page can show only the problems', async ({ page }) => {
   await page.unroute('**/api/log/problems');
   await log.getByRole('button', { name: 'Try again' }).click();
   await expect(log.getByText("Couldn't load the older problems.")).toBeHidden();
+
+  // When the connection was lost, it tries again by itself once it is back.
+  const live: WebSocketRoute[] = [];
+  await page.routeWebSocket('**/api/live', (ws) => {
+    ws.connectToServer();
+    live.push(ws);
+  });
+  await page.reload();
+  await expect.poll(() => live.length).toBe(1);
+  await page.route('**/api/log/problems', (r) => r.abort());
+  await log.getByRole('radio', { name: 'Problems only' }).click();
+  await expect(log.getByText("Couldn't load the older problems.")).toBeVisible();
+  await page.unroute('**/api/log/problems');
+  await live[0].close();
+  await expect(log.getByText("Couldn't load the older problems.")).toBeHidden();
+  await expect(log.locator('.log-row', { hasText: 'one.example.com' })).toBeVisible();
 
   await log.getByRole('radio', { name: 'Everything' }).click();
   await expect(log.locator('.log-row.info').first()).toBeVisible();
