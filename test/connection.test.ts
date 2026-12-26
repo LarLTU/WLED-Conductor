@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { afterEach, beforeEach, test } from 'node:test';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { connectionProblem, getJson, type WledHttpError } from '../server/wled/client.js';
+import { connectionProblem, getJson, MAX_REPLY, type WledHttpError } from '../server/wled/client.js';
 import { DeviceConnection, timing } from '../server/wled/connection.js';
 
 const DEFAULTS = { ...timing };
@@ -25,6 +25,8 @@ async function fakeWled(opts: FakeOpts) {
     info,
     failing: false,
     acceptWs: opts.ws,
+    /** Added to the first message on a socket. */
+    extra: {} as Record<string, unknown>,
     wsAttempts: [] as number[],
     wsReceived: [] as Record<string, unknown>[],
     posts: [] as Record<string, unknown>[],
@@ -84,7 +86,7 @@ async function fakeWled(opts: FakeOpts) {
         apply(msg);
         ws.send(JSON.stringify({ state }));
       });
-      ws.send(JSON.stringify({ state, info }));
+      ws.send(JSON.stringify({ state, info, ...f.extra }));
     });
   });
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
@@ -198,6 +200,48 @@ test('a reply that stops halfway counts as not responding', async () => {
     srv.closeAllConnections();
     await new Promise((r) => srv.close(r));
   }
+});
+
+test('a reply that is far too large is cut off', async () => {
+  let sent = 0;
+  const srv = createServer((_req, res) => {
+    res.on('error', () => {});
+    const part = Buffer.alloc(256 * 1024, 'x');
+    const more = () => {
+      while (!res.destroyed && sent < MAX_REPLY * 10) {
+        sent += part.length;
+        if (!res.write(part)) return void res.once('drain', more);
+      }
+      res.end();
+    };
+    more();
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const host = `127.0.0.1:${(srv.address() as { port: number }).port}`;
+  try {
+    await assert.rejects(getJson(host, '/presets.json', 5000), { message: `${host}: The reply is too large for a WLED controller. Check its address.` });
+    await sleep(100);
+    assert.ok(sent < MAX_REPLY * 9, `the rest is not downloaded (${sent} bytes sent)`);
+  } finally {
+    srv.closeAllConnections();
+    await new Promise((r) => srv.close(r));
+  }
+});
+
+test('a live message that is far too large is not used: HTTP takes over, and the socket is retried less and less often', async () => {
+  fake = await fakeWled({ ws: true });
+  fake.extra = { pad: 'x'.repeat(MAX_REPLY) };
+  conn = new DeviceConnection('c1', fake.host);
+  conn.start();
+  await wait(() => conn!.online && conn!.transport === 'http', 'HTTP fallback');
+  await wait(() => fake!.wsAttempts.length >= 7, 'retries', 5000);
+  const gaps = fake.wsAttempts.slice(1).map((t, i) => t - fake!.wsAttempts[i]);
+  // The first gaps vary: coming online over HTTP also tries the socket again.
+  assert.ok(gaps[5] > timing.wsRetryMax * 0.7, `delays should grow: ${gaps.join(', ')}`);
+  assert.ok(fake.sockets.size <= 1, `${fake.sockets.size} sockets still open`);
+
+  fake.extra = {};
+  await wait(() => conn!.transport === 'ws' && !!conn!.state, 'socket again', 3000);
 });
 
 test('the socket is preferred: pushed state arrives and commands go over it', async () => {

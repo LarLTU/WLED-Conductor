@@ -4,6 +4,7 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 
 ## Unreleased
 
+- The conductor uses less memory and stops faster. A page that stops reading, such as on a phone that went to sleep, has only one update kept for it, where all of them piled up before, and it no longer holds up stopping or updating the conductor for 30 seconds. A reply over 4 MB from a controller is cut off, so a broken device can't fill the memory.
 - Security: the conductor closes a live connection that sends it a message over 4 KB. Before, it took messages of up to 100 MB, so a device on your network could use up the memory of a small computer such as a Raspberry Pi. The page itself never sends any.
 - Security: updated ws, which carries the page's live updates and the links to controllers, to 8.23.4. It fixes two ways to slow down or stall the conductor over a live connection. Also updated mqtt, which talks to your MQTT broker, to 5.18.1; its security fixes are for features the conductor doesn't use.
 - The end-of-show report is sent once, when the show is over, and covers the whole night with its breaks. Before, every pause sent one.
