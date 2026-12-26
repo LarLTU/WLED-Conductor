@@ -1,6 +1,6 @@
 # HTTP API
 
-All endpoints are JSON. The UI receives a full snapshot over `GET /api/live` (WebSocket) whenever something changes.
+All endpoints are JSON. The UI receives a full snapshot over `GET /api/live` (WebSocket) whenever something changes. It doesn't need to send anything there: messages are ignored, and one over 4 KB closes the connection.
 
 With `PASSWORD` set, send it as `Authorization: Bearer <password>` (or Basic auth with any user name). Requests from scripts and tools like curl need no other headers; requests from a browser on another website are refused.
 

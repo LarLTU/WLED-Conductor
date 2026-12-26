@@ -3,7 +3,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import fastifyWebsocket from '@fastify/websocket';
 import Fastify from 'fastify';
 import { Alerts } from './alerts.js';
 import { registerApi } from './api.js';
@@ -80,7 +79,6 @@ async function main() {
   await auth.init();
 
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? 'warn' } });
-  await app.register(fastifyWebsocket);
   await registerApi(app, { store, devices, conductor, discovery, backups, log, alerts, mqtt, audit, health, version, allowedOrigins: ALLOWED_ORIGINS, allowedHosts: ALLOWED_HOSTS, auth });
 
   const webDir = [path.resolve(here, '../../web'), path.resolve(process.cwd(), 'dist/web')].find((p) => existsSync(path.join(p, 'index.html')));

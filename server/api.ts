@@ -1,6 +1,7 @@
 // REST API + live WebSocket feed for the web UI.
 
 import { randomUUID } from 'node:crypto';
+import fastifyWebsocket from '@fastify/websocket';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
 import { comparePreset, type CompareResult, type CompareSource } from '../shared/compare.js';
@@ -51,6 +52,12 @@ export interface Ctx {
   /** Optional password. */
   auth?: Auth;
 }
+
+/**
+ * The most bytes the live feed takes in one message. The page only listens and never
+ * sends any, and without a limit one message could fill the memory of a small computer.
+ */
+export const MAX_LIVE_MESSAGE = 4096;
 
 /** API paths that work without signing in. */
 const PUBLIC_PATHS = new Set(['/api/health', '/api/session', '/api/login', '/api/logout']);
@@ -125,6 +132,15 @@ function sunInfo(store: Store): Snapshot['sun'] {
 
 export async function registerApi(app: FastifyInstance, ctx: Ctx) {
   const { store, devices, conductor, discovery, backups, log } = ctx;
+  await app.register(fastifyWebsocket, {
+    options: { maxPayload: MAX_LIVE_MESSAGE },
+    errorHandler: (err: Error & { code?: string }, socket, req) => {
+      // WS_ERR_…: the other side sent something too large or malformed. That is no fault here, so it stays out of the usual log.
+      if (err.code?.startsWith('WS_ERR_')) req.log.debug(err);
+      else req.log.error(err);
+      socket.terminate();
+    },
+  });
 
   // ---------------------------------------------------------------- host allow-list and password
   const originHosts = (ctx.allowedOrigins ?? []).flatMap((o) => {
