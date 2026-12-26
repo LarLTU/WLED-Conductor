@@ -203,6 +203,8 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
   /** Each open page, and how far it is with what it was sent. */
   const viewers = new Map<WebSocket, { sending: boolean; behind: boolean }>();
   let lastJson = '';
+  /** Someone opened the page since then, so not everyone was last sent `lastJson`. */
+  let opened = false;
   let pending: NodeJS.Timeout | null = null;
   /**
    * Send a snapshot, unless the last one is still on its way: then the viewer gets the newest one after that.
@@ -214,9 +216,9 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     viewer.behind = viewer.sending;
     if (viewer.sending) return;
     viewer.sending = true;
-    socket.send(json, () => {
+    socket.send(json, (err) => {
       viewer.sending = false;
-      if (viewer.behind) show(socket, lastJson);
+      if (!err && viewer.behind) show(socket, lastJson);
     });
   };
   const broadcast = () => {
@@ -226,8 +228,9 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
       if (viewers.size === 0) return;
       const msg: LiveMessage = { type: 'snapshot', data: buildSnapshot(ctx) };
       const json = JSON.stringify(msg);
-      if (json === lastJson) return;
+      if (json === lastJson && !opened) return;
       lastJson = json;
+      opened = false;
       for (const s of viewers.keys()) show(s, json);
     }, 150);
   };
@@ -237,6 +240,7 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
     // First, because it can fail: then the plugin closes the socket, and it must not stay in the list.
     const json = JSON.stringify({ type: 'snapshot', data: buildSnapshot(ctx) } satisfies LiveMessage);
     viewers.set(socket, { sending: false, behind: false });
+    opened = true;
     socket.on('close', () => viewers.delete(socket));
     socket.on('error', () => viewers.delete(socket));
     show(socket, json);

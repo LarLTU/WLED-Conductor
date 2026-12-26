@@ -241,7 +241,10 @@ test('a live message that is far too large is not used: HTTP takes over, and the
   assert.ok(fake.sockets.size <= 1, `${fake.sockets.size} sockets still open`);
 
   fake.extra = {};
-  await wait(() => conn!.transport === 'ws' && !!conn!.state, 'socket again', 3000);
+  await wait(() => conn!.transport === 'ws' && fake!.sockets.size === 1, 'socket again', 3000);
+  fake.state.ps = 2;
+  fake.push();
+  await wait(() => conn!.state?.ps === 2, 'pushed state');
 });
 
 test('the socket is preferred: pushed state arrives and commands go over it', async () => {

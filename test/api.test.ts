@@ -166,12 +166,41 @@ test('a page that stops reading has one update waiting for it, and gets the newe
   }
   assert.equal(n, 6, 'five more updates');
   const [socket] = app.websocketServer.clients;
+  assert.ok(socket.bufferedAmount > 0, 'the test needs a page that is behind');
   assert.ok(socket.bufferedAmount < size * 1.5, `${socket.bufferedAmount} bytes waiting`);
   ws.resume();
   const end = Date.now() + 5000;
   while (got.at(-1) !== 6 && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
   assert.equal(got.at(-1), 6, `the newest arrives last (got ${got.join(', ')})`);
   ws.terminate();
+});
+
+test('a page hears about a setting that was changed and changed back around the time it opened', async () => {
+  const { app, store, conductor } = await server();
+  const url = `${(await app.listen({ port: 0, host: '127.0.0.1' })).replace('http', 'ws')}/api/live`;
+  let state = 'first';
+  conductor.runtime = () => ({ state }) as never;
+  const open = async () => {
+    const ws = new WebSocket(url);
+    const [d] = await once(ws, 'message', { signal: AbortSignal.timeout(3000) });
+    return { ws, state: JSON.parse(String(d)).data.runtime.state };
+  };
+  const a = await open();
+  const update = once(a.ws, 'message', { signal: AbortSignal.timeout(3000) });
+  state = 'second';
+  store.emit('change');
+  await update;
+  a.ws.close();
+  await once(a.ws, 'close', { signal: AbortSignal.timeout(3000) });
+
+  state = 'third'; // nobody is watching
+  const b = await open();
+  assert.equal(b.state, 'third');
+  const back = once(b.ws, 'message', { signal: AbortSignal.timeout(3000) });
+  state = 'second';
+  store.emit('change');
+  assert.equal(JSON.parse(String((await back)[0])).data.runtime.state, 'second');
+  b.ws.terminate();
 });
 
 test('a page that failed to open is forgotten, and one that stopped answering does not hold up stopping', async () => {
