@@ -16,6 +16,12 @@ export function normalizeHost(input: string): string | null {
   return s.replace(/:80$/, '').toLowerCase();
 }
 
+/**
+ * The most bytes taken in one reply or live message from a controller. Its largest file, presets.json,
+ * is a few hundred KB at most, and without a limit a broken device could fill the memory.
+ */
+export const MAX_REPLY = 4 * 1024 * 1024;
+
 export const baseUrl = (host: string) => `http://${host}`;
 
 export class WledHttpError extends Error {
@@ -46,11 +52,19 @@ function noAnswer(host: string, err: unknown): WledHttpError {
 
 /** Read a reply's text; the controller can still drop out halfway through. */
 async function textOf(host: string, res: Response): Promise<string> {
+  const parts: Uint8Array[] = [];
+  let size = 0;
   try {
-    return await res.text();
+    for await (const part of res.body ?? []) {
+      size += part.length;
+      if (size > MAX_REPLY) break; // leaving the loop also ends the download
+      parts.push(part);
+    }
   } catch (err) {
     throw noAnswer(host, err);
   }
+  if (size > MAX_REPLY) throw new WledHttpError(`${host}: The reply is too large for a WLED controller. Check its address.`);
+  return new TextDecoder().decode(Buffer.concat(parts));
 }
 
 async function request(host: string, path: string, init: RequestInit = {}, timeoutMs = 3000): Promise<Response> {

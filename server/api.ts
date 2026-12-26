@@ -133,7 +133,9 @@ function sunInfo(store: Store): Snapshot['sun'] {
 export async function registerApi(app: FastifyInstance, ctx: Ctx) {
   const { store, devices, conductor, discovery, backups, log } = ctx;
   await app.register(fastifyWebsocket, {
-    options: { maxPayload: MAX_LIVE_MESSAGE },
+    // closeTimeout: how long a browser that went to sleep can hold up stopping the conductor (ms). The default is
+    // 30 s, and Docker kills it after 10. (Spread in, because @types/ws doesn't know this option yet.)
+    options: { maxPayload: MAX_LIVE_MESSAGE, ...{ closeTimeout: 2000 } },
     errorHandler: (err: Error & { code?: string }, socket, req) => {
       // WS_ERR_…: the other side sent something too large or malformed. That is no fault here, so it stays out of the usual log.
       if (err.code?.startsWith('WS_ERR_')) req.log.debug(err);
@@ -198,28 +200,50 @@ export async function registerApi(app: FastifyInstance, ctx: Ctx) {
   });
 
   // ---------------------------------------------------------------- live feed
-  const sockets = new Set<WebSocket>();
+  /** Each open page, and how far it is with what it was sent. */
+  const viewers = new Map<WebSocket, { sending: boolean; behind: boolean }>();
   let lastJson = '';
+  /** Someone opened the page since then, so not everyone was last sent `lastJson`. */
+  let opened = false;
   let pending: NodeJS.Timeout | null = null;
+  /**
+   * Send a snapshot, unless the last one is still on its way: then the viewer gets the newest one after that.
+   * So for a page that stops reading (a phone asleep), one snapshot waits in memory, not all of them.
+   */
+  const show = (socket: WebSocket, json: string) => {
+    const viewer = viewers.get(socket);
+    if (!viewer || socket.readyState !== socket.OPEN) return;
+    viewer.behind = viewer.sending;
+    if (viewer.sending) return;
+    viewer.sending = true;
+    socket.send(json, (err) => {
+      viewer.sending = false;
+      if (!err && viewer.behind) show(socket, lastJson);
+    });
+  };
   const broadcast = () => {
     if (pending) return;
     pending = setTimeout(() => {
       pending = null;
-      if (sockets.size === 0) return;
+      if (viewers.size === 0) return;
       const msg: LiveMessage = { type: 'snapshot', data: buildSnapshot(ctx) };
       const json = JSON.stringify(msg);
-      if (json === lastJson) return;
+      if (json === lastJson && !opened) return;
       lastJson = json;
-      for (const s of sockets) if (s.readyState === s.OPEN) s.send(json);
+      opened = false;
+      for (const s of viewers.keys()) show(s, json);
     }, 150);
   };
   for (const src of [store, devices, conductor, discovery, log, ...(ctx.mqtt ? [ctx.mqtt] : []), ...(ctx.audit ? [ctx.audit] : []), ...(ctx.health ? [ctx.health] : [])]) src.on('change', broadcast);
 
   app.get('/api/live', { websocket: true }, (socket) => {
-    sockets.add(socket);
-    socket.send(JSON.stringify({ type: 'snapshot', data: buildSnapshot(ctx) } satisfies LiveMessage));
-    socket.on('close', () => sockets.delete(socket));
-    socket.on('error', () => sockets.delete(socket));
+    // First, because it can fail: then the plugin closes the socket, and it must not stay in the list.
+    const json = JSON.stringify({ type: 'snapshot', data: buildSnapshot(ctx) } satisfies LiveMessage);
+    viewers.set(socket, { sending: false, behind: false });
+    opened = true;
+    socket.on('close', () => viewers.delete(socket));
+    socket.on('error', () => viewers.delete(socket));
+    show(socket, json);
   });
 
   app.get('/api/snapshot', async () => buildSnapshot(ctx));

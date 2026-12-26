@@ -9,7 +9,7 @@ import { EventEmitter } from 'node:events';
 import WebSocket from 'ws';
 import { lookFromWled } from '../../shared/look.js';
 import type { ControllerInfo, ControllerLiveState, ControllerStatus, PresetSummary } from '../../shared/types.js';
-import { getJson, postState, summarizePresets, type RawPresets } from './client.js';
+import { getJson, MAX_REPLY, postState, summarizePresets, type RawPresets } from './client.js';
 
 /** Timings, in ms. Only tests change them. */
 export const timing = {
@@ -200,12 +200,11 @@ export class DeviceConnection extends EventEmitter {
 
   private connectWs() {
     if (this.stopped) return;
-    const ws = new WebSocket(`ws://${this.host}/ws`, { handshakeTimeout: 4000 });
+    const ws = new WebSocket(`ws://${this.host}/ws`, { handshakeTimeout: 4000, maxPayload: MAX_REPLY });
     this.ws = ws;
     let opened = false;
     ws.on('open', () => {
       opened = true;
-      this.wsRetryDelay = timing.wsRetry;
       this.transport = 'ws';
       this.lastWsMessage = Date.now();
       this.pingTimer = setInterval(() => {
@@ -225,6 +224,8 @@ export class DeviceConnection extends EventEmitter {
         return;
       }
       if (!msg || typeof msg !== 'object') return;
+      // Not when it opens: a device that only sends nonsense is retried less and less often.
+      this.wsRetryDelay = timing.wsRetry;
       if (msg.info) this.applyInfo(msg.info);
       if (msg.state) this.applyState(msg.state);
       this.setOnline(true);
@@ -232,6 +233,7 @@ export class DeviceConnection extends EventEmitter {
     const onDown = () => {
       if (this.ws !== ws) return;
       this.ws = null;
+      ws.terminate(); // after an error it could stay half open for a while, and WLED has room for only a few
       // A socket that was open is a sign of life; a failed attempt to open one is not.
       if (opened) this.wsDownAt = Date.now();
       if (this.pingTimer) clearInterval(this.pingTimer);
