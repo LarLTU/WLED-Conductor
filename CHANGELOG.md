@@ -9,7 +9,7 @@ All notable changes to WLED Conductor are listed here. Versions follow [Semantic
 - **If you show the app on a dashboard, such as a Webpage card in Home Assistant**, set `ALLOWED_FRAMES` to the dashboard's address (for example `http://homeassistant.local:8123`). With Docker, add it to the container's environment and create the container again (Docker Compose: `docker compose up -d`); with the installer, add it to `/etc/wled-conductor.env` and run `sudo systemctl restart wled-conductor`. Without it, the card says "refused to connect". The Home Assistant entities (MQTT) are not affected.
 - **If a backup program copies the data folder**, it must run as root or as the user the conductor runs as, because other users can't read `conductor.json` anymore. Or back up with Settings → **Download setup**.
 - **If a script uses the settings in the API**: the alert and MQTT addresses now come back with `********` in place of their secrets. A script that points MQTT at another broker, or turns it back on, must send `mqtt.password` along.
-- After the update, refresh any page you left open.
+- **After the update, refresh any page you left open** before you change settings in it. Saving the alerts from an old page turns Telegram alerts off, because it can't read the hidden bot token.
 
 ### Security
 
