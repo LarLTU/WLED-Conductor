@@ -94,7 +94,7 @@ Releases are listed on the [Releases page](https://github.com/LarLTU/WLED-Conduc
 | Tag | What it is |
 |---|---|
 | `latest` | The newest release |
-| `1` | The newest 1.x release: updates without breaking changes |
+| `1` | The newest 1.x release: updates that keep your setup working |
 | `1.0.0` (etc.) | Exactly that release |
 | `edge` | The newest commit on `main`, not yet released. For testing |
 
@@ -243,7 +243,7 @@ To try something in the WLED app during a show, press **Pause** first, otherwise
 
 **Docker Compose:** `docker compose pull && docker compose up -d`. **Docker / Unraid:** pull the image again and re-create the container (on Unraid: *Check for Updates*, then *Apply Update*). **Synology:** see [Synology](#synology). **Raspberry Pi / Proxmox / installer:** run the install command again. **From source:** in `/opt/wled-conductor`, run `sudo git fetch --tags && sudo git checkout <new tag>`, then the `npm ci` / `build` / `prune` line from the install, then `sudo systemctl restart wled-conductor`.
 
-Read the [changelog](CHANGELOG.md) before moving to a new major version (2.0 and so on).
+Look at *Before you update* in the [changelog](CHANGELOG.md) first: it says when a version needs a change from you. Most don't, but a new major version (2.0 and so on) can.
 
 Everything the conductor knows lives in the data folder (`/data` in the container, `DATA_DIR` otherwise). To back it up, copy that folder (as root, or as the user the conductor runs as: `conductor.json` holds your alert and MQTT secrets, so other users can't read it), or use Settings → **Download setup**, which is a single file you can import on another machine. Copies of your controllers' presets and settings are in `backups/` inside it.
 
@@ -288,7 +288,7 @@ Anything else that speaks MQTT can use the topics directly (the prefix is `wled-
 
 The group id is shown in the help text under Settings → Home Assistant / MQTT. Deleting a group removes its device from Home Assistant. There is also an HTTP API; see [docs/API.md](docs/API.md).
 
-To show the app itself on a Home Assistant dashboard (a Webpage card), set `ALLOWED_FRAMES` to your Home Assistant address, such as `http://homeassistant.local:8123`, and restart the conductor. If you open Home Assistant by more than one address, list them all, with commas between. If Home Assistant is opened over `https`, the app needs `https` too. With `PASSWORD` set, you can only sign in there when both use `http` or both use `https`, and both are opened by the same host name or IP address, or by names under the same domain of yours (`https://ha.example.com` and `https://lights.example.com`). The MQTT entities work in every case.
+To show the app itself on a Home Assistant dashboard (a Webpage card), set `ALLOWED_FRAMES` to your Home Assistant address, such as `http://homeassistant.local:8123`, and restart the conductor (with Docker, create the container again, such as with `docker compose up -d`). If you open Home Assistant by more than one address, list them all, with commas between. If Home Assistant is opened over `https`, the app needs `https` too. With `PASSWORD` set, you can only sign in there when both use `http` or both use `https`, and both are opened by the same host name or IP address, or by names under the same domain of yours (`https://ha.example.com` and `https://lights.example.com`). The MQTT entities work in every case.
 
 ## Tips
 

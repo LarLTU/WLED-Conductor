@@ -120,7 +120,7 @@ Run the install command again:
 curl -fsSL https://raw.githubusercontent.com/LarLTU/WLED-Conductor/main/scripts/install.sh | sudo bash
 ```
 
-It updates WLED Conductor to the newest release, and Node.js to its newest version, and restarts the conductor if anything changed (the lights stay on the current look for the few seconds that takes). If the new version doesn't start, it puts the one you had back. Your setup and settings stay as they are, and if you changed `/etc/wled-conductor.env` without restarting, this picks up the change. Read the [changelog](../CHANGELOG.md) before moving to a new major version (2.0 and so on).
+It updates WLED Conductor to the newest release, and Node.js to its newest version, and restarts the conductor if anything changed (the lights stay on the current look for the few seconds that takes). If the new version doesn't start, it puts the one you had back. Your setup and settings stay as they are, and if you changed `/etc/wled-conductor.env` without restarting, this picks up the change. Look at *Before you update* in the [changelog](../CHANGELOG.md) first: it says when a version needs a change from you. Most don't, but a new major version (2.0 and so on) can.
 
 To install a particular release instead, for example to go back to an earlier one:
 
