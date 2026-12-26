@@ -146,6 +146,62 @@ test('the live feed closes a connection that sends a large message', async () =>
   assert.match(output.join(''), /broken on purpose/);
 });
 
+test('a page that stops reading has one update waiting for it, and gets the newest when it is back', async () => {
+  const { app, store, conductor } = await server();
+  const url = `${(await app.listen({ port: 0, host: '127.0.0.1' })).replace('http', 'ws')}/api/live`;
+  // Large snapshots, so they don't fit in the network buffers of the computer.
+  const size = 12_000_000;
+  let n = 0;
+  conductor.runtime = () => ({ n: ++n, pad: 'x'.repeat(size) }) as never;
+  const ws = new WebSocket(url);
+  const got: number[] = [];
+  ws.on('message', (d) => got.push(JSON.parse(String(d)).data.runtime.n));
+  await once(ws, 'message', { signal: AbortSignal.timeout(5000) });
+  ws.pause();
+  for (let i = 0; i < 5; i++) {
+    const before = n;
+    store.emit('change');
+    const end = Date.now() + 5000;
+    while (n === before && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.equal(n, 6, 'five more updates');
+  const [socket] = app.websocketServer.clients;
+  assert.ok(socket.bufferedAmount < size * 1.5, `${socket.bufferedAmount} bytes waiting`);
+  ws.resume();
+  const end = Date.now() + 5000;
+  while (got.at(-1) !== 6 && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(got.at(-1), 6, `the newest arrives last (got ${got.join(', ')})`);
+  ws.terminate();
+});
+
+test('a page that failed to open is forgotten, and one that stopped answering does not hold up stopping', async () => {
+  const { app, store, conductor } = await server();
+  const url = `${(await app.listen({ port: 0, host: '127.0.0.1' })).replace('http', 'ws')}/api/live`;
+  const { runtime } = conductor;
+  conductor.runtime = () => {
+    throw new Error('broken on purpose');
+  };
+  await once(new WebSocket(url), 'close', { signal: AbortSignal.timeout(3000) });
+  let built = 0;
+  conductor.runtime = () => {
+    built++;
+    return {};
+  };
+  store.emit('change');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(built, 0, 'nobody is watching, so no snapshot is made');
+  conductor.runtime = runtime;
+
+  const asleep = new WebSocket(url);
+  await once(asleep, 'message', { signal: AbortSignal.timeout(3000) });
+  asleep.pause(); // it never sees the server's goodbye, so it doesn't answer it
+  const start = Date.now();
+  const closed = await Promise.race([app.close().then(() => true), new Promise((r) => setTimeout(r, 6000, false).unref())]);
+  asleep.terminate();
+  assert.ok(closed, 'still not stopped after 6 s');
+  assert.ok(Date.now() - start < 5000);
+});
+
 test('same-origin guard refuses changes from other sites', async () => {
   const { app } = await server();
   const cross = await app.inject({ method: 'POST', url: '/api/groups', headers: { ...HOST, origin: 'http://evil.example' }, payload: { name: 'X' } });
