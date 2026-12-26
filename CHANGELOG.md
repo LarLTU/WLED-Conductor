@@ -2,36 +2,57 @@
 
 All notable changes to WLED Conductor are listed here. Versions follow [Semantic Versioning](https://semver.org): a new major version (2.0, 3.0…) may need you to change something when you update; minor and patch versions don't.
 
-## Unreleased
+## 1.3.0 - 2026-12-26
 
-- The conductor uses less memory and stops faster. A page that stops reading, such as on a phone that went to sleep, has only one update kept for it, where all of them piled up before, and it no longer holds up stopping or updating the conductor for 30 seconds. A reply over 4 MB from a controller is cut off, so a broken device can't fill the memory.
-- A page you just opened no longer misses a setting that was changed and changed back at that moment.
-- Security: the conductor closes a live connection that sends it a message over 4 KB. Before, it took messages of up to 100 MB, so a device on your network could use up the memory of a small computer such as a Raspberry Pi. The page itself never sends any.
-- Security: updated ws, which carries the page's live updates and the links to controllers, to 8.23.4. It fixes two ways to slow down or stall the conductor over a live connection. Also updated mqtt, which talks to your MQTT broker, to 5.18.1; its security fixes are for features the conductor doesn't use.
-- The end-of-show report is sent once, when the show is over, and covers the whole night with its breaks. Before, every pause sent one.
-- Closing a dialog where you changed a season, a one-off date, a controller or a group's controllers (with Escape, the X, or a click outside) asks first. Before, the changes were gone without a word. Selecting text across the edge of a dialog no longer closes it.
-- Security: when you change the MQTT broker address, or turn MQTT back on, Settings asks for the password again. Before, the saved password was sent to whatever server the new address led to. (The setup file still has the password in it, and anyone who can open the app can download that; set `PASSWORD` to prevent it.) A script that changes `mqtt.url` through the API must send `mqtt.password` along.
-- Security: other websites can no longer show the app inside their own page, where they could trick you into clicking its buttons. **If you show the app on a dashboard, such as a Webpage card in Home Assistant**, set `ALLOWED_FRAMES` to the dashboard's address (for example `http://homeassistant.local:8123`) and restart, or it says "refused to connect" there.
-- The Settings page is in parts: Basics, Notifications, Advanced, and Backup and about. The cards under Advanced (Home Assistant / MQTT, energy use, controller addresses) are folded and show their state; click one to open it.
-- The fields of a settings card are locked for the moment it takes to save. Before, something typed in that moment was dropped without a word. When another tab or an imported setup changes a card you are editing, the card takes over the new settings, as before, and now says so.
-- The app opens faster: its files are sent compressed (about a third of the size), and the browser keeps them until the next update.
-- Easier to use with a keyboard or a screen reader: a dialog has a name, keeps the keyboard inside it, and gives it back to the button that opened it. Colored and faint text is easier to read, most of all in the light theme, and buttons are bigger on a phone.
-- MQTT works with a password and no user name, and Settings says what is wrong when the broker can't be reached or refuses the login, and keeps trying. Before, it could say "Connecting…" forever, and gave up after one refused login.
+### Before you update
+
+- **If you show the app on a dashboard, such as a Webpage card in Home Assistant**, set `ALLOWED_FRAMES` to the dashboard's address (for example `http://homeassistant.local:8123`) and restart. Without it, the card says "refused to connect". The Home Assistant entities (MQTT) are not affected.
+- **If a backup program reads the data folder as another user**, run it as root or as that user, or back up with Settings → **Download setup**.
+- **If a script changes `mqtt.url` through the API**, it must send `mqtt.password` along.
+- After the update, refresh any page you left open.
+
+### Security
+
+- Other websites can no longer show the app inside their own page, where they could trick you into clicking its buttons.
+- The alert address no longer goes to the browser with its secrets in it. Settings shows `********` in place of a Telegram bot token, a webhook's path, or a password in an ntfy or MQTT address. To change one, enter the whole address or token again. Before, anyone who could open the app could read them on the Settings page.
+- `conductor.json` and its copies are now readable only by the user the conductor runs as, because they hold your alert address and MQTT password. If you change which user the conductor runs as, make that user the owner of the data folder: it now stops with a message, rather than starting empty, when it can't read the files.
+- When you change the MQTT broker address, or turn MQTT back on, Settings asks for the password again. Before, the saved password was sent to whatever server the new address led to. (The setup file still has the password in it, and anyone who can open the app can download that; set `PASSWORD` to prevent it.)
+- The conductor closes a live connection that sends it a message over 4 KB. Before, it took messages of up to 100 MB, so a device on your network could use up the memory of a small computer such as a Raspberry Pi. The page itself never sends any.
+- Updated ws, which carries the page's live updates and the links to controllers, to 8.23.4. It fixes two ways to slow down or stall the conductor over a live connection. Also updated mqtt, which talks to your MQTT broker, to 5.18.1; its security fixes are for features the conductor doesn't use.
+
+### New
+
 - The Shows page has a setup checklist: controllers, group, steps, location, and turning the conductor on. It ticks itself off, takes you to each part, and goes away when the show is set up. **Hide** puts it away for a group that doesn't need it.
 - The Activity page can show **Problems only**: the latest 200 warnings and errors. A busy show fills the full list in a few hours, so older problems couldn't be found there.
-- A night that was paused or stopped for a while is one show under Recent shows, with its breaks listed. Before, each pause made a new show. (A show that is always on has no nights, so there each pause still starts a new line.)
-- Security: the alert address no longer goes to the browser with its secrets in it. Settings shows `********` in place of a Telegram bot token, a webhook's path, or a password in an ntfy or MQTT address. To change one, enter the whole address or token again. Refresh any page you left open during the update. Before, anyone who could open the app could read them on the Settings page.
-- Security: `conductor.json` and its copies are now readable only by the user the conductor runs as, because they hold your alert address and MQTT password. If a backup program reads the data folder as another user, run it as root or as that user, or back up with Settings → **Download setup**. If you change which user the conductor runs as, make that user the owner of the data folder: it now stops with a message, rather than starting empty, when it can't read the files.
+- Install steps in the README for Synology (Container Manager), Proxmox (an LXC container with the installer), Windows and Mac (Docker Desktop), and for Home Assistant OS users, who run the conductor on another machine and connect it over MQTT.
+
+### Shows
+
 - The show card says what is going on in plain words: Running, Paused, Stopped, Off, or "Can't start yet" when there are no steps or the schedule can't run (with a link to Settings when the location is missing). After Stop during show hours it says the lights are off (or which end preset is on) and offers Start show now, where it used to say "On hold".
+- A paused show now ends at its usual time: the lights go off, or the group's end preset runs. Before, a forgotten pause left the lights on until the next show started. A pause or manual change made outside show hours still lasts until the next show or Resume, and the card says when a pause will end.
+- The end-of-show report is sent once, when the show is over, and covers the whole night with its breaks. Before, every pause sent one.
+- A night that was paused or stopped for a while is one show under Recent shows, with its breaks listed. Before, each pause made a new show. (A show that is always on has no nights, so there each pause still starts a new line.)
+- Sunset and sunrise times are set in words, such as "15 minutes before sunset", in place of negative numbers. How often a controller is re-synced moved to Advanced, at the bottom of the Schedule card. The preview also says so when a set stop time is too early for a show.
+- Saving a location or time zone in Settings that would start a show right away (because it is show time there now) asks first. Before, the lights came on without a word.
+
+### Easier to use
+
+- The Settings page is in parts: Basics, Notifications, Advanced, and Backup and about. The cards under Advanced (Home Assistant / MQTT, energy use, controller addresses) are folded and show their state; click one to open it.
+- Leaving a page with unsaved changes (another tab, another group, Back, or closing the browser tab) asks first. Before, edited steps, schedules and settings were lost without a word.
+- Closing a dialog where you changed a season, a one-off date, a controller or a group's controllers (with Escape, the X, or a click outside) asks first. Before, the changes were gone without a word. Selecting text across the edge of a dialog no longer closes it.
+- An edit to the steps or the schedule made while a save is finishing is kept. Before, it was dropped without a word.
+- The fields of a settings card are locked for the moment it takes to save. Before, something typed in that moment was dropped without a word. When another tab or an imported setup changes a card you are editing, the card takes over the new settings, as before, and now says so.
 - A controller that can't be reached says "Not responding. Check its power and Wi-Fi." instead of a code such as `UND_ERR_SOCKET`.
 - When restoring a controller's settings fails or isn't confirmed, the message says what to do next, and not to turn the controller off meanwhile.
-- Sunset and sunrise times are set in words, such as "15 minutes before sunset", in place of negative numbers. How often a controller is re-synced moved to Advanced, at the bottom of the Schedule card. The preview also says so when a set stop time is too early for a show.
-- An edit to the steps or the schedule made while a save is finishing is kept. Before, it was dropped without a word.
-- Leaving a page with unsaved changes (another tab, another group, Back, or closing the browser tab) asks first. Before, edited steps, schedules and settings were lost without a word.
+- Easier to use with a keyboard or a screen reader: a dialog has a name, keeps the keyboard inside it, and gives it back to the button that opened it. Colored and faint text is easier to read, most of all in the light theme, and buttons are bigger on a phone.
 - Fixed spacing and widths across the app: buttons and notices no longer touch the text above them, the sign-in form and Settings page have their intended width, and labels such as “Stop at” and “Days the show starts” look like the other labels. Long names no longer run off a phone screen.
-- A paused show now ends at its usual time: the lights go off, or the group's end preset runs. Before, a forgotten pause left the lights on until the next show started. A pause or manual change made outside show hours still lasts until the next show or Resume, and the card says when a pause will end.
-- Saving a location or time zone in Settings that would start a show right away (because it is show time there now) asks first. Before, the lights came on without a word.
-- Install steps in the README for Synology (Container Manager), Proxmox (an LXC container with the installer), Windows and Mac (Docker Desktop), and for Home Assistant OS users, who run the conductor on another machine and connect it over MQTT.
+
+### Connections and speed
+
+- The app opens faster: its files are sent compressed (about a third of the size), and the browser keeps them until the next update.
+- MQTT works with a password and no user name, and Settings says what is wrong when the broker can't be reached or refuses the login, and keeps trying. Before, it could say "Connecting…" forever, and gave up after one refused login.
+- The conductor uses less memory and stops faster. A page that stops reading, such as on a phone that went to sleep, has only one update kept for it, where all of them piled up before, and it no longer holds up stopping or updating the conductor for 30 seconds. A reply over 4 MB from a controller is cut off, so a broken device can't fill the memory.
+- A page you just opened no longer misses a setting that was changed and changed back at that moment.
 
 ## 1.2.0 - 2026-12-21
 
