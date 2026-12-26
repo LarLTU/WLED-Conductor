@@ -1,14 +1,14 @@
 # Changelog
 
-All notable changes to WLED Conductor are listed here. Versions follow [Semantic Versioning](https://semver.org): a new major version (2.0, 3.0…) may need you to change something when you update; minor and patch versions don't.
+All notable changes to WLED Conductor are listed here. Versions follow [Semantic Versioning](https://semver.org): a new major version (2.0, 3.0…) may need bigger changes from you when you update. Minor and patch versions keep your setup working; the rare one that needs a small change from some people says so under *Before you update*.
 
 ## 1.3.0 - 2026-12-26
 
 ### Before you update
 
-- **If you show the app on a dashboard, such as a Webpage card in Home Assistant**, set `ALLOWED_FRAMES` to the dashboard's address (for example `http://homeassistant.local:8123`) and restart. Without it, the card says "refused to connect". The Home Assistant entities (MQTT) are not affected.
-- **If a backup program reads the data folder as another user**, run it as root or as that user, or back up with Settings → **Download setup**.
-- **If a script changes `mqtt.url` through the API**, it must send `mqtt.password` along.
+- **If you show the app on a dashboard, such as a Webpage card in Home Assistant**, set `ALLOWED_FRAMES` to the dashboard's address (for example `http://homeassistant.local:8123`). With Docker, add it to the container's environment and create the container again (Docker Compose: `docker compose up -d`); with the installer, add it to `/etc/wled-conductor.env` and run `sudo systemctl restart wled-conductor`. Without it, the card says "refused to connect". The Home Assistant entities (MQTT) are not affected.
+- **If a backup program copies the data folder**, it must run as root or as the user the conductor runs as, because other users can't read `conductor.json` anymore. Or back up with Settings → **Download setup**.
+- **If a script uses the settings in the API**: the alert and MQTT addresses now come back with `********` in place of their secrets. A script that points MQTT at another broker, or turns it back on, must send `mqtt.password` along.
 - After the update, refresh any page you left open.
 
 ### Security

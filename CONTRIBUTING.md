@@ -84,6 +84,6 @@ Recent npm versions (the one that comes with current Node.js 24 and 26) only run
 
 ## Releasing
 
-1. Move the *Unreleased* notes in `CHANGELOG.md` under a new version heading, and set the same version in `package.json` (`npm version <x.y.z> --no-git-tag-version`).
+1. Move the *Unreleased* notes in `CHANGELOG.md` under a new version heading, and set the same version in `package.json` (`npm version <x.y.z> --no-git-tag-version`). If some people have to change something when they update, start the notes with *Before you update*.
 2. Commit, then tag and push: `git tag v<x.y.z> && git push origin main v<x.y.z>`.
 3. The *Docker image* workflow tests, builds and publishes `ghcr.io/larltu/wled-conductor` with the tags `<x.y.z>`, `<x.y>`, `<x>` and `latest`, and creates the GitHub release with the notes from the changelog. It attaches `wled-conductor.tar.gz` and its `.sha256`, which `scripts/install.sh` downloads (always from the newest release that isn't a pre-release), so the installer only picks up a new version once its release exists.
